@@ -280,11 +280,15 @@ test("timeline · desktop · the List | Graph switch works on a wide screen, and
   await page.locator("[data-tl-view=feed]").click();
   await page.waitForFunction(() => document.querySelector("#feed .feed-item"), null, { timeout: 4000 });
   assert.equal(await page.evaluate(() => document.body.dataset.view), "feed");
+  assert.ok(await page.locator("#feed").isVisible(), "the list is shown");
+  assert.ok(!(await page.locator("#timeline").isVisible()), "the graph is hidden");
   await page.reload();
   await page.waitForFunction(() => document.querySelector("#feed .feed-item"), null, { timeout: 6000 });
   await page.locator("[data-tl-view=graph]").click();
   await page.locator("#timeline svg").first().waitFor({ timeout: 4000 });
   assert.equal(await page.evaluate(() => document.body.dataset.view), "graph");
+  assert.ok(await page.locator("#timeline").isVisible(), "the graph is shown");
+  assert.ok(!(await page.locator("#feed").isVisible()), "the list is hidden");
 });
 
 test("timeline · desktop · with no birth date the graph starts at the first event, even when the manifest answers while the birth lookup is still running", async () => {

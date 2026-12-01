@@ -792,6 +792,10 @@ body.no-undo [data-undo] { display: none !important; }
 body:not(.tasks-mode) .seg.tl-switch { display: inline-flex; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; margin: 0; background: var(--raised); box-shadow: 0 2px 12px rgb(0 0 0 / 0.18); }
 body.panel-open .seg.tl-switch, body:has(.editor) .seg.tl-switch { display: none; }
 body[data-view="feed"]:not(.tasks-mode) .feed { padding-bottom: 72px; }
+/* One view at a time on wide screens too (the phone block has the same rules) */
+body:not(.tasks-mode)[data-view="feed"] #timeline { display: none; }
+body:not(.tasks-mode)[data-view="feed"] .feed { display: block; max-width: 800px; width: 100%; margin: 0 auto; min-height: 0; }
+body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .task-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 2px; }
 .task-controls:empty { display: none; }
 .task-controls .seg, .task-controls .task-kinds { margin: 0; }
