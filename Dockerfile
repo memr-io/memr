@@ -2,7 +2,8 @@
 # the binary):
 #   docker build -t memrd .
 # Static musl binary in an empty image: no shell, no package manager, runs as an unprivileged user.
-FROM rust:1-alpine AS build
+# Base images are pinned by digest (the tag is only a label), so a rebuild gets the bytes that were reviewed. Dependabot proposes new digests.
+FROM rust:1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -16,7 +17,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && mkdir /data
 
 # The app's UI (ui/), built against the same-origin /api that memrd serves.
-FROM node:22-alpine AS ui
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --ignore-scripts

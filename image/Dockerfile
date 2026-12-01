@@ -16,16 +16,20 @@
 # Built in three stages because deleting files in a later layer does not shrink an image: the pruned filesystem is copied into
 # a fresh image, and the base image's runtime settings are restated at the bottom. Keep them in step with the base
 # (`docker inspect postgres:17-alpine`). Multi-arch: build with buildx for linux/amd64 and linux/arm64.
-ARG PG_IMAGE=postgres:17-alpine
+# The base image and both extensions are pinned: the base by digest, the extensions by the commit their release tag points to (a tag can
+# be moved; the build stops if it was).
+ARG PG_IMAGE=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
 
 FROM ${PG_IMAGE} AS build
 ARG PGVECTOR_REF=v0.8.2
 ARG PG_CRON_REF=v1.6.4
+ARG PGVECTOR_COMMIT=cab9da72c04353f143bb06b42ab70a403daac64a
+ARG PG_CRON_COMMIT=9490f9cc9803f75105f2f7d89839a998f011f8d8
 RUN apk add --no-cache build-base git
 RUN git clone --depth 1 --branch ${PGVECTOR_REF} https://github.com/pgvector/pgvector.git /src/pgvector \
- && cd /src/pgvector && make with_llvm=no OPTFLAGS="" && make with_llvm=no OPTFLAGS="" install DESTDIR=/out
+ && cd /src/pgvector && test "$(git rev-parse HEAD)" = "${PGVECTOR_COMMIT}" && make with_llvm=no OPTFLAGS="" && make with_llvm=no OPTFLAGS="" install DESTDIR=/out
 RUN git clone --depth 1 --branch ${PG_CRON_REF} https://github.com/citusdata/pg_cron.git /src/pg_cron \
- && cd /src/pg_cron && make with_llvm=no && make with_llvm=no install DESTDIR=/out
+ && cd /src/pg_cron && test "$(git rev-parse HEAD)" = "${PG_CRON_COMMIT}" && make with_llvm=no && make with_llvm=no install DESTDIR=/out
 
 FROM ${PG_IMAGE} AS slim
 COPY --from=build /out/ /

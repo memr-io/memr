@@ -1,0 +1,19 @@
+# Keeps the pinned digests and action versions fresh: Dependabot opens a pull request when a base image or action has a new version,
+# and CI (including the compose smoke test) runs on it before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /image
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /ui
+    schedule: { interval: weekly }

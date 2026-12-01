@@ -33,6 +33,24 @@ answered, so a site you happen to have open cannot read or change your data. Wit
 listen on anything but loopback unless you pass `--allow-open-bind`). Signing in through memr.io (OAuth) and reaching the install from
 anywhere through the tunnel are the activation and relay milestones, not built yet.
 
+## Verify what you pull
+
+Every image is signed by this repository's release workflow (Sigstore keyless signing: no key to steal; the signature names the workflow and
+the tag) and has a build provenance attestation. Each release on GitHub lists the digests. To check an image before you run it:
+
+```bash
+# the signature: this exact image was built by the release workflow of this repository, from a version tag
+cosign verify ghcr.io/memr-io/memrd:0.1.6 \
+  --certificate-identity-regexp '^https://github.com/memr-io/memr/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+# the provenance: which commit and workflow run built it
+gh attestation verify oci://ghcr.io/memr-io/memrd:0.1.6 --repo memr-io/memr
+```
+
+To run exactly what you verified, use the digest instead of a tag in your compose file (`image: ghcr.io/memr-io/memrd@sha256:...`), or set
+`MEMR_VERSION=0.1.6` in `.env` to stay on one version until you choose to move. The base images and the database extensions the images
+are built from are pinned by digest and commit in the Dockerfiles.
+
 ## Develop
 
 ```bash
