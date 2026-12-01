@@ -1,0 +1,251 @@
+// The data the app reads and writes, and the client for memrd's JSON API (same origin, `/api`).
+// `Api` is everything the app asks of a data source; a host that is not memrd supplies its own (see host.ts).
+import type { EventInput, EventRecord, EntityRecord, Link } from "./types.js";
+import type { LiveState } from "./host.js";
+
+export type { EventInput, EventRecord, EntityRecord, Link, LiveState };
+export { api } from "./host.js";
+
+export interface EntitySummary { id: string; kind: string; name: string; subkind: string | null; sensitive: boolean }
+
+export interface EventSummary {
+  id: string;
+  parent_id: string | null;
+  lane: string;
+  level: 1 | 2 | 3;
+  importance: number;
+  title: string;
+  summary: string;
+  start: string | null;
+  start_precision: "year" | "month" | "day" | null;
+  end: string | null;
+  end_precision: "year" | "month" | "day" | null;
+  ongoing: boolean;
+  /** An event that happens in pieces: every piece, in order (start and end above are its outer edges). Two or more, else absent. */
+  spans?: { start: string; end: string | null }[];
+  date_status: "exact" | "needs_date" | "good_enough";
+  status: string;
+  confidence: string;
+  visibility: string;
+  sensitive: boolean;
+  /** Hosted, in a shared namespace: only its author can see it. */
+  private?: boolean;
+  /** The org the event is linked to (role "org"), if any; the first one when there are several. Set by `range`. */
+  org?: { id: string; name: string } | null;
+}
+
+import type { LaneDef } from "./lanes.js";
+
+export interface Manifest {
+  lanes: { lane: string; count: number }[];
+  span: { from: string | null; to: string | null };
+  chapters: EventSummary[];
+  counts: { events: number; needs_date: number; needs_detail: number; undated: number; entities: number };
+}
+
+/** An entry that has a [[link]] to this one. */
+export interface Backlink { id: string; kind: string; title: string }
+/** A to-do's blockers and what it blocks, with their status. */
+export interface TodoRef { id: string; name: string; status: string }
+type Wiki = { mentions: Record<string, { id: string; kind: string; title: string } | null>; backlinks: Backlink[] };
+/** A task inside an event: due with the event; "expired" once the event has passed and it is still open (hosted only). */
+export interface TaskRow { id: string; name: string; status: string; due: string | null; assignee?: string | null }
+export type EventDetail = Omit<EventRecord, "links"> & { links: (Link & { name: string })[]; children: EventSummary[]; tasks?: TaskRow[]; effective?: { start: string | null; end: string | null; ongoing: boolean } } & Wiki;
+export type EntityDetail = EntityRecord & {
+  events: EventSummary[]; blockers?: TodoRef[]; blocks?: TodoRef[];
+  /** A to-do's project, or the event it is a task of (kind "event"), if it has one. */
+  project?: { id: string; name: string; kind?: string } | null;
+  /** A task of an event: whether it has expired, and its due date (the event's unless it has its own). */
+  expired?: boolean; due_effective?: string | null;
+  /** A project's to-dos. */
+  todos?: TodoRef[];
+} & Wiki;
+
+/** The plan and what is left of it this month (namespace_limits). A self-hosted install has no plan to show. */
+export interface Limits {
+  plan: string;
+  state: string;
+  write_cap_month: number | null;
+  writes_this_month: number;
+  writes_left: number | null;
+  writes_reset: string;
+  allowed_kinds: string[];
+  kind_caps: Record<string, number>;
+  kind_counts: Record<string, number>;
+  embeddings: boolean;
+}
+export type Gap = EventSummary & { search_window: string };
+export type DetailGap = EventSummary & { question: string };
+
+/** One change: everything a single edit or agent call wrote, and whether it was undone. */
+export interface Change {
+  change: number;
+  at: string;
+  actor: string;
+  reason: string | null;
+  reverted: boolean;
+  entries: { id: string; action: string; title?: string }[];
+}
+
+/** One row of the notes list (to-dos, memories, projects and so on). */
+/** Every open or done to-do and who waits on whom: an edge `from` waits on `to`. */
+export interface TodoGraph {
+  nodes: { id: string; name: string; status: string; assignee: string | null; due: string | null }[];
+  edges: { from: string; to: string }[];
+}
+
+/** One page or to-do in a page's tree: everything nested under it, any depth. */
+export interface TreeNode {
+  id: string;
+  kind: string;
+  name: string;
+  status: string | null;
+  due: string | null;
+  assignee: string | null;
+  /** A note's role inside its project (rules, decisions, log, scratch), if it has one. */
+  subkind?: string | null;
+  children: TreeNode[];
+}
+/** A page's place in the hierarchy: the pages above it (outermost first) and everything below it. */
+export interface PageTree { ancestors: { id: string; kind: string; name: string }[]; children: TreeNode[] }
+
+export interface NoteRow {
+  id: string;
+  kind: string;
+  name: string;
+  snippet: string;
+  status: string | null;
+  due: string | null;
+  /** To-dos: who does it (e.g. kyle, claude), if anyone. */
+  assignee?: string | null;
+  tags: string[] | null;
+  meta: Record<string, unknown>;
+  /** To-dos: the unfinished to-dos in the way (empty or missing when it can be started). */
+  blocked_by?: { id: string; name: string }[];
+  /** To-dos: the project it belongs to, or the event it is a task of (kind "event"), if any. */
+  project?: { id: string; name: string; kind?: string; start?: string | null; end?: string | null } | null;
+  updated: string;
+}
+
+export const NOTE_KINDS: [string, string][] = [
+  ["todo", "To-dos"], ["memory", "Memory"], ["project", "Projects"], ["topic", "Topics"], ["goal", "Goals"], ["note", "Notes"], ["scratch", "Scratch"],
+];
+
+/** A search hit: an event or a note, ranked by meaning and keywords together. */
+export interface FindHit {
+  id: string;
+  /** "event", or the kind of note (person, place, org, memory, todo...) */
+  kind: string;
+  title: string;
+  summary: string;
+  lane: string | null;
+  importance: number;
+  start: string | null;
+  end: string | null;
+  ongoing: boolean;
+  sensitive: boolean;
+  score: number;
+  match: "keyword" | "meaning" | "both";
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public problems: string[]) {
+    super(problems.join("; ") || `request failed (${status})`);
+  }
+}
+
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/${path}`, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, body.problems ?? [body.error ?? res.statusText]);
+  return body as T;
+}
+
+export const id = (s: string) => encodeURIComponent(s);
+export const post = <T>(path: string, body: unknown = {}) => call<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+export const send = <T>(method: string, path: string, body: unknown) => call<T>(path, { method, body: JSON.stringify(body) });
+
+/** Everything the app asks of its data source. memrd's `/api` implements it (`createApi`); a hosted deployment brings its own. */
+export interface Api {
+  // pictures (offered when `caps.pictures`)
+  pictureUrl(path: string): Promise<string | null>;
+  setPicture(entryId: string, file: Blob): Promise<void>;
+  removePicture(entryId: string): Promise<void>;
+  // lanes: each namespace has its own
+  lanes(): Promise<LaneDef[]>;
+  addLane(label: string, color?: string | null): Promise<void>;
+  updateLane(key: string, changes: { label?: string; color?: string | null; hidden?: boolean }): Promise<void>;
+  reorderLanes(keys: string[]): Promise<void>;
+  deleteLane(key: string): Promise<void>;
+  // reading
+  manifest(): Promise<Manifest>;
+  range(q: { from: string; to: string; min_importance: number; lanes: string[] }): Promise<EventSummary[]>;
+  event(eventId: string): Promise<EventDetail>;
+  entity(entityId: string): Promise<EntityDetail>;
+  find(q: string, limit?: number, signal?: AbortSignal): Promise<FindHit[]>;
+  gaps(): Promise<Gap[]>;
+  detailGaps(): Promise<DetailGap[]>;
+  entities(): Promise<EntitySummary[]>;
+  changes(limit?: number): Promise<Change[]>;
+  notes(kind: string, status?: string, ready?: boolean): Promise<NoteRow[]>;
+  todoGraph(): Promise<TodoGraph>;
+  /** Open task count per event. */
+  taskCounts(eventIds: string[]): Promise<Record<string, number>>;
+  /** The plan and what is left of it, or null when there is none to show. */
+  limits(): Promise<Limits | null>;
+  /** A page's place in the hierarchy. */
+  tree(entityId: string): Promise<PageTree>;
+  // writing: each is one change that can be undone
+  flagDetail(eventId: string, question: string | null): Promise<{ needs_detail: string | null }>;
+  markDate(eventId: string, date_status: "good_enough" | "needs_date"): Promise<{ date_status: string }>;
+  revert(change: number): Promise<{ change: number }>;
+  removeEvent(eventId: string): Promise<{ id: string }>;
+  addEvent(e: Partial<EventInput>): Promise<{ id: string }>;
+  editEvent(eventId: string, changes: Partial<EventInput>): Promise<EventDetail>;
+  addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, unknown>; subkind?: string; parent_id?: string }): Promise<{ id: string }>;
+  removeEntity(entityId: string): Promise<{ id: string }>;
+  editEntity(entityId: string, changes: Partial<EntityRecord>): Promise<EntityDetail>;
+}
+
+/** The client for memrd's `/api` (same origin, signed in by the session cookie). */
+export function createApi(): Api {
+  return {
+    pictureUrl: async (path) => (await call<{ url: string | null }>(`picture-url?${new URLSearchParams({ path })}`)).url,
+    setPicture: async (entryId, file) => {
+      const res = await fetch(`/api/entries/${id(entryId)}/picture`, { method: "PUT", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
+      if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiError(res.status, b.problems ?? [res.statusText]); }
+    },
+    removePicture: async (entryId) => { await send("DELETE", `entries/${id(entryId)}/picture`, {}); },
+    lanes: () => call<LaneDef[]>("lanes"),
+    addLane: async (label, color) => { await post("lanes", { label, color: color || null }); },
+    updateLane: async (key, changes) => { await send("PATCH", `lanes/${id(key)}`, changes); },
+    reorderLanes: async (keys) => { await send("PUT", "lanes-order", { keys }); },
+    deleteLane: async (key) => { await send("DELETE", `lanes/${id(key)}`, {}); },
+    manifest: () => call<Manifest>("manifest"),
+    range: (q) => call<EventSummary[]>(`range?${new URLSearchParams({ from: q.from, to: q.to, min_importance: String(q.min_importance), lanes: q.lanes.join(",") })}`),
+    event: (eventId) => call<EventDetail>(`events/${id(eventId)}`),
+    entity: (entityId) => call<EntityDetail>(`entities/${id(entityId)}`),
+    find: (q, limit = 10, signal) => call<FindHit[]>(`find?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
+    gaps: () => call<Gap[]>("gaps"),
+    detailGaps: () => call<DetailGap[]>("detail-gaps"),
+    entities: () => call<EntitySummary[]>("entities"),
+    changes: (limit = 40) => call<Change[]>(`changes?limit=${limit}`),
+    notes: (kind, status, ready = false) => call<NoteRow[]>(`notes?${new URLSearchParams({ kind, ...(status ? { status } : {}), ...(ready ? { ready: "1" } : {}) })}`),
+    todoGraph: () => call<TodoGraph>("todo-graph"),
+    taskCounts: async (eventIds) => (eventIds.length ? call<Record<string, number>>(`task-counts?${new URLSearchParams({ ids: eventIds.join(",") })}`) : {}),
+    // A self-hosted install has no plan and no write quota, so there is nothing to show.
+    limits: async () => null,
+    tree: (entityId) => call<PageTree>(`tree/${id(entityId)}`),
+    flagDetail: (eventId, question) => post(`events/${id(eventId)}/detail-flag`, { question }),
+    markDate: (eventId, date_status) => post(`events/${id(eventId)}/date-status`, { date_status }),
+    revert: (change) => post(`changes/${change}/revert`),
+    removeEvent: (eventId) => send("DELETE", `events/${id(eventId)}`, {}),
+    addEvent: (e) => post("events", e),
+    editEvent: (eventId, changes) => send("PATCH", `events/${id(eventId)}`, changes),
+    addEntity: (e) => post("entities", e),
+    removeEntity: (entityId) => send("DELETE", `entities/${id(entityId)}`, {}),
+    editEntity: (entityId, changes) => send("PATCH", `entities/${id(entityId)}`, changes),
+  };
+}
+

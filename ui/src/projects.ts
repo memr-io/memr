@@ -1,0 +1,61 @@
+// The pure parts of the project pages (no DOM, so they can be tested): nesting the project list with rolled-up
+// to-do counts, picking out a project's working notes (rules, decisions, log, scratch), and cutting a running note to its end.
+
+/** Roles a note can play inside a project, through its subkind. Scratch is working space, so it is not shown on the page. */
+export const ROLE_KEYS = ["rules", "decisions", "log", "scratch"] as const;
+/** The roles the project page shows as cards, in order, with their labels. */
+export const SHOWN_ROLES = [["rules", "Rules"], ["decisions", "Decisions"], ["log", "Log"]] as const;
+export type ShownRole = (typeof SHOWN_ROLES)[number][0];
+
+export const isRole = (subkind: string | null | undefined): boolean => !!subkind && (ROLE_KEYS as readonly string[]).includes(subkind);
+
+export interface ProjectInput { id: string; name: string; snippet: string; project?: { id: string } | null }
+export interface ProjectNode { id: string; name: string; snippet: string; /** Open to-dos directly in this project. */ direct: number; /** Open to-dos in it and everything nested in it. */ open: number; children: ProjectNode[] }
+
+/**
+ * The project list as a tree: a project whose parent is not itself a listed project is a root, and each project's
+ * open count includes everything below it. `openParents` is the parent id of every open to-do.
+ */
+export function nestProjects(projects: ProjectInput[], openParents: (string | null | undefined)[]): ProjectNode[] {
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const direct = new Map<string, number>();
+  for (const id of openParents) if (id && byId.has(id)) direct.set(id, (direct.get(id) ?? 0) + 1);
+  const kids = new Map<string, ProjectInput[]>();
+  const roots: ProjectInput[] = [];
+  for (const p of projects) {
+    const up = p.project?.id;
+    if (up && up !== p.id && byId.has(up)) kids.set(up, [...(kids.get(up) ?? []), p]);
+    else roots.push(p);
+  }
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const build = (p: ProjectInput, path: Set<string>): ProjectNode => {
+    const children = (kids.get(p.id) ?? []).filter((c) => !path.has(c.id)).sort(byName).map((c) => build(c, new Set([...path, c.id])));
+    const d = direct.get(p.id) ?? 0;
+    return { id: p.id, name: p.name, snippet: p.snippet, direct: d, open: d + children.reduce((s, c) => s + c.open, 0), children };
+  };
+  // A loop (a is inside b, b inside a) has no root, so its members would vanish: list them as roots instead.
+  const seen = new Set<string>();
+  const mark = (n: ProjectNode) => { seen.add(n.id); n.children.forEach(mark); };
+  const tree = roots.sort(byName).map((p) => build(p, new Set([p.id])));
+  tree.forEach(mark);
+  for (const p of [...projects].sort(byName)) { if (seen.has(p.id)) continue; const n = build(p, new Set([p.id])); mark(n); tree.push(n); }
+  return tree;
+}
+
+/** The last `n` non-empty lines of a running note (a log, a list of decisions) and whether earlier lines were left out. */
+export function lastLines(text: string | null | undefined, n: number): { text: string; cut: boolean } {
+  const lines = (text ?? "").split("\n").filter((l) => l.trim());
+  return { text: lines.slice(-n).join("\n"), cut: lines.length > n };
+}
+
+/** Role notes a page can show, picked from its direct children by subkind; the first of each role wins. */
+export function pickRoles<T extends { subkind?: string | null }>(children: T[]): Partial<Record<ShownRole, T>> {
+  const out: Partial<Record<ShownRole, T>> = {};
+  for (const [role] of SHOWN_ROLES) { const hit = children.find((c) => c.subkind === role); if (hit) out[role] = hit; }
+  return out;
+}
+
+/** A tree without its role notes at any level: they have their own place on the page. */
+export function withoutRoles<T extends { subkind?: string | null; children: T[] }>(nodes: T[]): T[] {
+  return nodes.filter((n) => !isRole(n.subkind)).map((n) => ({ ...n, children: withoutRoles(n.children) }));
+}

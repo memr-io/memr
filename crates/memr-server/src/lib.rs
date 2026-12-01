@@ -1,0 +1,116 @@
+//! The memr HTTP service as a library: routes, and the three seams that differ between a self-hosted install and hosted
+//! memr.io. A binary supplies the implementations; the routes and tool answers are shared.
+//!
+//! * [`Auth`]: who is calling (a request to an [`Identity`]). Self-hosted: a local bearer token. Hosted: a JWT.
+//! * [`Tenancy`]: which user and namespace that identity works in. Self-hosted: the one owner. Hosted: by membership.
+//! * [`Entitlements`]: what the plan or license allows right now (can it write?). Self-hosted: the signed license.
+//!
+//! Routes: `GET /healthz`, `GET /api/config` (what this deployment is and can do; the viewer reads it at runtime), and
+//! `POST /mcp` (MCP over streamable HTTP, JSON responses; see [`mcp`]).
+
+pub mod api;
+mod api_write;
+mod db;
+pub mod mcp;
+pub mod pictures;
+mod routes;
+pub(crate) mod tools;
+mod update;
+pub mod validate;
+mod web;
+
+pub use db::{Db, DbGuard};
+pub use routes::{router, router_with};
+pub use web::{COOKIE as SESSION_COOKIE, WebOptions};
+
+use async_trait::async_trait;
+use axum::http::HeaderMap;
+use memr_pg::Pg;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// Who the caller is, as far as [`Auth`] can tell. `user` is set when the auth scheme names one (a hosted JWT's subject);
+/// a self-hosted install has one person, so its token names nobody and [`Tenancy`] picks them.
+#[derive(Clone, Debug, Default)]
+pub struct Identity {
+    pub user: Option<Uuid>,
+}
+
+/// The user and the namespace a request acts in.
+#[derive(Clone, Copy, Debug)]
+pub struct Principal {
+    pub user: Uuid,
+    pub ns: Uuid,
+}
+
+/// What the plan or license allows right now.
+#[derive(Clone, Debug)]
+pub struct Entitlement {
+    pub plan: String,
+    /// False once a license has lapsed past its grace: everything stays readable, nothing is deleted.
+    pub writes: bool,
+}
+
+#[derive(Debug)]
+pub enum AuthError {
+    /// No credentials at all.
+    Missing,
+    /// Credentials that do not check out.
+    Invalid,
+    /// The request itself is refused (answers 403), whatever it carries: say why.
+    Rejected(String),
+}
+
+#[async_trait]
+pub trait Auth: Send + Sync {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Identity, AuthError>;
+
+    /// Trade a secret typed into the sign-in page for the value of the session cookie that `authenticate` accepts.
+    /// `None` when the secret is wrong, or when this scheme has no browser sign-in.
+    async fn login(&self, _secret: &str) -> Option<String> {
+        None
+    }
+}
+
+#[async_trait]
+pub trait Tenancy: Send + Sync {
+    /// The user and namespace for this identity; an `Err` is shown to the caller, so say what is wrong
+    /// ("not set up yet: run `memrd init`").
+    async fn resolve(&self, pg: &mut Pg, who: &Identity) -> Result<Principal, String>;
+}
+
+#[async_trait]
+pub trait Entitlements: Send + Sync {
+    async fn entitlement(&self, who: &Principal) -> Entitlement;
+}
+
+/// What a deployment supplies.
+pub struct Services {
+    pub auth: Box<dyn Auth>,
+    pub tenancy: Box<dyn Tenancy>,
+    pub entitlements: Box<dyn Entitlements>,
+    /// Served at `GET /api/config`. Start from [`selfhost_capabilities`].
+    pub capabilities: Value,
+    /// Where picture files live; none means pictures cannot be stored (the tools say so).
+    pub pictures: Option<Box<dyn pictures::Pictures>>,
+}
+
+/// `/api/config` for a self-hosted install: one person, no billing, no namespace switcher, no admin area. (Replaces the
+/// viewer's build-time `__HOSTED__` flag, so one viewer build serves both.)
+pub fn selfhost_capabilities() -> Value {
+    json!({
+        "mode": "selfhost", "billing": false, "namespaces_ui": false, "admin": false, "version": env!("CARGO_PKG_VERSION"),
+        // what the app (ui, `Capabilities` in host.ts) turns on: pictures, undo in Recent changes, any empty lane deletable,
+        // and the header's Timeline opening the graph as a mode of its own
+        "pictures": true, "undo": true, "builtin_lanes_deletable": true, "view_switch": "mode"
+    })
+}
+
+pub(crate) struct Shared {
+    pub db: Db,
+    pub svc: Services,
+    pub web: WebOptions,
+}
+
+pub(crate) type State = Arc<Shared>;

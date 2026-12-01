@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>memr.io</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="theme-color" content="#000000">
+  <link rel="stylesheet" href="app.css">
+  <!--slot:head-->
+</head>
+<body class="hosted tasks-mode" data-tasks-view="tasks">
+  <header class="bar">
+    <h1><a class="home-link" href="/" aria-label="memr.io home"><img class="brand-mark" src="logo.svg" alt="" width="36" height="28">memr.io</a></h1>
+    <!--slot:header-->
+    <div class="seg view-switch" role="group" aria-label="View">
+      <button type="button" class="seg-btn" data-switch-view="tasks">Tasks</button>
+      <button type="button" class="seg-btn" data-switch-view="list">Timeline</button>
+    </div>
+    <button id="search-toggle" type="button" class="icon-only" aria-label="Search">⌕</button>
+    <form id="search" role="search">
+      <input id="q" type="search" placeholder="Search" aria-label="Search events, people and places" autocomplete="off">
+    </form>
+    <nav class="actions" id="more-sheet" aria-label="More">
+      <button id="show-gaps" type="button">Dates to find <span class="count" id="gap-count"></span></button>
+      <button id="show-details" type="button">Details to add <span class="count" id="detail-count"></span></button>
+      <button id="show-notes" type="button">Notes</button>
+      <button id="show-changes" type="button">Recent changes</button>
+      <button id="open-settings" type="button">Settings</button>
+      <!--slot:more-->
+      <button id="signout" type="button">Sign out</button>
+      <button id="add-event" type="button">Add event</button>
+      <button id="fit" type="button" title="Show the whole life">Whole life</button>
+    </nav>
+  </header>
+  <div class="controls" id="filters-sheet">
+    <div id="lanes" class="lanes" aria-label="Lanes"></div>
+    <label class="level">Detail
+      <select id="level">
+        <option value="auto">Auto</option>
+        <option value="1">Highlights (8+)</option>
+        <option value="2">Notable (5+)</option>
+        <option value="3">Everything</option>
+      </select>
+    </label>
+    <label class="toggle"><input type="checkbox" id="hide-sensitive"> Hide sensitive</label>
+  </div>
+  <main>
+    <section id="tasks" class="tasks" aria-label="Tasks"><p class="meta boot-loading">Loading…</p></section>
+    <div id="feed" class="feed" aria-label="Events"><p class="meta boot-loading">Loading…</p></div>
+    <div id="timeline" aria-label="Timeline"></div>
+    <div id="tl-switch" class="seg tl-switch" role="group" aria-label="Timeline view">
+      <button type="button" class="seg-btn" data-tl-view="feed">List</button>
+      <button type="button" class="seg-btn" data-tl-view="graph">Graph</button>
+    </div>
+    <aside id="panel" hidden>
+      <button id="close" class="close" type="button" aria-label="Close">×</button>
+      <div id="panel-body"></div>
+    </aside>
+  </main>
+  <div id="sheet-scrim" class="scrim"></div>
+  <nav class="tabbar" aria-label="Views">
+    <button type="button" data-tab="tasks"><span class="ti">✓</span>To-dos</button>
+    <button type="button" data-tab="projects"><span class="ti">▤</span>Projects</button>
+    <button type="button" data-tab="notes"><span class="ti">✎</span>Notes</button>
+    <button type="button" data-tab="feed"><span class="ti">☰</span>Timeline</button>
+    <button type="button" data-tab="graph"><span class="ti">⌇</span>Graph</button>
+    <button type="button" data-tab="changes"><span class="ti">↺</span>Changes</button>
+    <button type="button" data-tab="filters"><span class="ti">⚙</span>Filters</button>
+    <button type="button" data-tab="more"><span class="ti">⋯</span>More</button>
+  </nav>
+  <p id="status" class="status" role="status"></p>
+  <script type="module" src="app.js"></script>
+  <dialog id="settings-dialog" class="ns-dialog settings-dialog" aria-labelledby="settings-title">
+    <header class="settings-head"><h2 id="settings-title">Settings</h2><button type="button" class="close settings-close" aria-label="Close">×</button></header>
+    <nav class="settings-tabs" role="tablist" aria-label="Settings sections"></nav>
+    <div class="settings-body">
+    </div>
+  </dialog>
+  <!--slot:dialogs-->
+</body>
+</html>

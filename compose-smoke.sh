@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# The whole self-hosted stack, end to end, in a throwaway compose project: build, `up`, wait until healthy, then an
+# authenticated MCP session over HTTP (initialize, tools/list, add, search) and a refusal without the token.
+#   compose-smoke.sh          run it, tear it down (even on failure)
+#   compose-smoke.sh --keep   leave it running to look around (project "memr-smoke", port 18787)
+set -euo pipefail
+cd "$(dirname "$0")"
+export COMPOSE_PROJECT_NAME=memr-smoke MEMR_PORT=18787
+export MEMR_DB_ADMIN_PASSWORD=smoke-admin-$RANDOM$RANDOM MEMR_DB_PASSWORD=smoke-app-$RANDOM$RANDOM
+URL=http://127.0.0.1:$MEMR_PORT
+down() { [ "${1:-}" = "--keep" ] || docker compose --profile backup down -v --remove-orphans >/dev/null 2>&1; }
+trap 'down "${1:-}"' EXIT
+docker compose up -d --build --wait --wait-timeout 300
+TOKEN=$(docker compose exec -T memr /memrd token)
+
+rpc() { curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$1" "$URL/mcp"; }
+want() { echo "$2" | grep -q "$3" || { echo "FAILED: $1: $2"; exit 1; }; echo "ok  $1"; }
+
+want healthz        "$(curl -sS "$URL/healthz")" '"ok"'
+want config         "$(curl -sS "$URL/api/config")" '"mode":"selfhost"'
+code=$(curl -sS -o /dev/null -w '%{http_code}' -d '{}' "$URL/mcp")
+[ "$code" = 401 ] && echo "ok  /mcp without a token is refused" || { echo "FAILED: expected 401, got $code"; exit 1; }
+want initialize     "$(rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')" '"name":"memr.io"'
+want tools/list     "$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')" '"name":"search"'
+NAME="Smoke $RANDOM"
+added=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"arguments\":{\"kind\":\"note\",\"name\":\"$NAME\"}}}")
+want add            "$added" 'change'
+want search         "$(rpc "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"$NAME\"}}}")" "$NAME"
+# A browser: signs in with the token, gets the viewer's page and the API through the session cookie.
+code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/")
+[ "$code" = "303 $URL/login" ] && echo "ok  / sends a visitor to /login" || { echo "FAILED: / gave: $code"; exit 1; }
+JAR=$(mktemp); trap 'rm -f "$JAR"; down "${1:-}"' EXIT
+curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" "$URL/login" | grep -q '"ok":true' && echo "ok  sign-in sets a session cookie"
+want viewer-page    "$(curl -sS -b "$JAR" "$URL/")" '<script'
+want viewer-js      "$(curl -sS "$URL/app.js" | head -c 200)" '.'
+want api-via-cookie "$(curl -sS -b "$JAR" "$URL/api/manifest")" '"counts"'
+# The service is not a superuser, and the second `up` (init again) changes nothing.
+docker compose exec -T db psql -U postgres -Atc "select rolsuper from pg_roles where rolname = 'memr_app'" | grep -qx f && echo "ok  memr_app is not a superuser"
+docker compose up -d --wait >/dev/null
+docker compose logs init 2>&1 | grep -q "schema is current" && echo "ok  init is idempotent"
+docker compose run --rm backup | grep -q 'memr-.*\.dump' && echo "ok  backup wrote a dump"
+# No sign-in mode: recreate the service with MEMR_AUTH=none. Tools on this machine just work; a request that names another host
+# (DNS rebinding) or comes from another site's page is refused.
+MEMR_AUTH=none docker compose up -d --wait memr >/dev/null
+want no-auth-mcp    "$(curl -sS -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$URL/mcp")" '"name":"search"'
+want no-auth-api    "$(curl -sS "$URL/api/manifest")" '"counts"'
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$URL/api/manifest")
+[ "$code" = 403 ] && echo "ok  no-auth refuses a request naming another host" || { echo "FAILED: expected 403, got $code"; exit 1; }
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' -X POST "$URL/api/changes/1/revert")
+[ "$code" = 403 ] && echo "ok  no-auth refuses a cross-site write" || { echo "FAILED: expected 403, got $code"; exit 1; }
+echo "compose smoke: all ok"

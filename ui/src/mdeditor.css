@@ -1,0 +1,56 @@
+/* Markdown editor (src/mdeditor.ts). Colors come from the shared tokens only; no inline styles. */
+.mde-field { display: grid; gap: 3px; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.mde { container-type: inline-size; border: 1px solid var(--axis); border-radius: var(--radius); background: var(--raised); color: var(--ink); min-width: 0; }
+.mde:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.mde-bar { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--grid); background: var(--surface); border-radius: var(--radius) var(--radius) 0 0; padding: 4px 6px; }
+.mde-tools { display: flex; flex: 1 1 auto; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
+.mde-group { display: flex; gap: 1px; padding-right: 4px; margin-right: 3px; border-right: 1px solid var(--grid); flex: none; }
+.mde-group:last-child { border-right: 0; }
+.mde .mde-btn { min-width: 30px; height: 30px; padding: 0 7px; border: 1px solid transparent; background: transparent; color: var(--ink); border-radius: var(--radius); font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.mde .mde-btn:hover:not(:disabled) { background: var(--raised); border-color: var(--axis); }
+.mde .mde-btn:focus-visible, .mde .mde-mode:focus-visible, .mde .mde-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mde .mde-btn:disabled { opacity: 0.4; cursor: default; }
+.mde-btn.b { font-weight: 700; }
+.mde-btn.i { font-style: italic; font-family: Georgia, serif; }
+.mde-btn.s { text-decoration: line-through; }
+.mde-btn.m { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+.mde-modes { display: flex; flex: none; border: 1px solid var(--axis); border-radius: var(--radius); overflow: hidden; }
+.mde .mde-mode { border: 0; border-radius: 0; background: var(--raised); color: var(--ink-2); padding: 0 10px; height: 28px; font-size: 12px; }
+.mde .mde-mode + .mde-mode { border-left: 1px solid var(--axis); }
+.mde .mde-mode[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+
+.mde-panes { display: grid; grid-template-columns: minmax(0, 1fr); }
+.mde-write, .mde-preview { min-width: 0; }
+.mde-write[hidden], .mde-preview[hidden] { display: none; }
+.mde .mde-write > textarea.mde-input {
+  display: block; width: 100%; min-height: 9.5rem; max-height: 70vh; border: 0; border-radius: 0; resize: none; overflow-y: auto;
+  padding: 8px 10px; background: var(--raised); color: var(--ink); font: inherit; font-size: 14px; line-height: 1.5; outline: none;
+}
+.mde-preview { max-height: 70vh; min-height: 9.5rem; overflow: auto; padding: 8px 12px; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--surface); overflow-wrap: anywhere; }
+.mde-preview .mde-empty { color: var(--muted); font-style: italic; }
+.mde-preview blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid var(--axis); color: var(--ink-2); }
+.mde-preview pre { background: var(--raised); border: 1px solid var(--grid); border-radius: var(--radius); padding: 8px 10px; overflow-x: auto; }
+.mde-preview pre code { border: 0; padding: 0; background: none; }
+.mde-preview hr { border: 0; border-top: 1px solid var(--axis); margin: 14px 0; }
+.mde-preview a { color: var(--accent); }
+.mde-preview .wikilink.missing { color: var(--muted); border-bottom: 1px dotted var(--muted); }
+.mde-preview img { max-width: 100%; }
+.mde-preview table { max-width: 100%; }
+.mde[data-mode="split"] .mde-preview { border-top: 1px solid var(--grid); }
+
+@container (min-width: 640px) {
+  .mde[data-mode="split"] .mde-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .mde[data-mode="split"] .mde-preview { border-top: 0; border-left: 1px solid var(--grid); }
+}
+
+.mde-status { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--grid); padding: 3px 10px; font-size: 11px; color: var(--muted); background: var(--surface); border-radius: 0 0 var(--radius) var(--radius); }
+
+@media (max-width: 760px) {
+  .mde .mde-btn { min-width: 38px; height: 38px; }
+  .mde .mde-mode { height: 34px; padding: 0 9px; }
+  .mde .mde-write > textarea.mde-input { min-height: 40vh; padding: 10px; }
+  .mde-bar { flex-wrap: wrap; }
+  .mde-tip { display: none; }
+}

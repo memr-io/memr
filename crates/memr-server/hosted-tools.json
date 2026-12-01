@@ -1,0 +1,1029 @@
+[
+ {
+  "name": "whoami",
+  "description": "Show who is signed in, which namespaces they belong to, and each namespace's plan and write limits.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "search",
+  "title": "Search and list",
+  "description": "Find events and notes (people, places, orgs, memories, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With a note kind and no query: those notes, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "minLength": 2
+    },
+    "kind": {
+     "description": "Only this kind. With no query, a note kind lists those notes, most recently edited first (open todos first, by due date)",
+     "type": "string",
+     "enum": [
+      "event",
+      "person",
+      "place",
+      "org",
+      "memory",
+      "project",
+      "topic",
+      "goal",
+      "note",
+      "todo",
+      "scratch"
+     ]
+    },
+    "ready": {
+     "description": "With kind=todo: only to-dos that can be started now (open, with nothing unfinished in the way)",
+     "type": "boolean"
+    },
+    "blocked": {
+     "description": "With kind=todo: only open to-dos that are waiting on another",
+     "type": "boolean"
+    },
+    "status": {
+     "description": "For todos; default open (which also lists expired ones: open tasks whose event has passed)",
+     "type": "string",
+     "enum": [
+      "open",
+      "expired",
+      "done",
+      "archived",
+      "all"
+     ]
+    },
+    "tag": {
+     "type": "string"
+    },
+    "assignee": {
+     "description": "With kind=todo: only to-dos for this person or agent (e.g. kyle, claude)",
+     "type": "string"
+    },
+    "parent": {
+     "description": "With kind=todo (or another note kind): only notes whose parent page is this id",
+     "type": "string"
+    },
+    "project": {
+     "description": "Alias of parent",
+     "type": "string"
+    },
+    "lane": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+     "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other)"
+    },
+    "from": {
+     "description": "Start of a date range, e.g. 2010 or 2011-06",
+     "type": "string",
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+    },
+    "to": {
+     "type": "string",
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+    },
+    "min_importance": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 10
+    },
+    "needs_date": {
+     "type": "boolean"
+    },
+    "needs_detail": {
+     "type": "boolean"
+    },
+    "linked_to": {
+     "description": "A person, place or org id",
+     "type": "string"
+    },
+    "limit": {
+     "default": 25,
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "offset": {
+     "default": 0,
+     "description": "Skip this many results, to page through a long list (see next_offset)",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "full": {
+     "default": false,
+     "description": "Full records instead of short rows (id, title, lane, importance, dates). Usually get is cheaper.",
+     "type": "boolean"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get",
+  "title": "Get an entry",
+  "description": "One event (markdown detail, linked people/places/orgs, source, child events, recent changes) or one note (write-up, the events linked to it, and for a to-do its blockers and what it blocks).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add",
+  "title": "Add an event or note",
+  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): person, place, org, memory, project, topic, goal, note, todo or scratch. Todos take status (default open), due, assignee, blocked_by and project (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "event",
+      "person",
+      "place",
+      "org",
+      "memory",
+      "project",
+      "topic",
+      "goal",
+      "note",
+      "todo",
+      "scratch"
+     ]
+    },
+    "title": {
+     "description": "Event title",
+     "type": "string",
+     "minLength": 1
+    },
+    "name": {
+     "description": "Name or title of a person, place, org or note",
+     "type": "string",
+     "minLength": 1
+    },
+    "lane": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+     "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other)"
+    },
+    "start": {
+     "type": "string",
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+    },
+    "end": {
+     "type": "string",
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+    },
+    "ongoing": {
+     "type": "boolean"
+    },
+    "spans": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "start": {
+        "type": "string",
+        "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+       },
+       "end": {
+        "anyOf": [
+         {
+          "type": "string",
+          "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "start"
+      ],
+      "additionalProperties": false
+     },
+     "description": "For an event that happens in pieces (a band that split up and got back together, a job someone left and returned to): every piece as {start, end}, in order. The event's own start and end become the first start and the last end, and the viewer draws the time in between as a dotted line. Only the last piece may leave its end out (still going). Pass it instead of start, end and ongoing."
+    },
+    "importance": {
+     "description": "1 trivia to 10 defines a life; events default to 5, notes to 6. Also nudges search ranking",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 10
+    },
+    "summary": {
+     "description": "One line",
+     "type": "string"
+    },
+    "detail": {
+     "description": "Markdown",
+     "type": "string"
+    },
+    "subkind": {
+     "description": "For a person, place or org, e.g. job, city, friend. For a note inside a project, its role: rules (how to work on it), decisions, log (progress), scratch",
+     "type": "string"
+    },
+    "status": {
+     "description": "For a todo",
+     "type": "string",
+     "enum": [
+      "open",
+      "done"
+     ]
+    },
+    "due": {
+     "description": "For a todo",
+     "type": "string",
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+    },
+    "assignee": {
+     "description": "For a todo: who does it, e.g. kyle or claude (no value: unassigned)",
+     "type": "string"
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "blocked_by": {
+     "description": "For a todo: ids of to-dos that must be done first",
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "project": {
+     "description": "Alias of parent_id for a note",
+     "type": "string"
+    },
+    "embed": {
+     "description": "Override: embed (or not) for meaning search, once it is available. Default: long-term kinds yes, todo and scratch no",
+     "type": "boolean"
+    },
+    "place_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "person_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "org_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "parent_id": {
+     "description": "The page or event this sits inside: for a note, a page id (any page or to-do can have a parent; a to-do can also sit inside an event, as one of its tasks); for an event, an event such as a role or a trip",
+     "type": "string"
+    },
+    "confidence": {
+     "type": "string",
+     "enum": [
+      "confirmed",
+      "inferred",
+      "unknown"
+     ]
+    },
+    "source": {
+     "type": "string",
+     "minLength": 1,
+     "description": "from-<person>, \"email: <account>, <date>, <subject>\", \"file: <name>\", or a public record"
+    },
+    "sensitive": {
+     "default": false,
+     "type": "boolean"
+    },
+    "private": {
+     "description": "In a shared namespace: true keeps this visible only to the person who wrote it (other members, and admins, cannot see it, its links or its history). Only its author can change it. Entries inside a private page are private too. Only works in a shared namespace (a personal one has a single member already)",
+     "type": "boolean"
+    },
+    "image_base64": {
+     "description": "Its one picture, as base64 (same rules as set_picture). A bad image refuses the whole add; if only the upload fails, the entry is kept and the result says so.",
+     "type": "string",
+     "minLength": 1
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update",
+  "title": "Update an event or note",
+  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open, due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). delete hides the entry. A source is required for events and optional for notes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "changes": {
+     "default": {},
+     "type": "object",
+     "properties": {
+      "title": {
+       "type": "string",
+       "minLength": 1
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1
+      },
+      "summary": {
+       "type": "string"
+      },
+      "detail": {
+       "type": "string"
+      },
+      "start": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "end": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "ongoing": {
+       "type": "boolean"
+      },
+      "lane": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+       "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other)"
+      },
+      "spans": {
+       "description": "Replaces every piece of the event (see add); null or an empty list goes back to a single start and end",
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "start": {
+            "type": "string",
+            "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+           },
+           "end": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "start"
+          ],
+          "additionalProperties": false
+         },
+         "description": "For an event that happens in pieces (a band that split up and got back together, a job someone left and returned to): every piece as {start, end}, in order. The event's own start and end become the first start and the last end, and the viewer draws the time in between as a dotted line. Only the last piece may leave its end out (still going). Pass it instead of start, end and ongoing."
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "importance": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10
+      },
+      "confidence": {
+       "type": "string",
+       "enum": [
+        "confirmed",
+        "inferred",
+        "unknown"
+       ]
+      },
+      "visibility": {
+       "type": "string",
+       "enum": [
+        "private",
+        "family",
+        "shared",
+        "public"
+       ]
+      },
+      "sensitive": {
+       "type": "boolean"
+      },
+      "private": {
+       "description": "In a shared namespace: true makes it visible only to you (only for entries you wrote), false shares it again (only its owner can)",
+       "type": "boolean"
+      },
+      "parent_id": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "subkind": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "date_status": {
+       "type": "string",
+       "enum": [
+        "good_enough",
+        "needs_date"
+       ]
+      },
+      "needs_detail": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string",
+       "enum": [
+        "open",
+        "done",
+        "archived"
+       ]
+      },
+      "due": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "assignee": {
+       "description": "A todo's owner, e.g. kyle or claude (null clears it)",
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "tags": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "embed": {
+       "type": "boolean"
+      },
+      "blocked_by": {
+       "description": "A todo's blockers, replacing the list ([] clears it)",
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "project": {
+       "description": "Alias of parent_id for a note (null detaches it)",
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "append": {
+     "description": "Text added to the end of the detail on a new line",
+     "type": "string"
+    },
+    "log": {
+     "description": "One line for the project's log: added as \"YYYY-MM-DD (by): text\" to the log note of the project this entry is or sits in (created if missing)",
+     "type": "string"
+    },
+    "decision": {
+     "description": "One line for the project's decisions note, same form as log; give why with it",
+     "type": "string"
+    },
+    "why": {
+     "description": "The reason for a decision, added after it",
+     "type": "string"
+    },
+    "result": {
+     "description": "With status done on a to-do: one line on how it was done, written to the project log as \"Done: <to-do name>: <result>\"",
+     "type": "string"
+    },
+    "by": {
+     "description": "Who is writing the log, decision or result line, e.g. claude (default: assistant)",
+     "type": "string"
+    },
+    "delete": {
+     "type": "boolean"
+    },
+    "source": {
+     "type": "string",
+     "minLength": 1,
+     "description": "from-<person>, \"email: <account>, <date>, <subject>\", \"file: <name>\", or a public record"
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "drop_links": {
+     "description": "Only when the new detail is meant to drop links the old one had",
+     "type": "boolean"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "link",
+  "title": "Link or unlink an event",
+  "description": "Add or remove links from an event to people, places and orgs, by id. Applies at once; returns the change number.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "The event"
+    },
+    "add": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "remove": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "source": {
+     "type": "string",
+     "minLength": 1,
+     "description": "from-<person>, \"email: <account>, <date>, <subject>\", \"file: <name>\", or a public record"
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id",
+    "source"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "lanes",
+  "title": "Event lanes",
+  "description": "The event lanes of a namespace. Each namespace has its own: the eight built-ins (home, career, education, relationship, band, travel, life, other) plus any custom ones, and a lane added in one namespace does not exist in another. action=list (default) shows them with event counts. add creates a custom lane (key: lowercase letters, digits, - or _; label; optional color #rrggbb). update renames, recolors, reorders (position) or hides a lane (hidden keeps it out of pickers and the viewer; its events stay). A built-in lane can be renamed or hidden but not deleted. delete removes a custom lane and is refused while it has events: move them first with update lane=<other>. Lane changes apply at once and are not part of recent_changes or revert.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "default": "list",
+     "type": "string",
+     "enum": [
+      "list",
+      "add",
+      "update",
+      "delete"
+     ]
+    },
+    "key": {
+     "description": "The lane (required for add, update and delete)",
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "label": {
+     "description": "The name people see, e.g. Gifts",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    },
+    "color": {
+     "anyOf": [
+      {
+       "type": "string",
+       "pattern": "^#[0-9a-fA-F]{6}$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "position": {
+     "description": "Sort order: lower first",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1000
+    },
+    "hidden": {
+     "type": "boolean"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "open_project",
+  "title": "Open a project",
+  "description": "Orient yourself in a project in one call, before working on it. Give a project id or name. Returns: the project's rules (also those of every project above it; follow them), what is ready and blocked, the tail of its log and decisions, scratch notes, sub-pages, and what to create if the project has no rules, log or decisions note yet. With no project: the person's top-level projects. Rules, decisions, log and scratch are notes inside the project whose subkind is that role (add kind=note, subkind=log, parent_id=<project>); keep them current as you work with update append.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "description": "A project (or any page) id or name; leave out to list top-level projects",
+     "type": "string"
+    },
+    "log_chars": {
+     "default": 2500,
+     "description": "How much of the end of the log and decisions to show",
+     "type": "integer",
+     "minimum": 200,
+     "maximum": 8000
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "whats_next",
+  "title": "What's next",
+  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is ready to start (open, nothing in the way), events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "assignee": {
+     "description": "Only to-dos for this person or agent (e.g. kyle, claude)",
+     "type": "string"
+    },
+    "days": {
+     "default": 14,
+     "description": "How far ahead counts as due soon",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 365
+    },
+    "limit": {
+     "default": 15,
+     "description": "Most to-dos shown in each list",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_picture",
+  "title": "Set an entry's picture",
+  "description": "Give an event or note (any kind) its one picture, or replace it. Pass the image as base64 in image_base64 (a JPEG, PNG, WebP or GIF; a data: URL is fine too). A request is capped at 1 MiB, so the image must be about 700 KB or less: shrink a big photo first (for example to 1600 px on the long side). The file type is read from the bytes, not trusted from the name. Applies at once and returns the change number; the earlier picture stays in history, so revert can bring it back. Only do this when the person asks for a picture or gives you the image.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "The event or note to give a picture"
+    },
+    "image_base64": {
+     "type": "string",
+     "minLength": 1,
+     "description": "The image file, base64 encoded"
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id",
+    "image_base64"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "remove_picture",
+  "title": "Remove an entry's picture",
+  "description": "Take the picture off an event or note. Applies at once and returns the change number; the file is kept, so revert brings the picture back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "recent_changes",
+  "title": "Recent changes",
+  "description": "What changed lately, newest first: change number, time, who, why, and which entries. Covers every namespace the person is in unless a namespace is given.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "default": 20,
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "actor": {
+     "description": "Only changes by this actor, e.g. user:<id> from whoami",
+     "type": "string"
+    },
+    "since": {
+     "description": "ISO date or time",
+     "type": "string"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "revert",
+  "title": "Undo a change",
+  "description": "Undo one change by its number (from recent_changes or a write result). Applies at once and is itself a change that can be reverted. Refuses if an entry in it changed again since (revert the later change first), or if it was already reverted. Pass namespace when the change is in a shared namespace.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "change": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991,
+     "description": "The change number"
+    },
+    "force": {
+     "description": "Revert even though an entry changed again since; this overwrites the later edit",
+     "type": "boolean"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "change"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "start_project",
+  "description": "Returns an interview script for setting up a project: one project page and its to-dos, in about 10 minutes. For a new account, or when the person asks to get started or start a project. Read-only.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "plan_event",
+  "description": "Guide for planning an event (a party, trip, move, launch, dinner): find or add the event, then build its task list with due dates tied to the event. Call it when the person asks for help planning an event. Follow the script; do not read it aloud.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "start_timeline",
+  "description": "Returns an interview script for setting up memory notes and a life timeline, in about 5 minutes (needs a plan). For when the person asks to start a timeline or set up memory. Read-only.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ }
+]

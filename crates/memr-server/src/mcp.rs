@@ -1,0 +1,926 @@
+//! MCP over JSON-RPC: the one place tool calls are answered. The tunnel feeds it frames from the relay; a local
+//! interface (stdio or localhost) can feed it the same way. It knows nothing about transports.
+//!
+//! Tool names and argument names match the hosted service (`supabase/functions/mcp/tools.ts`), and the hosted differences
+//! says which are ported. Data semantics are not re-implemented here: they are the hosted SQL functions, called through
+//! `memr-pg`. This file only parses arguments and shapes answers.
+
+use memr_pg::{Pg, PgError};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// The assistant instructions every connected assistant is given (text/instructions.txt).
+pub const INSTRUCTIONS: &str = include_str!("../text/instructions.txt");
+
+/// The guides' scripts (start a project, plan an event, start a timeline) and the server version.
+mod hosted {
+    include!("guides.rs");
+}
+
+/// What one call needs: the database, who the install belongs to, and what the license allows right now.
+pub struct Ctx<'a> {
+    pub pg: &'a mut Pg,
+    pub user: Uuid,
+    pub ns: Uuid,
+    pub writes: bool,
+    pub pictures: Option<&'a dyn crate::pictures::Pictures>,
+}
+
+/// The tool list, word for word as hosted lists it (names, descriptions, input schemas). `hosted-tools.json` is the
+/// `tools/list` the parity oracle recorded from the hosted tools (`parity/oracle`); the replay checks it entry by entry.
+fn tools() -> Value {
+    static TOOLS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    TOOLS
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../hosted-tools.json"))
+                .expect("hosted-tools.json is valid")
+        })
+        .clone()
+}
+
+/// Every tool hosted lists, for a client that asks while the database is not answering (a plan can hide `start_timeline`).
+pub fn all_tools() -> Value {
+    tools()
+}
+
+/// The answers that need no database. `None` means "not a static method".
+pub fn handle_static(req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": req.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "memr.io", "title": "memr.io", "version": hosted::SERVER_VERSION, "description": "Your tasks, notes and life events, shared with your AI assistant."},
+            "instructions": INSTRUCTIONS,
+        }),
+        "ping" => json!({}),
+        "tools/list" => return None, // which tools are listed depends on the person's plan
+        m if m.starts_with("notifications/") => return Some(Value::Null),
+        "tools/call" => return None,
+        _ => {
+            return Some(match id {
+                None => Value::Null,
+                Some(id) => {
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {method}")}})
+                }
+            });
+        }
+    };
+    Some(match id {
+        None => Value::Null, // a request with no id is a notification
+        Some(id) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+    })
+}
+
+/// Answer one JSON-RPC message. `Value::Null` means "send nothing" (a notification).
+pub async fn handle(cx: &mut Ctx<'_>, req: &Value) -> Value {
+    if let Some(v) = handle_static(req) {
+        return v;
+    }
+    let Some(id) = req.get("id").cloned() else {
+        return Value::Null;
+    };
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    if method == "tools/list" {
+        let paid = paid_namespaces(cx).await;
+        let list: Vec<Value> = tools()
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| paid || t["name"] != "start_timeline")
+            .collect();
+        return json!({"jsonrpc": "2.0", "id": id, "result": {"tools": list}});
+    }
+    let name = req
+        .pointer("/params/name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let args = req
+        .pointer("/params/arguments")
+        .cloned()
+        .unwrap_or(json!({}));
+    // Unknown tool, then arguments checked against the tool's schema: refused before any tool code runs, as hosted's SDK does.
+    let found = tools()
+        .as_array()
+        .and_then(|a| a.iter().find(|t| t["name"] == name))
+        .cloned();
+    let tool = match found {
+        Some(t) if name != "start_timeline" || paid_namespaces(cx).await => t,
+        _ => {
+            return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("Tool {name} not found")}});
+        }
+    };
+    let result = match crate::validate::arguments(name, &tool["inputSchema"], &args) {
+        Err(msg) => Err(msg),
+        Ok(args) => call(cx, name, &args).await,
+    };
+    let result = match result {
+        Ok(v) => json!({"content": [{"type": "text", "text": render(&v)}]}),
+        Err(msg) => json!({"isError": true, "content": [{"type": "text", "text": msg}]}),
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+/// Whether any of the person's namespaces has a plan that allows every kind (hosted `paidNamespaces`): it decides whether
+/// `start_timeline` is listed and whether a new person is told to start a project or to get a plan.
+async fn paid_namespaces(cx: &mut Ctx<'_>) -> bool {
+    let Ok(rows) = cx.pg.my_namespaces(cx.user).await else {
+        return false;
+    };
+    for g in rows.as_array().cloned().unwrap_or_default() {
+        if matches!(g["plan"].as_str(), None | Some("none")) {
+            continue;
+        }
+        let Some(id) = g["id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else {
+            continue;
+        };
+        if let Ok(limits) = cx.pg.namespace_limits(cx.user, id).await
+            && limits["allowed_kinds"]
+                .as_array()
+                .is_some_and(|k| k.iter().any(|x| x == "all"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
+    let user = cx.user;
+    let mut namespaces = cx.pg.my_namespaces(user).await.map_err(err)?;
+    for g in namespaces.as_array_mut().into_iter().flatten() {
+        if let Some(id) = g["id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) {
+            g["limits"] = cx.pg.namespace_limits(user, id).await.map_err(err)?;
+        }
+    }
+    let paid = paid_namespaces(cx).await;
+    let first_run = cx.pg.entry_count(user).await.map_err(err)? == 0;
+    let email = cx.pg.owner_email().await.map_err(err)?;
+    let mut out = serde_json::Map::new();
+    if !paid {
+        out.insert("no_plan".into(), json!(true));
+        out.insert("next_step".into(), json!("This account has no plan (there is no free plan), so nothing can be added yet. Tell the person to start their 14-day free trial of Personal at https://memr.io/billing, or to request beta access there while the beta is closed. Do not try to add anything until they have a plan."));
+    } else if first_run {
+        out.insert("first_run".into(), json!(true));
+        out.insert("next_step".into(), json!("Nothing is saved yet. Offer to start their first project: call start_project and follow it."));
+    }
+    out.insert("product".into(), json!({"name": "memr.io", "pronounced": "mem'ry'oh (MEM'ree'oh): three syllables, like 'memory' with the middle 'o' dropped, said as one word"}));
+    out.insert("user".into(), json!({"id": user, "email": email}));
+    out.insert("connector_client_id".into(), Value::Null);
+    out.insert("namespaces".into(), namespaces);
+    Ok(json!({PRETTY: Value::Object(out)}))
+}
+
+/// The three interview scripts (hosted `registerGuide`): any namespace whose plan allows every kind gets one.
+async fn guide(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
+    // A namespace that is not the person's has no limits: the same "no plan" answer hosted gives.
+    let limits = match s(a, "namespace").map(str::parse::<Uuid>) {
+        Some(Ok(x)) if x != cx.ns => Value::Null,
+        _ => cx.pg.namespace_limits(cx.user, cx.ns).await.map_err(err)?,
+    };
+    let plan = limits["plan"].as_str().unwrap_or("none").to_string();
+    let full = limits["allowed_kinds"]
+        .as_array()
+        .is_some_and(|k| k.iter().any(|x| x == "all"));
+    if !full {
+        return Err(hosted::NO_PLAN.to_string());
+    }
+    let text = match name {
+        "start_project" => format!(
+            "{}{}{}\n(Plan: {plan}.)",
+            hosted::PROJECT,
+            hosted::PROJECT_PAID,
+            hosted::WRAP
+        ),
+        "plan_event" => format!("{}{}\n(Plan: {plan}.)", hosted::PLAN_EVENT, hosted::WRAP),
+        _ => format!("{}{}\n(Plan: {plan}.)", hosted::TIMELINE, hosted::WRAP),
+    };
+    Ok(json!({RAW: text}))
+}
+
+fn s<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
+    a.get(k).and_then(Value::as_str)
+}
+
+/// How hosted words a failure: a rule broken is "Not saved: a; b"; anything else is the message itself.
+fn err(e: PgError) -> String {
+    match e {
+        PgError::Invalid(v) => format!("Not saved: {v}"),
+        other => other.to_string(),
+    }
+}
+
+/// Hosted sends compact JSON with empty values dropped (`JSON.stringify` with a replacer that turns null and "" into
+/// undefined): such keys vanish from objects, and become null inside arrays. Agents pay for every token.
+pub fn compact(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .filter(|(_, x)| !(x.is_null() || x.as_str() == Some("")))
+                .map(|(k, x)| (k.clone(), compact(x)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(
+            a.iter()
+                .map(|x| {
+                    if x.as_str() == Some("") {
+                        Value::Null
+                    } else {
+                        compact(x)
+                    }
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Most tools answer compact JSON ([`ok_text`]); whoami is pretty-printed as it is, and the guides are plain text.
+const RAW: &str = "\u{0}raw";
+const PRETTY: &str = "\u{0}pretty";
+fn render(v: &Value) -> String {
+    if let Some(t) = v.get(RAW).and_then(Value::as_str) {
+        return t.to_string();
+    }
+    if let Some(p) = v.get(PRETTY) {
+        return serde_json::to_string_pretty(p).unwrap_or_default();
+    }
+    ok_text(v)
+}
+
+fn ok_text(v: &Value) -> String {
+    if v.is_null() || v.as_str() == Some("") {
+        return "null".into();
+    }
+    compact(v).to_string()
+}
+
+async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
+    // One person, one namespace: naming any other is the same "not found" a non-member gets on hosted.
+    if let Some(x) = s(a, "namespace")
+        && !matches!(name, "start_project" | "plan_event" | "start_timeline")
+        && x.parse::<Uuid>().ok() != Some(cx.ns)
+    {
+        return Err(format!("not found: namespace {x}"));
+    }
+    if matches!(name, "add" | "update" | "revert") && !cx.writes {
+        return Err("read-only: this install's license has lapsed. Renew at memr.io; nothing has been hidden or deleted.".into());
+    }
+    if let Some(r) = crate::tools::call(cx, name, a).await {
+        return r;
+    }
+    let (user, ns) = (cx.user, cx.ns);
+    let limit = a
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(20)
+        .clamp(1, 100) as i32;
+    match name {
+        "whoami" => whoami(cx).await,
+        "start_project" | "plan_event" | "start_timeline" => guide(cx, name, a).await,
+        "search" => {
+            let rows = cx
+                .pg
+                .search_entries(user, ns, s(a, "query"), s(a, "kind"), s(a, "lane"), limit)
+                .await
+                .map_err(err)?;
+            Ok(json!({"count": rows.as_array().map_or(0, Vec::len), "results": rows}))
+        }
+        "get" => {
+            let id = s(a, "id").ok_or("id is required")?;
+            cx.pg
+                .get_entry(user, ns, id)
+                .await
+                .map_err(err)?
+                .ok_or_else(|| format!("not found: {id}"))
+        }
+        "recent_changes" => cx
+            .pg
+            .recent_changes(user, ns, limit, s(a, "actor"), s(a, "since"))
+            .await
+            .map_err(err),
+        "revert" => {
+            let n = a
+                .get("change")
+                .and_then(Value::as_i64)
+                .ok_or("change is required")?;
+            let force = a.get("force").and_then(Value::as_bool).unwrap_or(false);
+            cx.pg.revert_change(user, ns, n, force).await.map_err(err)
+        }
+        _ => Err(format!("unknown tool: {name}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rpc(method: &str, params: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    }
+
+    #[test]
+    fn handshake_and_tool_list_need_no_database() {
+        let init =
+            handle_static(&rpc("initialize", json!({"protocolVersion": "2025-06-18"}))).unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "memr.io");
+        assert!(handle_static(&rpc("tools/list", json!({}))).is_none()); // which tools are listed depends on the plan
+        assert_eq!(
+            handle_static(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            handle_static(&rpc("nope", json!({}))).unwrap()["error"]["code"],
+            -32601
+        );
+        assert!(handle_static(&rpc("tools/call", json!({}))).is_none()); // needs the database
+    }
+
+    #[test]
+    fn results_are_compact_like_hosted() {
+        let v = json!({"a": 1, "b": null, "c": "", "d": [null, "", "x", {"e": null, "f": 2}], "g": {"h": ""}});
+        assert_eq!(
+            compact(&v),
+            json!({"a": 1, "d": [null, null, "x", {"f": 2}], "g": {}})
+        );
+        assert_eq!(ok_text(&Value::Null), "null");
+        assert_eq!(ok_text(&json!("")), "null");
+        assert_eq!(
+            ok_text(&json!({"n": 0, "f": false})),
+            r#"{"n":0,"f":false}"#
+        );
+    }
+
+    #[test]
+    fn instructions_are_hosted_words() {
+        assert!(INSTRUCTIONS.starts_with("memr.io: a person's notes, to-dos and life events"));
+        assert!(INSTRUCTIONS.contains("Event summaries are one short diary line"));
+        assert!(!INSTRUCTIONS.contains("`") && INSTRUCTIONS.lines().count() > 25);
+    }
+
+    async fn setup() -> Option<(Pg, Uuid, Uuid)> {
+        let url = std::env::var("MEMR_TEST_PG").ok()?;
+        let mut pg = Pg::connect(&url).await.unwrap();
+        let (u, n) = pg
+            .bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+        Some((pg, u, n))
+    }
+
+    async fn call_tool(cx: &mut Ctx<'_>, name: &str, args: Value) -> (bool, Value) {
+        let r = handle(
+            cx,
+            &rpc("tools/call", json!({"name": name, "arguments": args})),
+        )
+        .await;
+        let is_err = r["result"]["isError"].as_bool().unwrap_or(false);
+        let text = r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        (
+            is_err,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+    }
+
+    #[tokio::test]
+    async fn add_search_revert_through_the_tools() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+        };
+        let title = format!(
+            "Zebra checkup {}",
+            &Uuid::new_v4().simple().to_string()[..8]
+        );
+        let (err, added) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": title, "detail": "annual"}),
+        )
+        .await;
+        assert!(!err, "{added}");
+        let (_, found) = call_tool(&mut cx, "search", json!({"query": title})).await;
+        assert_eq!(found["results"][0]["id"], added["id"]);
+        let (err, _) = call_tool(&mut cx, "revert", json!({"change": added["change"]})).await;
+        assert!(!err);
+        let (_, found) = call_tool(&mut cx, "search", json!({"query": title})).await;
+        assert_eq!(found["results"].as_array().map(Vec::len), Some(0));
+        // validation problems come back as tool errors an assistant can act on, in hosted's words
+        let (err, msg) = call_tool(&mut cx, "add", json!({"kind": "event", "title": "Trip"})).await;
+        assert!(err);
+        assert_eq!(
+            msg.as_str().unwrap(),
+            "Not saved: title and lane are required for an event"
+        );
+        let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
+        assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
+        let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
+        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 16);
+    }
+
+    /// Picture files kept in memory, for the tests.
+    #[derive(Default)]
+    struct MemPictures(std::sync::Mutex<std::collections::HashMap<String, (Vec<u8>, String)>>);
+    #[async_trait::async_trait]
+    impl crate::pictures::Pictures for MemPictures {
+        async fn put(&self, path: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(path.into(), (bytes.to_vec(), mime.into()));
+            Ok(())
+        }
+        async fn get(&self, path: &str) -> Option<(Vec<u8>, String)> {
+            self.0.lock().unwrap().get(path).cloned()
+        }
+        fn link(&self, path: &str, seconds: u64) -> String {
+            format!("http://test/api/pictures/{path}?valid={seconds}")
+        }
+        fn check(&self, _: &str, _: u64, _: &str) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn pictures_through_the_tools() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let store = MemPictures::default();
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: Some(&store),
+        };
+        // a 1x1 PNG
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let name = format!("Pic {}", &Uuid::new_v4().simple().to_string()[..8]);
+        let (e, added) = call_tool(&mut cx, "add", json!({"kind": "note", "name": name, "image_base64": format!("data:image/png;base64,{png}")})).await;
+        assert!(!e, "{added}");
+        assert_eq!(added["picture"]["mime"], "image/png");
+        assert!(
+            added["picture"]["url"]
+                .as_str()
+                .unwrap()
+                .contains("/api/pictures/")
+        );
+        let id = added["id"].as_str().unwrap().to_string();
+        let (_, got) = call_tool(&mut cx, "get", json!({"id": id})).await;
+        assert_eq!(got["picture"]["url_valid_seconds"], 3600);
+        // a bad image refuses the whole add
+        let (e, msg) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": format!("{name} bad"), "image_base64": "AAAA"}),
+        )
+        .await;
+        assert!(
+            e && msg
+                .as_str()
+                .unwrap()
+                .starts_with("Not saved: the image must be"),
+            "{msg}"
+        );
+        let (_, none) = call_tool(&mut cx, "search", json!({"query": format!("{name} bad")})).await;
+        assert_eq!(none["results"].as_array().map(Vec::len), Some(0));
+        // set replaces, remove takes it off, revert brings it back
+        let (e, set) = call_tool(
+            &mut cx,
+            "set_picture",
+            json!({"id": id, "image_base64": png}),
+        )
+        .await;
+        assert!(!e && set["change"].is_number(), "{set}");
+        let (e, removed) = call_tool(&mut cx, "remove_picture", json!({"id": id})).await;
+        assert!(!e && removed["change"].is_number(), "{removed}");
+        let (_, again) = call_tool(&mut cx, "remove_picture", json!({"id": id})).await;
+        assert_eq!(again["note"], "this entry has no picture");
+        let (_, got) = call_tool(&mut cx, "get", json!({"id": id})).await;
+        assert!(got.get("picture").is_none());
+        let (e, _) = call_tool(&mut cx, "revert", json!({"change": removed["change"]})).await;
+        assert!(!e);
+        let (_, got) = call_tool(&mut cx, "get", json!({"id": id})).await;
+        assert_eq!(got["picture"]["mime"], "image/png");
+        // without storage the entry is kept and the result says so
+        let mut bare = Ctx {
+            pg: cx.pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+        };
+        let (e, r) = call_tool(
+            &mut bare,
+            "add",
+            json!({"kind": "note", "name": format!("{name} nostore"), "image_base64": png}),
+        )
+        .await;
+        assert!(
+            !e && r["picture_error"]
+                .as_str()
+                .unwrap()
+                .contains("the entry was saved but its picture was not"),
+            "{r}"
+        );
+    }
+
+    #[tokio::test]
+    async fn lapsed_license_is_read_only_but_still_readable() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: false,
+            pictures: None,
+        };
+        let (err, msg) = call_tool(&mut cx, "add", json!({"kind": "note", "name": "No"})).await;
+        assert!(err && msg.as_str().unwrap().contains("read-only"));
+        let (err, found) = call_tool(&mut cx, "search", json!({})).await;
+        assert!(!err && found["counts"].is_object());
+    }
+
+    #[tokio::test]
+    async fn the_ported_tools_run_against_the_real_schema() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+        };
+        let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+        let (e, _) = call_tool(&mut cx, "lanes", json!({})).await;
+        assert!(!e);
+        let key = format!("gifts-{tag}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "lanes",
+            json!({"action": "add", "key": key, "label": "Gifts"}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "lanes",
+            json!({"action": "update", "key": key, "color": "#aabbcc", "hidden": true}),
+        )
+        .await;
+        assert!(
+            !e && v["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["key"] == key.as_str() && l["hidden"] == true),
+            "{v}"
+        );
+        let (e, v) = call_tool(&mut cx, "lanes", json!({"action": "update", "key": key})).await;
+        assert!(
+            e && v == "Not saved: nothing to change: give label, color, position or hidden",
+            "{v}"
+        );
+        let (e, v) = call_tool(&mut cx, "lanes", json!({"action": "delete", "key": key})).await;
+        assert!(
+            !e && !v["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["key"] == key.as_str())
+        );
+        let (e, v) = call_tool(&mut cx, "lanes", json!({"action": "delete", "key": "nope"})).await;
+        assert!(
+            e && v
+                .as_str()
+                .unwrap()
+                .starts_with("not found: lane nope in this namespace (lanes here: "),
+            "{v}"
+        );
+
+        let (_, org) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "org", "name": format!("Acme {tag}")}),
+        )
+        .await;
+        // a year no other run is likely to use, so a range search finds exactly this run's event
+        let year = format!("{}", 1000 + u32::from_str_radix(&tag, 16).unwrap() % 8000);
+        let (_, ev) = call_tool(&mut cx, "add", json!({"kind": "event", "title": format!("Joined {tag}"), "lane": "career", "confidence": "confirmed", "source": "from-test", "start": year})).await;
+        let (e, v) = call_tool(
+            &mut cx,
+            "link",
+            json!({"id": ev["id"], "add": [org["id"]], "source": "from-test"}),
+        )
+        .await;
+        assert!(!e && v["change"].is_number(), "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "link",
+            json!({"id": ev["id"], "add": [org["id"]], "source": "from-test"}),
+        )
+        .await;
+        assert!(!e && v["note"] == "nothing changed", "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "link",
+            json!({"id": ev["id"], "add": ["nonsense"], "source": "x"}),
+        )
+        .await;
+        assert!(
+            e && v
+                .as_str()
+                .unwrap()
+                .contains("isn't a person, place or org id"),
+            "{v}"
+        );
+        let (e, g) = call_tool(&mut cx, "get", json!({"id": ev["id"]})).await;
+        assert!(
+            !e && g["links"][0]["entity_id"] == org["id"]
+                && g["effective"]["start"] == year.as_str()
+                && g["changes"].is_array(),
+            "{g}"
+        );
+        let (e, g) = call_tool(&mut cx, "get", json!({"id": org["id"]})).await;
+        assert!(
+            !e && g["kind"] == "org" && g["events"][0]["id"] == ev["id"],
+            "{g}"
+        );
+        let (e, v) = call_tool(&mut cx, "get", json!({"id": "ev:nope"})).await;
+        assert!(e && v == "not found: entry ev:nope");
+
+        let (e, v) = call_tool(&mut cx, "search", json!({})).await;
+        assert!(
+            !e && v["counts"]["events"].as_i64().unwrap() >= 1 && v["lanes"].is_array(),
+            "{v}"
+        );
+        let (e, v) = call_tool(&mut cx, "search", json!({"query": format!("Acme {tag}")})).await;
+        assert!(
+            !e && v["results"][0]["kind"] == "org"
+                && v["results"][0]["name"] == format!("Acme {tag}").as_str(),
+            "{v}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "search",
+            json!({"from": year, "to": year, "lane": "career"}),
+        )
+        .await;
+        assert!(
+            !e && v["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["id"] == ev["id"]),
+            "{v}"
+        );
+        let (e, v) = call_tool(&mut cx, "search", json!({"linked_to": org["id"]})).await;
+        assert!(!e && v["events"][0]["id"] == ev["id"], "{v}");
+        let (e, v) = call_tool(&mut cx, "search", json!({"kind": "todo"})).await;
+        assert!(!e && v["notes"].is_array(), "{v}");
+        let (e, v) = call_tool(&mut cx, "search", json!({"needs_date": true, "limit": 2})).await;
+        assert!(!e && v["events"].is_array(), "{v}");
+
+        let (_, proj) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "project", "name": format!("Garden {tag}")}),
+        )
+        .await;
+        let (_, todo) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "todo", "name": "Dig bed", "parent_id": proj["id"]}),
+        )
+        .await;
+        let (e, v) = call_tool(&mut cx, "open_project", json!({})).await;
+        assert!(!e && v["projects"].is_array(), "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "open_project",
+            json!({"project": format!("garden {tag}")}),
+        )
+        .await;
+        assert!(
+            !e && v["project"]["id"] == proj["id"]
+                && v["rules"] == "none yet"
+                && v["setup"].is_string(),
+            "{v}"
+        );
+        assert_eq!(v["ready"][0]["id"], todo["id"], "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "open_project",
+            json!({"project": "no such project xyz"}),
+        )
+        .await;
+        assert!(e && v == "not found: project no such project xyz");
+        let (e, v) = call_tool(&mut cx, "whats_next", json!({})).await;
+        assert!(
+            !e && v["today"].as_str().unwrap().len() == 10
+                && v["totals"]["open"].as_i64().unwrap() >= 1
+                && v["needs_cleanup"].is_object(),
+            "{v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_and_update_follow_hosted() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+        };
+        let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+        // a project with a rules note: its rules come back with each write inside it
+        let (_, proj) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "project", "name": format!("Shed {tag}")}),
+        )
+        .await;
+        let (e, rules) = call_tool(&mut cx, "add", json!({"kind": "note", "subkind": "rules", "name": format!("Shed {tag}: rules"), "detail": "Ask before buying wood.", "parent_id": proj["id"]})).await;
+        assert!(!e, "{rules}");
+        let (e, t1) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": "Measure", "parent_id": proj["id"], "assignee": " Kyle ", "due": "2030-01-05"})).await;
+        assert!(
+            !e && t1["project_rules"][0]["rules"] == "Ask before buying wood.",
+            "{t1}"
+        );
+        let (e, t2) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": "Buy wood", "parent_id": proj["id"], "blocked_by": [t1["id"]]})).await;
+        assert!(!e, "{t2}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t2["id"]})).await;
+        assert_eq!(
+            (g["blockers"][0]["id"].clone(), g["meta"]["status"].as_str()),
+            (t1["id"].clone(), Some("open")),
+            "{g}"
+        );
+        let (_, g1) = call_tool(&mut cx, "get", json!({"id": t1["id"]})).await;
+        assert_eq!(
+            (g1["meta"]["assignee"].as_str(), g1["meta"]["due"].as_str()),
+            (Some("kyle"), Some("2030-01-05")),
+            "{g1}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": "x", "blocked_by": [t1["id"]]}),
+        )
+        .await;
+        assert!(e && v == "Not saved: only a to-do can be blocked by other to-dos");
+        let (e, v) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "person", "name": "Mail a@b.co"}),
+        )
+        .await;
+        assert!(e && v == "Not saved: contains an email address", "{v}");
+
+        // an event in pieces
+        let (e, ev) = call_tool(&mut cx, "add", json!({"kind": "event", "title": format!("Band {tag}"), "lane": "band", "confidence": "confirmed", "source": "from-test",
+            "spans": [{"start": "2010", "end": "2012"}, {"start": "2015"}]})).await;
+        assert!(!e, "{ev}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": ev["id"]})).await;
+        assert_eq!(
+            (
+                g["start"].as_str(),
+                g["ongoing"].as_bool(),
+                g["spans"].as_array().map(Vec::len)
+            ),
+            (Some("2010"), Some(true), Some(2)),
+            "{g}"
+        );
+        let (e, v) = call_tool(&mut cx, "add", json!({"kind": "event", "title": "T", "lane": "band", "confidence": "confirmed", "source": "s", "start": "2010", "spans": [{"start": "2010", "end": "2011"}, {"start": "2013"}]})).await;
+        assert!(
+            e && v == "Not saved: pass spans or start, end and ongoing, not both",
+            "{v}"
+        );
+        let (e, v) = call_tool(&mut cx, "add", json!({"kind": "event", "title": "T", "lane": "band", "confidence": "confirmed", "source": "s", "person_ids": ["place:x"]})).await;
+        assert!(e && v == "Not saved: \"place:x\" isn't a person id", "{v}");
+
+        // update: an event needs a source; append; the viewer-link guard; done with a result goes to the project log
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": ev["id"], "changes": {"summary": "Played"}}),
+        )
+        .await;
+        assert!(e && v == "Not saved: source is required to update an event");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": ev["id"], "changes": {"name": "x"}, "source": "s"}),
+        )
+        .await;
+        assert!(e && v == "Not saved: name are for notes, not events", "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t1["id"], "changes": {"title": "x"}}),
+        )
+        .await;
+        assert!(e && v == "Not saved: can't edit title on a note", "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t1["id"], "changes": {"detail": "see [Acme](#entity=org:acme)"}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t1["id"], "changes": {"detail": "no links now"}}),
+        )
+        .await;
+        assert!(
+            e && v
+                .as_str()
+                .unwrap()
+                .starts_with("Not saved: the new detail drops links to org:acme."),
+            "{v}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t1["id"], "append": "and more"}),
+        )
+        .await;
+        assert!(!e && v["change"].is_number(), "{v}");
+        let (_, g1) = call_tool(&mut cx, "get", json!({"id": t1["id"]})).await;
+        assert_eq!(g1["detail"], "see [Acme](#entity=org:acme)\nand more");
+        let (e, v) = call_tool(&mut cx, "update", json!({"id": t1["id"], "result": "x"})).await;
+        assert!(e && v == "Not saved: result goes with status done on a to-do");
+        let (e, v) = call_tool(&mut cx, "update", json!({"id": t1["id"], "changes": {"status": "done"}, "result": "Measured the wall", "by": "From-Claude"})).await;
+        assert!(
+            !e && v["logged"][0]["role"] == "log" && v["logged"][0]["id"].is_string(),
+            "{v}"
+        );
+        let (_, log) = call_tool(&mut cx, "get", json!({"id": v["logged"][0]["id"]})).await;
+        let body = log["detail"].as_str().unwrap();
+        assert!(
+            body.contains("(claude): Done: Measure: Measured the wall"),
+            "{body}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t2["id"], "decision": "Use cedar", "why": "it lasts"}),
+        )
+        .await;
+        assert!(!e && v["logged"][0]["role"] == "decisions", "{v}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": ev["id"], "log": "x", "source": "s"}),
+        )
+        .await;
+        assert!(
+            e && v
+                .as_str()
+                .unwrap()
+                .contains("log, decision and result need a project"),
+            "{v}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t2["id"], "changes": {"project": t2["id"]}}),
+        )
+        .await;
+        assert!(e && v == "Not saved: a page can't be its own parent", "{v}");
+
+        // delete hides it; a second identical update changes nothing
+        let (e, v) = call_tool(&mut cx, "update", json!({"id": t2["id"], "delete": true})).await;
+        assert!(!e && v["change"].is_number(), "{v}");
+        let (e, v) = call_tool(&mut cx, "get", json!({"id": t2["id"]})).await;
+        assert!(e && v.as_str().unwrap().starts_with("not found: entry"));
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t1["id"], "changes": {"importance": 6}}),
+        )
+        .await;
+        assert!(!e && v["note"] == "nothing changed", "{v}");
+    }
+}

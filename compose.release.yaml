@@ -1,0 +1,71 @@
+# Self-hosted memr, from the published images. Get this file and a .env without cloning anything:
+#   docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml
+#   docker run --rm ghcr.io/memr-io/memrd env > .env
+#   docker compose up -d
+#   docker compose exec memr /memrd token      # the bearer token for Claude's MCP config (or run with MEMR_AUTH=none)
+# Then open http://127.0.0.1:8787/ (the viewer) or point Claude at http://127.0.0.1:8787/mcp. Nothing else is exposed.
+# MEMR_VERSION pins a release (default: the latest); `docker compose pull && docker compose up -d` upgrades.
+name: memr
+
+services:
+  db:
+    image: ghcr.io/memr-io/memr-postgres:${MEMR_VERSION:-latest}
+    environment:
+      POSTGRES_PASSWORD: ${MEMR_DB_ADMIN_PASSWORD:?missing .env, create it with docker run --rm ghcr.io/memr-io/memrd env > .env}
+      MEMR_APP_PASSWORD: ${MEMR_DB_PASSWORD:?missing .env, create it with docker run --rm ghcr.io/memr-io/memrd env > .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot, as the database admin: applies the schema, creates the one owner and the install key and token. Safe to run
+  # again. The long-running service below never sees the admin password.
+  init:
+    image: ghcr.io/memr-io/memrd:${MEMR_VERSION:-latest}
+    command: ["init"]
+    environment:
+      MEMR_DATABASE_URL: host=db user=postgres password=${MEMR_DB_ADMIN_PASSWORD} dbname=postgres
+    volumes:
+      - home:/data
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  memr:
+    image: ghcr.io/memr-io/memrd:${MEMR_VERSION:-latest}
+    command: ["serve"]
+    environment:
+      MEMR_DATABASE_URL: host=db user=memr_app password=${MEMR_DB_PASSWORD} dbname=postgres
+      # `MEMR_AUTH=none docker compose up -d` for a service on your own machine with nothing to sign in to. Safe here
+      # because the port below is published on 127.0.0.1 only; the service still answers only requests that name this machine.
+      MEMR_AUTH: ${MEMR_AUTH:-token}
+      MEMR_ALLOW_OPEN_BIND: "1"
+      MEMR_ALLOWED_HOSTS: ${MEMR_ALLOWED_HOSTS:-}
+    volumes:
+      - home:/data
+    ports:
+      - "${MEMR_BIND:-127.0.0.1}:${MEMR_PORT:-8787}:8787"
+    depends_on:
+      init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  # On demand: `docker compose run --rm backup` writes a timestamped pg_dump to the `backups` volume.
+  backup:
+    image: ghcr.io/memr-io/memr-postgres:${MEMR_VERSION:-latest}
+    profiles: ["backup"]
+    entrypoint: ["sh", "-c", "pg_dump -h db -U postgres -Fc postgres > /backups/memr-$$(date +%Y%m%d-%H%M%S).dump && ls -l /backups"]
+    environment:
+      PGPASSWORD: ${MEMR_DB_ADMIN_PASSWORD}
+    volumes:
+      - backups:/backups
+    depends_on:
+      db: {condition: service_healthy}
+
+volumes:
+  db:
+  home:
+  backups:

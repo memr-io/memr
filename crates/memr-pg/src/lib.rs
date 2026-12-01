@@ -1,0 +1,430 @@
+//! The self-hosted data layer: the **hosted SQL functions, called unchanged**.
+//!
+//! Hosted memr.io keeps its data rules in Postgres (`save_entry`, `search_entries`, `recent_changes`, `revert_change`,
+//! `namespace_limits`, row-level security, plan limits). The TypeScript tools only validate input, build a row and call
+//! them. This crate is the Rust equivalent of that thin layer, so what a call *means* is the hosted SQL's business, and
+//! cannot drift. The database is the baseline schema in `db/` (the same schema the hosted service runs).
+//!
+//! Every call runs the way PostgREST runs hosted requests: in a transaction, as the `authenticated` role, with the
+//! caller's claims in `request.jwt.claims`, so `auth.uid()`, row-level security and the plan checks all apply.
+
+use memr_core::{NewEntry, ValidationError};
+use serde_json::{Value, json};
+use tokio_postgres::{Client, NoTls, Transaction};
+use uuid::Uuid;
+
+pub use tokio_postgres::types::ToSql;
+
+mod schema;
+pub use schema::bundled_migrations;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PgError {
+    /// The database refused (a hosted function raised, a limit or row-level security said no). The message is the
+    /// database's own, and is what the assistant reads: hosted's tools pass it on the same way.
+    #[error("{0}")]
+    Db(String),
+    #[error("{0}")]
+    Invalid(#[from] ValidationError),
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// Anything else the database said (a constraint, a syntax problem): hosted shows only "internal error" and logs it.
+    #[error("internal error")]
+    Internal(String),
+}
+
+impl From<tokio_postgres::Error> for PgError {
+    fn from(e: tokio_postgres::Error) -> Self {
+        match e.as_db_error() {
+            // Rules our functions and triggers raise (P0001) and permission refusals (42501) are for the assistant to read.
+            Some(db) if matches!(db.code().code(), "P0001" | "42501") => {
+                PgError::Db(db.message().to_string())
+            }
+            Some(db) => {
+                eprintln!(
+                    "memrd: database error {}: {}",
+                    db.code().code(),
+                    db.message()
+                );
+                PgError::Internal(db.message().to_string())
+            }
+            None => {
+                eprintln!("memrd: database error: {e}");
+                PgError::Internal(e.to_string())
+            }
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, PgError>;
+
+pub struct Pg {
+    client: Client,
+}
+
+/// What `add` did.
+#[derive(Debug, Clone)]
+pub struct Added {
+    /// The change number, or none when the write changed nothing.
+    pub change: Option<i64>,
+    pub id: String,
+}
+
+impl Pg {
+    pub async fn connect(url: &str) -> Result<Self> {
+        let (client, conn) = tokio_postgres::connect(url, NoTls).await?;
+        tokio::spawn(async move {
+            if let Err(e) = conn.await {
+                eprintln!("database connection ended: {e}");
+            }
+        });
+        Ok(Self { client })
+    }
+
+    /// True once the connection has ended (the database restarted, the network dropped): reconnect.
+    pub fn is_closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
+    /// Is the database answering?
+    pub async fn ping(&mut self) -> Result<()> {
+        self.client.simple_query("select 1").await?;
+        Ok(())
+    }
+
+    /// A transaction acting as `user`, as PostgREST would run their request.
+    async fn tx_as(&mut self, user: Uuid) -> Result<Transaction<'_>> {
+        let tx = self.client.transaction().await?;
+        tx.batch_execute("set local role authenticated").await?;
+        let claims = json!({"sub": user, "role": "authenticated"}).to_string();
+        tx.execute(
+            "select set_config('request.jwt.claims', $1, true)",
+            &[&claims],
+        )
+        .await?;
+        Ok(tx)
+    }
+
+    // --- the one owner (setup, not a request: runs with the connection's own role) -----------------------------
+
+    /// The install's one person. Creates them on first run and gives them the plan the license names. The database's
+    /// sign-up trigger creates their private (home) namespace. Idempotent.
+    pub async fn bootstrap_owner(&mut self, email: &str, plan: &str) -> Result<(Uuid, Uuid)> {
+        let (user, ns, _) = self.bootstrap_owner_new(email, plan, false).await?;
+        Ok((user, ns))
+    }
+
+    /// [`bootstrap_owner`](Self::bootstrap_owner), also saying whether this call created the person. With `starter_lanes`,
+    /// a new person's namespace starts with four lanes (life, career, relationship, travel) instead of the eight the
+    /// sign-up trigger seeds (see `db/selfhost.sql`, section 5). Only `memrd init` asks for that.
+    pub async fn bootstrap_owner_new(
+        &mut self,
+        email: &str,
+        plan: &str,
+        starter_lanes: bool,
+    ) -> Result<(Uuid, Uuid, bool)> {
+        let tx = self.client.transaction().await?;
+        // Serialize first-run setup: two racing calls must not each create "the" owner.
+        tx.execute("select pg_advisory_xact_lock(7734001)", &[])
+            .await?;
+        let existing = tx
+            .query_opt("select id from auth.users order by created_at limit 1", &[])
+            .await?;
+        let created = existing.is_none();
+        let user: Uuid = match existing {
+            Some(r) => r.get(0),
+            None => {
+                let id = Uuid::new_v4();
+                tx.execute(
+                    "insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now())",
+                    &[&id, &email],
+                )
+                .await?;
+                id
+            }
+        };
+        tx.execute("select private.set_user_plan($1, $2)", &[&user, &plan])
+            .await?;
+        let ns: Uuid = tx
+            .query_one(
+                "select id from public.namespaces where kind = 'private' and billing_owner = $1",
+                &[&user],
+            )
+            .await?
+            .get(0);
+        if created && starter_lanes {
+            // A new install starts with four lanes; the sign-up trigger seeded eight (see db/selfhost.sql, section 5).
+            tx.execute(
+                "delete from public.lane l using public.namespaces n where l.namespace_id = n.id and n.kind = 'private' and n.billing_owner = $1 and l.builtin and l.key in ('home', 'education', 'band', 'other')",
+                &[&user],
+            )
+            .await?;
+            tx.execute(
+                "update public.lane l set position = v.pos from (values ('life', 0), ('career', 1), ('relationship', 2), ('travel', 3)) v(key, pos), public.namespaces n where l.namespace_id = n.id and n.kind = 'private' and n.billing_owner = $1 and l.key = v.key",
+                &[&user],
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok((user, ns, created))
+    }
+
+    /// The install's person and home namespace, if setup has run. Goes through `selfhost.owner()` (a narrow
+    /// SECURITY DEFINER function), so the service's own low-privilege role can ask without being able to read `auth.users`.
+    pub async fn owner(&mut self) -> Result<Option<(Uuid, Uuid)>> {
+        let row = self
+            .client
+            .query_opt("select user_id, namespace_id from selfhost.owner()", &[])
+            .await?;
+        Ok(row.map(|r| (r.get(0), r.get(1))))
+    }
+
+    /// How many entries the person can see that are not deleted (whoami: none means a first run).
+    pub async fn entry_count(&mut self, user: Uuid) -> Result<i64> {
+        let tx = self.tx_as(user).await?;
+        let n: i64 = tx
+            .query_one("select count(*) from public.entry where not deleted", &[])
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(n)
+    }
+
+    /// The owner's email address (whoami shows it).
+    pub async fn owner_email(&mut self) -> Result<Option<String>> {
+        let row = self
+            .client
+            .query_one("select selfhost.owner_email()", &[])
+            .await?;
+        Ok(row.get(0))
+    }
+
+    /// Bring the database schema up to what this build ships: the compatibility prelude, the baseline and later migrations
+    /// (unchanged), then the self-host guards. Needs the admin role (it creates roles' objects and extensions' tables);
+    /// the service itself never runs this. Returns the names it applied, none when already current.
+    pub async fn migrate_schema(&mut self) -> Result<Vec<String>> {
+        schema::migrate(&mut self.client).await
+    }
+
+    /// Run a read as `user` (row-level security applies) and get back each row as JSON. The query must select one
+    /// jsonb column, e.g. `select to_jsonb(t) from (...) t`. This is how the viewer's API reads: the shaping is Rust's,
+    /// the rules are the database's.
+    pub async fn json_rows(
+        &mut self,
+        user: Uuid,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Value>> {
+        let tx = self.tx_as(user).await?;
+        let rows = tx.query(sql, params).await?;
+        tx.commit().await?;
+        Ok(rows.iter().map(|r| r.get::<_, Value>(0)).collect())
+    }
+
+    // --- the hosted functions ----------------------------------------------------------------------------------
+
+    pub async fn save_entry(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        row: &Value,
+        links: &Value,
+        roles: &[String],
+        reason: Option<&str>,
+    ) -> Result<Option<i64>> {
+        let tx = self.tx_as(user).await?;
+        let roles = roles.to_vec();
+        // A JSON null means "leave the links as they are": hosted passes SQL NULL there.
+        let links: Option<&Value> = (!links.is_null()).then_some(links);
+        let n: Option<i64> = tx
+            .query_one(
+                "select public.save_entry($1, $2, $3, $4, $5)",
+                &[&ns, row, &links, &roles, &reason],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(n)
+    }
+
+    /// Keyword (and, once vectors exist, meaning) search, as the hosted `search` tool runs it. Rows come back as the
+    /// function returns them (id, kind, title, summary, lane, dates, score, match...).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search_entries(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        query: Option<&str>,
+        kind: Option<&str>,
+        lane: Option<&str>,
+        limit: i32,
+    ) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .query_one(
+                "select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from public.search_entries(
+                   array[$1]::uuid[], $2::text, $3::text, $4::text, null, null, null, null, $5::int, null) r",
+                &[&ns, &query, &kind, &lane, &limit],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
+    pub async fn recent_changes(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        limit: i32,
+        actor: Option<&str>,
+        since: Option<&str>,
+    ) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .query_one(
+                "select public.recent_changes(array[$1]::uuid[], $2::int, $3::text, $4::text::timestamptz)",
+                &[&ns, &limit, &actor, &since],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
+    pub async fn revert_change(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        change: i64,
+        force: bool,
+    ) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .query_one(
+                "select public.revert_change($1, $2, $3)",
+                &[&ns, &change, &force],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
+    pub async fn namespace_limits(&mut self, user: Uuid, ns: Uuid) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Option<Value> = tx
+            .query_one("select public.namespace_limits($1)", &[&ns])
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v.unwrap_or(Value::Null))
+    }
+
+    pub async fn my_namespaces(&mut self, user: Uuid) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .query_one("select coalesce(jsonb_agg(to_jsonb(n) order by n.name), '[]'::jsonb) from public.my_namespaces n", &[])
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
+    /// One entry as stored (row-level security applies). `None` when it does not exist or is deleted.
+    pub async fn get_entry(&mut self, user: Uuid, ns: Uuid, id: &str) -> Result<Option<Value>> {
+        let tx = self.tx_as(user).await?;
+        let row = tx
+            .query_opt("select to_jsonb(e) from public.entry e where e.namespace_id = $1 and e.id = $2 and not e.deleted", &[&ns, &id])
+            .await?;
+        tx.commit().await?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
+    /// Does an id exist at all (deleted ones too: ids are never reused for a different entry)?
+    async fn id_taken(&mut self, user: Uuid, ns: Uuid, id: &str) -> Result<bool> {
+        let tx = self.tx_as(user).await?;
+        let found = tx
+            .query_opt(
+                "select 1 from public.entry where namespace_id = $1 and id = $2",
+                &[&ns, &id],
+            )
+            .await?
+            .is_some();
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    // --- the tools' own logic (hosted: tools.ts; here: memr-core rules, then the hosted function) ---------------
+
+    /// `add`: validate, pick an id, and save. Mirrors the hosted tool: only people, places and orgs are unique by
+    /// name (a deleted one comes back under its old id); anything else gets a short suffix when its id is taken.
+    pub async fn add(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        new: &NewEntry,
+        reason: Option<&str>,
+    ) -> Result<Added> {
+        let checked = new.validate()?;
+        let id = if checked.unique_by_name {
+            if let Some(existing) = self.get_entry(user, ns, &checked.id_base).await? {
+                let title = existing["title"].as_str().unwrap_or("");
+                return Err(ValidationError(vec![format!(
+                    "already exists as {} ({title}); update it instead",
+                    checked.id_base
+                )])
+                .into());
+            }
+            checked.id_base.clone()
+        } else {
+            let mut id = checked.id_base.clone();
+            while self.id_taken(user, ns, &id).await? {
+                id = format!(
+                    "{}-{}",
+                    checked.id_base,
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+            }
+            id
+        };
+        let row = checked.row(&id, new);
+        let change = self
+            .save_entry(user, ns, &row, &json!([]), &[], reason)
+            .await?;
+        Ok(Added { change, id })
+    }
+
+    /// `update` of the simple fields: read the row, change it, save it whole (as hosted's update does).
+    pub async fn update(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        id: &str,
+        patch: &Value,
+        reason: Option<&str>,
+    ) -> Result<Added> {
+        let mut row = self
+            .get_entry(user, ns, id)
+            .await?
+            .ok_or_else(|| PgError::NotFound(id.to_string()))?;
+        let obj = row.as_object_mut().expect("entry row is an object");
+        for (arg, column) in [
+            ("title", "title"),
+            ("summary", "summary"),
+            ("detail", "body"),
+            ("importance", "importance"),
+        ] {
+            if let Some(v) = patch.get(arg).filter(|v| !v.is_null()) {
+                obj.insert(column.to_string(), v.clone());
+            }
+        }
+        let change = self
+            .save_entry(user, ns, &row, &json!([]), &[], reason)
+            .await?;
+        Ok(Added {
+            change,
+            id: id.to_string(),
+        })
+    }
+}

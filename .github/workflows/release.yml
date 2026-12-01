@@ -1,0 +1,83 @@
+# Publishes the self-hosted images to GitHub's container registry:
+#   ghcr.io/memr-io/memrd           the service (Dockerfile, built from the repository root)
+#   ghcr.io/memr-io/memr-postgres   its database (image)
+# Runs when a tag like v0.1.0 is pushed (or by hand). The tag's number is the image tag, and `latest` moves with it;
+# it should match `version` in Cargo.toml. No secrets: it uses the workflow's own token.
+#
+# A new package starts private. After the first publish, make each one public once, by hand (GitHub has no API for it):
+# the org's Packages page, the package, Package settings, Change visibility.
+#
+# linux/amd64 only for now: arm64 under emulation would take an hour; add it with native arm runners when the repo or
+# plan allows.
+name: release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Image tag to publish (for example 0.1.0 or dev); latest is only moved by a v tag'
+        required: true
+        default: dev
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: memrd
+            context: .
+            file: Dockerfile
+            description: 'Self-hosted memr: your notes, to-dos and life events, answering MCP on your own machine'
+          - image: memr-postgres
+            context: image
+            file: image/Dockerfile
+            description: 'PostgreSQL 17 for self-hosted memr: pgvector, pg_cron, pgmq, pgcrypto; no JIT'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: tags
+        run: |
+          t="ghcr.io/memr-io/${{ matrix.image }}:${{ steps.v.outputs.version }}"
+          if [ "${{ steps.v.outputs.latest }}" = true ]; then t="$t,ghcr.io/memr-io/${{ matrix.image }}:latest"; fi
+          echo "tags=$t" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=${{ matrix.description }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

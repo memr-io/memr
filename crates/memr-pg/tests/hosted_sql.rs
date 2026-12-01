@@ -1,0 +1,238 @@
+//! Integration tests against a Postgres that has the hosted migrations applied (db/test.sh sets this up).
+//! Skipped (and say so) when MEMR_TEST_PG is not set.
+
+use memr_core::NewEntry;
+use memr_pg::Pg;
+use serde_json::json;
+use uuid::Uuid;
+
+async fn pg() -> Option<(Pg, uuid::Uuid, uuid::Uuid)> {
+    let Ok(url) = std::env::var("MEMR_TEST_PG") else {
+        eprintln!("skipped: MEMR_TEST_PG not set (run db/test.sh)");
+        return None;
+    };
+    let mut pg = Pg::connect(&url).await.expect("connect");
+    let (user, ns) = pg
+        .bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .expect("bootstrap");
+    Some((pg, user, ns))
+}
+
+fn unique(prefix: &str) -> String {
+    format!("{prefix} {}", &Uuid::new_v4().simple().to_string()[..8])
+}
+
+#[tokio::test]
+async fn bootstrap_is_idempotent_and_single_user() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let (u2, n2) = pg
+        .bootstrap_owner("someone-else@selfhost.test", "personal")
+        .await
+        .unwrap();
+    assert_eq!((user, ns), (u2, n2)); // a second call never creates a second person
+    let limits = pg.namespace_limits(user, ns).await.unwrap();
+    // the license terms are the hosted `personal` plan: one seat, effectively unlimited writes
+    assert_eq!(
+        (limits["plan"].as_str(), limits["seat_cap"].as_i64()),
+        (Some("personal"), Some(1))
+    );
+    assert!(limits["writes_left"].as_i64().unwrap() > 1_000_000);
+}
+
+#[tokio::test]
+async fn add_search_get_revert_through_hosted_sql() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let title = unique("Dentist");
+    let new = NewEntry {
+        kind: "note".into(),
+        title: title.clone(),
+        body: "Cleaning booked, bring the insurance card".into(),
+        ..Default::default()
+    };
+    let added = pg.add(user, ns, &new, Some("test")).await.unwrap();
+    assert!(added.id.starts_with("note:dentist-"));
+
+    let found = pg
+        .search_entries(user, ns, Some(&title), None, None, 5)
+        .await
+        .unwrap();
+    assert_eq!(found[0]["id"], added.id.as_str());
+
+    let got = pg.get_entry(user, ns, &added.id).await.unwrap().unwrap();
+    assert_eq!(
+        (got["title"].as_str(), got["source"].as_str()),
+        (Some(title.as_str()), Some("from-assistant"))
+    );
+
+    // (tests share one namespace and run in parallel, so look for our change, not "the latest")
+    let log = pg.recent_changes(user, ns, 100, None, None).await.unwrap();
+    assert!(
+        log.as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["change"] == added.change.unwrap()),
+        "{log}"
+    );
+
+    pg.revert_change(user, ns, added.change.unwrap(), false)
+        .await
+        .unwrap();
+    assert!(pg.get_entry(user, ns, &added.id).await.unwrap().is_none()); // reverting an add hides the entry
+}
+
+#[tokio::test]
+async fn events_use_hosted_rules_and_ids() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let title = unique("Moved to Denver");
+    let ev = NewEntry {
+        kind: "event".into(),
+        title: title.clone(),
+        start: Some("2019-08".into()),
+        lane: Some("home".into()),
+        confidence: Some("confirmed".into()),
+        source: Some("from-kyle".into()),
+        ..Default::default()
+    };
+    let added = pg.add(user, ns, &ev, None).await.unwrap();
+    assert!(added.id.starts_with("ev:2019-08-moved-to-denver-"));
+    let got = pg.get_entry(user, ns, &added.id).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            got["sort_end"].as_str(),
+            got["date_status"].as_str(),
+            got["lane"].as_str()
+        ),
+        (Some("2019-08-31"), Some("needs_date"), Some("home"))
+    );
+    // the same event twice does not collide
+    let again = pg.add(user, ns, &ev, None).await.unwrap();
+    assert_ne!(again.id, added.id);
+    // validation messages are hosted's
+    let bad = NewEntry {
+        kind: "event".into(),
+        title: "Trip".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        pg.add(user, ns, &bad, None).await.unwrap_err().to_string(),
+        "title and lane are required for an event"
+    );
+}
+
+#[tokio::test]
+async fn people_are_unique_by_name() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let name = unique("Sam Lee");
+    let p = NewEntry {
+        kind: "person".into(),
+        title: name.clone(),
+        ..Default::default()
+    };
+    let first = pg.add(user, ns, &p, None).await.unwrap();
+    let err = pg.add(user, ns, &p, None).await.unwrap_err().to_string();
+    assert_eq!(
+        err,
+        format!("already exists as {} ({name}); update it instead", first.id)
+    );
+}
+
+#[tokio::test]
+async fn update_and_hosted_revert_rule() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let a = pg
+        .add(
+            user,
+            ns,
+            &NewEntry {
+                kind: "note".into(),
+                title: unique("Plan"),
+                body: "v1".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let u1 = pg
+        .update(user, ns, &a.id, &json!({"detail": "v2"}), None)
+        .await
+        .unwrap();
+    let u2 = pg
+        .update(user, ns, &a.id, &json!({"detail": "v3"}), None)
+        .await
+        .unwrap();
+    // hosted's rule, whatever we think of it: an older change cannot be reverted under a newer one...
+    let err = pg
+        .revert_change(user, ns, u1.change.unwrap(), false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("was changed again after change"), "{err}");
+    // ...the newest can, and then v2 is back
+    pg.revert_change(user, ns, u2.change.unwrap(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        pg.get_entry(user, ns, &a.id).await.unwrap().unwrap()["body"],
+        "v2"
+    );
+}
+
+#[tokio::test]
+async fn rls_hides_other_people_s_data() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let stranger = Uuid::new_v4(); // not in auth.users: no memberships, so no rows and no writes
+    assert!(
+        pg.get_entry(stranger, ns, "person:nobody")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let new = NewEntry {
+        kind: "note".into(),
+        title: unique("Intruder"),
+        ..Default::default()
+    };
+    assert!(pg.add(stranger, ns, &new, None).await.is_err());
+    let _ = user;
+}
+
+#[tokio::test]
+async fn the_database_itself_refuses_a_second_user() {
+    let Some((mut pg, ..)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    // a second sign-up, bypassing the service entirely (as a rogue GoTrue or psql session would)
+    let (c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let err = c
+        .execute(
+            "insert into auth.users (id, email) values (gen_random_uuid(), 'second@selfhost.test')",
+            &[],
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.as_db_error()
+            .unwrap()
+            .message()
+            .contains("licensed for one user")
+    );
+    let _ = &mut pg;
+}

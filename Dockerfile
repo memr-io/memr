@@ -1,0 +1,40 @@
+# memrd, the self-hosted memr service. The build context is the repository root (the database schema in db/ is bundled into
+# the binary):
+#   docker build -t memrd .
+# Static musl binary in an empty image: no shell, no package manager, runs as an unprivileged user.
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY db db
+COPY compose.release.yaml ./
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p memrd \
+ && cp target/release/memrd /memrd \
+ && mkdir /data
+
+# The app's UI (ui/), built against the same-origin /api that memrd serves.
+FROM node:22-alpine AS ui
+WORKDIR /src/ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY ui ./
+RUN node build.mjs --out=/out
+
+FROM scratch
+LABEL org.opencontainers.image.title="memrd" \
+      org.opencontainers.image.description="Self-hosted memr: your notes, to-dos and life events, answering MCP on your own machine" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+COPY --from=build /memrd /memrd
+COPY --from=ui /out /viewer
+# The install key, the license and the bearer token live here (a volume, so they survive upgrades).
+COPY --from=build --chown=10001:10001 /data /data
+ENV MEMR_HOME=/data MEMR_LISTEN=0.0.0.0:8787 MEMR_VIEWER_DIR=/viewer
+USER 10001:10001
+VOLUME /data
+EXPOSE 8787
+HEALTHCHECK --interval=10s --timeout=6s --start-period=5s --retries=3 CMD ["/memrd", "healthcheck"]
+ENTRYPOINT ["/memrd"]
+CMD ["serve"]

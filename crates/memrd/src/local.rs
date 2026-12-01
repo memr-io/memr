@@ -1,0 +1,1314 @@
+//! The self-hosted implementations of the three seams `memr-server` leaves open: one local bearer token, the one owner,
+//! and the license (not wired yet: until activation exists an install writes as the `personal` plan).
+
+use async_trait::async_trait;
+use axum::http::{HeaderMap, header};
+use memr_pg::Pg;
+use memr_server::{Auth, AuthError, Entitlement, Entitlements, Identity, Principal, Tenancy};
+
+/// A random token, 64 hex characters: what Claude Desktop or Code sends as `Authorization: Bearer <token>`.
+pub fn new_token() -> anyhow::Result<String> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Compares without stopping at the first difference, so timing says nothing about how much of a guess was right.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    let n = a.len().max(b.len());
+    let mut diff = a.len() ^ b.len();
+    for i in 0..n {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
+pub struct TokenAuth {
+    token: String,
+    /// What the browser's session cookie holds: a hash of the token, so the token itself is never stored in the browser.
+    session: String,
+}
+
+impl TokenAuth {
+    pub fn new(token: String) -> Self {
+        use sha2::{Digest, Sha256};
+        let session = Sha256::digest(format!("memr-session-v1:{token}"))
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Self { token, session }
+    }
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+#[async_trait]
+impl Auth for TokenAuth {
+    async fn login(&self, secret: &str) -> Option<String> {
+        same(secret.as_bytes(), self.token.as_bytes()).then(|| self.session.clone())
+    }
+
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Identity, AuthError> {
+        if let Some(c) = cookie(headers, memr_server::SESSION_COOKIE) {
+            return if same(c.as_bytes(), self.session.as_bytes()) {
+                Ok(Identity::default())
+            } else {
+                Err(AuthError::Invalid)
+            };
+        }
+        let value = headers
+            .get(header::AUTHORIZATION)
+            .ok_or(AuthError::Missing)?
+            .to_str()
+            .map_err(|_| AuthError::Invalid)?;
+        let given = value
+            .strip_prefix("Bearer ")
+            .ok_or(AuthError::Invalid)?
+            .trim();
+        if same(given.as_bytes(), self.token.as_bytes()) {
+            Ok(Identity::default()) // names nobody: there is one person
+        } else {
+            Err(AuthError::Invalid)
+        }
+    }
+}
+
+/// No sign-in at all, for a service on your own machine. A service anyone can reach is still a risk, because any web page
+/// you open can send requests to `localhost` (or to a name that an attacker's DNS points at it). So it answers only
+/// requests whose `Host` is this machine (or a name you list) and whose `Origin`, when there is one, is the same site.
+pub struct NoAuth {
+    hosts: Vec<String>,
+}
+
+impl NoAuth {
+    pub fn new(extra_hosts: Vec<String>) -> Self {
+        Self {
+            hosts: extra_hosts.into_iter().map(|h| h.to_lowercase()).collect(),
+        }
+    }
+}
+
+/// `host:port` or `host` or `[::1]:port` to just the host, lower-cased.
+fn host_only(h: &str) -> String {
+    let h = h.trim().to_lowercase();
+    if let Some(rest) = h.strip_prefix('[') {
+        return format!("[{}]", rest.split(']').next().unwrap_or(""));
+    }
+    h.split(':').next().unwrap_or("").to_string()
+}
+
+#[async_trait]
+impl Auth for NoAuth {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Identity, AuthError> {
+        let host = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| AuthError::Rejected("a Host header is required".into()))?;
+        let name = host_only(host);
+        let local = matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+            || name.ends_with(".localhost");
+        if !local && !self.hosts.contains(&name) {
+            return Err(AuthError::Rejected(format!(
+                "this install answers only on this machine (not as {name}); to allow a name, add it to MEMR_ALLOWED_HOSTS"
+            )));
+        }
+        if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+            // Same site only: the page that sent this was itself served from this address.
+            let site = origin.split("://").nth(1).unwrap_or(origin);
+            if !site.eq_ignore_ascii_case(host.trim()) {
+                return Err(AuthError::Rejected(format!(
+                    "a page from {origin} may not use this install"
+                )));
+            }
+        }
+        Ok(Identity::default())
+    }
+}
+
+/// Can this listen address be reached from other machines? (`0.0.0.0`, `::` and real addresses can; loopback cannot.)
+pub fn is_loopback(listen: &str) -> bool {
+    let host = listen
+        .rsplit_once(':')
+        .map_or(listen, |(h, _)| h)
+        .trim_matches(['[', ']']);
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The install's one owner and their home namespace.
+pub struct OwnerTenancy;
+
+#[async_trait]
+impl Tenancy for OwnerTenancy {
+    async fn resolve(&self, pg: &mut Pg, _: &Identity) -> Result<Principal, String> {
+        match pg.owner().await {
+            Ok(Some((user, ns))) => Ok(Principal { user, ns }),
+            Ok(None) => Err("not set up yet: run `memrd init`".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Until activation (M4) there is no license to read: the install is the `personal` plan and may write. When the license
+/// is wired, a lapsed one (past its grace) answers `writes: false`, and nothing is hidden or deleted.
+pub struct LocalEntitlements;
+
+#[async_trait]
+impl Entitlements for LocalEntitlements {
+    async fn entitlement(&self, _: &Principal) -> Entitlement {
+        Entitlement {
+            plan: "personal".into(),
+            writes: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparison_is_exact() {
+        assert!(same(b"abc", b"abc"));
+        assert!(!same(b"abc", b"abd"));
+        assert!(!same(b"abc", b"abcd"));
+        assert!(!same(b"", b"abc"));
+        assert!(same(b"", b""));
+    }
+
+    #[test]
+    fn loopback_addresses() {
+        for a in [
+            "127.0.0.1:8787",
+            "localhost:8787",
+            "[::1]:8787",
+            "127.5.5.5:1",
+        ] {
+            assert!(is_loopback(a), "{a}");
+        }
+        for a in [
+            "0.0.0.0:8787",
+            "[::]:8787",
+            "192.168.1.5:8787",
+            "example.com:80",
+        ] {
+            assert!(!is_loopback(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn host_names_are_read_without_ports() {
+        assert_eq!(host_only("Localhost:8787"), "localhost");
+        assert_eq!(host_only("[::1]:8787"), "[::1]");
+        assert_eq!(host_only("127.0.0.1"), "127.0.0.1");
+    }
+
+    #[test]
+    fn tokens_are_64_hex_and_differ() {
+        let (a, b) = (new_token().unwrap(), new_token().unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+}
+
+/// The whole service against a real database, connected the way the container connects: as the low-privilege `memr_app`
+/// role. Skipped unless db/test.sh (or MEMR_TEST_PG and MEMR_TEST_PG_APP) provides the databases.
+#[cfg(test)]
+mod serve_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use memr_server::{Db, Entitlement, Entitlements, Principal, Services, router};
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    async fn rpc(app: &axum::Router, body: Value, token: &str) -> (StatusCode, Value) {
+        let req = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let r = app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let bytes = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn tool(app: &axum::Router, name: &str, args: Value) -> Value {
+        let (_, v) = rpc(
+            app,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            TOKEN,
+        )
+        .await;
+        assert_ne!(v["result"]["isError"], true, "{v}");
+        serde_json::from_str(
+            v["result"]["content"][0]["text"]
+                .as_str()
+                .expect(&v.to_string()),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_service_round_trips_as_the_app_role() {
+        let (Ok(admin), Ok(app_url)) = (
+            std::env::var("MEMR_TEST_PG"),
+            std::env::var("MEMR_TEST_PG_APP"),
+        ) else {
+            return;
+        };
+        // Setup, as `memrd init` does it, with the admin role...
+        let mut pg = Pg::connect(&admin).await.unwrap();
+        let applied = pg.migrate_schema().await.unwrap();
+        assert!(
+            applied.is_empty(),
+            "db/apply.sh's database is adopted, not migrated twice: {applied:?}"
+        );
+        pg.bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+
+        // ...then the service, as the app role.
+        let app = router(
+            Db::new(app_url.clone()),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+        );
+        let r = app
+            .clone()
+            .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let (s, _) = rpc(
+            &app,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            "nope",
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, v) = rpc(
+            &app,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+            TOKEN,
+        )
+        .await;
+        assert_eq!(
+            (s, v["result"]["serverInfo"]["name"].as_str()),
+            (StatusCode::OK, Some("memr.io"))
+        );
+
+        let title = format!(
+            "Compose smoke {}",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        );
+        let added = tool(
+            &app,
+            "add",
+            json!({"kind":"note","name":title,"detail":"round trip"}),
+        )
+        .await;
+        let found = tool(&app, "search", json!({"query": title})).await;
+        assert_eq!(found["results"][0]["id"], added["id"]);
+        let who = tool(&app, "whoami", json!({})).await;
+        assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
+        tool(&app, "revert", json!({"change": added["change"]})).await;
+
+        // The app role is not a superuser and cannot read the user table itself.
+        let mut as_app = Pg::connect(&app_url).await.unwrap();
+        assert!(as_app.owner().await.unwrap().is_some());
+        assert!(
+            as_app.migrate_schema().await.is_err(),
+            "the service must not be able to migrate"
+        );
+    }
+
+    async fn get(app: &axum::Router, path: &str) -> (StatusCode, Value) {
+        let req = Request::get(path)
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let r = app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let bytes = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// The viewer's read API against real data: the shapes `viewer/src/api.ts` declares.
+    #[tokio::test]
+    async fn the_viewer_api_reads_what_the_tools_wrote() {
+        let (Ok(admin), Ok(app_url)) = (
+            std::env::var("MEMR_TEST_PG"),
+            std::env::var("MEMR_TEST_PG_APP"),
+        ) else {
+            return;
+        };
+        let mut pg = Pg::connect(&admin).await.unwrap();
+        let (user, ns) = pg
+            .bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+        let app = router(
+            Db::new(app_url),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+        );
+        let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let ev = |title: &str, extra: Value| {
+            let mut a = json!({"kind":"event","title":title,"lane":"career","confidence":"confirmed","source":"from-test"});
+            a.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            a
+        };
+        let parent = tool(
+            &app,
+            "add",
+            ev(
+                &format!("Parent {tag}"),
+                json!({"start":"2020","end":"2021","importance":9}),
+            ),
+        )
+        .await;
+        let child = tool(
+            &app,
+            "add",
+            ev(
+                &format!("Child {tag}"),
+                json!({"start":"2019-06","end":"2022-01","parent_id":parent["id"]}),
+            ),
+        )
+        .await;
+        let undated = tool(&app, "add", ev(&format!("Undated {tag}"), json!({}))).await;
+        let org = tool(
+            &app,
+            "add",
+            json!({"kind":"org","name":format!("Acme {tag}")}),
+        )
+        .await;
+        let todo = tool(
+            &app,
+            "add",
+            json!({"kind":"todo","name":format!("Call Acme {tag}")}),
+        )
+        .await;
+        // an event linked to the org (the MCP `add` has no links: `link` is ported later, so this one is done in SQL)
+        let linked = tool(
+            &app,
+            "add",
+            ev(&format!("Linked {tag}"), json!({"start":"2021-05-17"})),
+        )
+        .await;
+        let linked_id = linked["id"].as_str().unwrap();
+        let org_id = org["id"].as_str().unwrap();
+        pg.json_rows(user, "select to_jsonb(public.save_entry($1, (select to_jsonb(e) - 'fts' - 'created_at' - 'updated_at' - 'created_by' - 'updated_by' from public.entry e where namespace_id = $1 and id = $2), $3::jsonb, array['org'], 'test'))", &[&ns, &linked_id, &json!([{"to_id": org_id, "role": "org"}])]).await.unwrap();
+
+        let (st, m) = get(&app, "/api/manifest").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(
+            m["counts"]["events"].as_i64().unwrap() >= 4
+                && m["counts"]["entities"].as_i64().unwrap() >= 1,
+            "{m}"
+        );
+        assert!(
+            m["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["lane"] == "career")
+        );
+        assert!(
+            m["chapters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == parent["id"] && c["level"] == 1)
+        );
+        assert!(m["span"]["from"].is_string() && m["span"]["to"].as_str().unwrap().len() == 10);
+
+        // a parent shows as wide as its children; the stored dates stay as they were
+        let (_, r) = get(
+            &app,
+            "/api/range?from=2018&to=2023&min_importance=1&lanes=career",
+        )
+        .await;
+        let find = |v: &Value, id: &Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == *id)
+                .cloned()
+        };
+        let p = find(&r, &parent["id"]).expect("parent in range");
+        assert_eq!(
+            (
+                p["start"].as_str(),
+                p["end"].as_str(),
+                p["start_precision"].as_str()
+            ),
+            (Some("2019-06"), Some("2022-01"), Some("month")),
+            "{p}"
+        );
+        let l = find(&r, &linked["id"]).expect("linked in range");
+        assert_eq!(
+            l["org"],
+            json!({"id": org_id, "name": format!("Acme {tag}")})
+        );
+        assert!(
+            find(&r, &undated["id"]).is_none(),
+            "undated events have no place on the timeline"
+        );
+        let (st, _) = get(&app, "/api/range?from=junk&to=2023").await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        let (_, e) = get(
+            &app,
+            &format!("/api/events/{}", parent["id"].as_str().unwrap()),
+        )
+        .await;
+        assert_eq!(e["detail"], "");
+        assert!(
+            e["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == child["id"])
+        );
+        assert!(e["tasks"].is_array() && e["links"].as_array().unwrap().is_empty());
+        let (_, e) = get(&app, &format!("/api/events/{linked_id}")).await;
+        assert_eq!(
+            e["links"][0],
+            json!({"entity_id": org_id, "role": "org", "name": format!("Acme {tag}")})
+        );
+        let (st, nf) = get(&app, &format!("/api/events/{org_id}")).await;
+        assert_eq!(
+            (st, nf["problems"][0].as_str()),
+            (
+                StatusCode::NOT_FOUND,
+                Some(format!("Not an event: {org_id}").as_str())
+            )
+        );
+        let (st, _) = get(&app, "/api/events/ev:nope").await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        let (_, ents) = get(&app, "/api/entities").await;
+        assert!(find(&ents, &org["id"]).is_some_and(|x| x["kind"] == "org"));
+        let (_, en) = get(&app, &format!("/api/entities/{org_id}")).await;
+        assert_eq!(en["name"], format!("Acme {tag}"));
+        assert_eq!(en["events"][0]["id"], linked["id"]);
+        let (_, t) = get(
+            &app,
+            &format!("/api/entities/{}", todo["id"].as_str().unwrap()),
+        )
+        .await;
+        assert!(t["kind"] == "todo" && t["meta"].is_object());
+        assert!(t["blockers"].as_array().unwrap().is_empty() && t["project"].is_null());
+
+        let (_, f) = get(&app, &format!("/api/find?q=Acme%20{tag}&limit=5")).await;
+        assert!(
+            f.as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["id"] == org["id"] && h["match"] == "keyword"),
+            "{f}"
+        );
+        let (_, g) = get(&app, "/api/gaps").await;
+        let u = find(&g, &undated["id"]).expect("undated is a gap");
+        assert_eq!(u["search_window"], "start: no dates yet");
+        let (_, n) = get(&app, "/api/notes?kind=todo&status=open").await;
+        let row = find(&n, &todo["id"]).expect("todo listed");
+        assert_eq!(
+            (row["status"].as_str(), row["kind"].as_str()),
+            (Some("open"), Some("todo"))
+        );
+        let (_, tg) = get(&app, "/api/todo-graph").await;
+        assert!(find(&tg["nodes"], &todo["id"]).is_some());
+        let (_, ch) = get(&app, "/api/changes?limit=5").await;
+        assert!(
+            ch[0]["change"].is_number()
+                && ch[0]["entries"].is_array()
+                && ch[0]["reverted"].is_boolean()
+        );
+        let (_, lim) = get(&app, "/api/limits").await;
+        assert_eq!(lim["seat_cap"], 1);
+        let (_, lanes) = get(&app, "/api/lanes").await;
+        assert!(
+            lanes
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["key"] == "career")
+        );
+
+        let r = app
+            .clone()
+            .oneshot(Request::get("/api/manifest").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    async fn send(
+        app: &axum::Router,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+            .unwrap();
+        let r = app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let bytes = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    struct Lapsed;
+    #[async_trait]
+    impl Entitlements for Lapsed {
+        async fn entitlement(&self, _: &Principal) -> Entitlement {
+            Entitlement {
+                plan: "personal".into(),
+                writes: false,
+            }
+        }
+    }
+
+    fn app_with(url: String, ent: Box<dyn Entitlements>) -> axum::Router {
+        router(
+            Db::new(url),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: ent,
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+        )
+    }
+
+    /// The viewer's write API: what the web form does, with the hosted rules and the hosted words.
+    #[tokio::test]
+    async fn the_viewer_api_writes_with_hosted_rules() {
+        let (Ok(admin), Ok(app_url)) = (
+            std::env::var("MEMR_TEST_PG"),
+            std::env::var("MEMR_TEST_PG_APP"),
+        ) else {
+            return;
+        };
+        let mut pg = Pg::connect(&admin).await.unwrap();
+        pg.bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+        let app = app_with(app_url.clone(), Box::new(LocalEntitlements));
+        let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let problems = |v: &Value| {
+            v["problems"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|p| p.as_str().unwrap().to_string())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+
+        // add an event: id from its date and title, exact because the date is a day
+        let (st, a) = send(
+            &app,
+            "POST",
+            "/api/events",
+            Some(json!({"title": format!("Wrote {tag}"), "lane": "career", "start": "2022-03-04"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{a}");
+        let id = a["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("ev:2022-03-04-wrote-"), "{id}");
+        let (_, e) = get(&app, &format!("/api/events/{id}")).await;
+        assert_eq!(
+            (
+                e["date_status"].as_str(),
+                e["start_precision"].as_str(),
+                e["confidence"].as_str()
+            ),
+            (Some("exact"), Some("day"), Some("confirmed"))
+        );
+
+        // hosted's words for what is wrong, all at once
+        let (st, bad) = send(&app, "POST", "/api/events", Some(json!({"title": "x"}))).await;
+        assert_eq!(
+            (st, problems(&bad)),
+            (
+                StatusCode::BAD_REQUEST,
+                vec!["A title and a lane are needed.".to_string()]
+            )
+        );
+        let (st, bad) = send(
+            &app,
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"start": "junk", "summary": "mail me at a@b.co"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let p = problems(&bad);
+        assert!(
+            p.iter().any(|m| m.starts_with("start: "))
+                && p.contains(&"contains an email address".to_string()),
+            "{p:?}"
+        );
+
+        // edit: dates widen to a month, so it needs a date again; spans replace start and end
+        let (st, e) = send(
+            &app,
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"detail": "notes", "start": "2022-03", "end": "2022-05"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{e}");
+        assert_eq!(
+            (
+                e["detail"].as_str(),
+                e["date_status"].as_str(),
+                e["end"].as_str()
+            ),
+            (Some("notes"), Some("needs_date"), Some("2022-05"))
+        );
+        let (st, bad) = send(&app, "PATCH", &format!("/api/events/{id}"), Some(json!({"spans": [{"start": "2020", "end": "2021"}, {"start": "2023"}], "start": "2022"}))).await;
+        assert_eq!(
+            (st, problems(&bad)),
+            (
+                StatusCode::BAD_REQUEST,
+                vec!["pass spans or start, end and ongoing, not both".to_string()]
+            )
+        );
+        let (_, e) = send(
+            &app,
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"spans": [{"start": "2020", "end": "2021"}, {"start": "2023"}]})),
+        )
+        .await;
+        assert_eq!(
+            (
+                e["start"].as_str(),
+                e["ongoing"].as_bool(),
+                e["spans"].as_array().map(Vec::len)
+            ),
+            (Some("2020"), Some(true), Some(2)),
+            "{e}"
+        );
+        let (st, bad) = send(
+            &app,
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"end": "2024"})),
+        )
+        .await;
+        assert!(
+            st == StatusCode::BAD_REQUEST
+                && problems(&bad).contains(
+                    &"this event has several spans: change them in the spans list".to_string()
+                )
+        );
+        send(
+            &app,
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"spans": null, "start": "2022-03", "end": "2022-05"})),
+        )
+        .await;
+
+        // gaps: mark a vague date good enough, flag a missing detail
+        let (_, g) = get(&app, "/api/gaps").await;
+        assert!(g.as_array().unwrap().iter().any(|x| x["id"] == id.as_str()));
+        let (_, r) = send(
+            &app,
+            "POST",
+            &format!("/api/events/{id}/date-status"),
+            Some(json!({"date_status": "good_enough"})),
+        )
+        .await;
+        assert_eq!(r["date_status"], "good_enough");
+        let (_, g) = get(&app, "/api/gaps").await;
+        assert!(!g.as_array().unwrap().iter().any(|x| x["id"] == id.as_str()));
+        let (st, _) = send(
+            &app,
+            "POST",
+            &format!("/api/events/{id}/date-status"),
+            Some(json!({"date_status": "exact"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (_, f) = send(
+            &app,
+            "POST",
+            &format!("/api/events/{id}/detail-flag"),
+            Some(json!({"question": "  Which office?  "})),
+        )
+        .await;
+        assert_eq!(f["needs_detail"], "Which office?");
+        let (_, dg) = get(&app, "/api/detail-gaps").await;
+        assert!(
+            dg.as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["id"] == id.as_str() && x["question"] == "Which office?")
+        );
+        let (_, f) = send(
+            &app,
+            "POST",
+            &format!("/api/events/{id}/detail-flag"),
+            Some(json!({"question": null})),
+        )
+        .await;
+        assert!(f["needs_detail"].is_null());
+
+        // notes: people are unique by name; a to-do can wait on another
+        let (st, p1) = send(
+            &app,
+            "POST",
+            "/api/entities",
+            Some(json!({"kind": "person", "name": format!("Pat {tag}")})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{p1}");
+        let (st, dup) = send(
+            &app,
+            "POST",
+            "/api/entities",
+            Some(json!({"kind": "person", "name": format!("Pat {tag}")})),
+        )
+        .await;
+        assert_eq!(
+            (st, problems(&dup)),
+            (
+                StatusCode::CONFLICT,
+                vec![format!(
+                    "Already exists as {} (Pat {tag}).",
+                    p1["id"].as_str().unwrap()
+                )]
+            )
+        );
+        let (_, t1) = send(
+            &app,
+            "POST",
+            "/api/entities",
+            Some(json!({"kind": "todo", "name": format!("First {tag}")})),
+        )
+        .await;
+        let (_, t2) = send(
+            &app,
+            "POST",
+            "/api/entities",
+            Some(json!({"kind": "todo", "name": format!("Second {tag}")})),
+        )
+        .await;
+        let (_, en) = send(&app, "PATCH", &format!("/api/entities/{}", t2["id"].as_str().unwrap()),
+            Some(json!({"detail": "after the first", "blocked_by": [t1["id"]], "meta": {"assignee": " Claude ", "status": "open"}, "importance": 8}))).await;
+        assert_eq!(
+            (
+                en["detail"].as_str(),
+                en["importance"].as_i64(),
+                en["meta"]["assignee"].as_str()
+            ),
+            (Some("after the first"), Some(8), Some("claude")),
+            "{en}"
+        );
+        assert_eq!(en["blockers"][0]["id"], t1["id"]);
+        let (st, bad) = send(
+            &app,
+            "PATCH",
+            &format!("/api/entities/{}", p1["id"].as_str().unwrap()),
+            Some(json!({"blocked_by": [t1["id"]]})),
+        )
+        .await;
+        assert_eq!(
+            (st, problems(&bad)),
+            (
+                StatusCode::BAD_REQUEST,
+                vec!["Only a to-do can wait on other to-dos.".to_string()]
+            )
+        );
+
+        // delete hides, undo brings it back
+        let (st, _) = send(&app, "DELETE", &format!("/api/events/{id}"), None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            get(&app, &format!("/api/events/{id}")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, ch) = get(&app, "/api/changes?limit=100").await;
+        let n = ch
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| {
+                c["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|x| x["id"] == id.as_str() && x["action"] == "delete")
+            })
+            .expect("the delete is in the changes")["change"]
+            .clone();
+        let (st, r) = send(&app, "POST", &format!("/api/changes/{n}/revert"), None).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(
+            get(&app, &format!("/api/events/{id}")).await.0,
+            StatusCode::OK
+        );
+
+        // a lapsed license: everything reads, nothing writes
+        let lapsed = app_with(app_url, Box::new(Lapsed));
+        assert_eq!(
+            get(&lapsed, &format!("/api/events/{id}")).await.0,
+            StatusCode::OK
+        );
+        let (st, v) = send(
+            &lapsed,
+            "POST",
+            "/api/events",
+            Some(json!({"title": "No", "lane": "career"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(problems(&v)[0].starts_with("Read-only"));
+        assert_eq!(
+            send(&lapsed, "DELETE", &format!("/api/events/{id}"), None)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    /// A browser's way in: the sign-in page, the session cookie, the viewer's files, and the live-update stream.
+    #[tokio::test]
+    async fn a_browser_signs_in_and_gets_the_viewer() {
+        let (Ok(admin), Ok(app_url)) = (
+            std::env::var("MEMR_TEST_PG"),
+            std::env::var("MEMR_TEST_PG_APP"),
+        ) else {
+            return;
+        };
+        let mut pg = Pg::connect(&admin).await.unwrap();
+        pg.bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("memr-viewer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<h1>the viewer</h1>").unwrap();
+        std::fs::write(dir.join("app.js"), "console.log(1)").unwrap();
+        let app = memr_server::router_with(
+            Db::new(app_url),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+            memr_server::WebOptions {
+                viewer_dir: Some(dir.clone()),
+            },
+        );
+        let call = |method: &str, path: &str, cookie: Option<&str>, body: Option<Value>| {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json");
+            if let Some(c) = cookie {
+                b = b.header("cookie", c);
+            }
+            let req = b
+                .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap() }
+        };
+        let text = |r: axum::http::Response<Body>| async move {
+            String::from_utf8(
+                http_body_util::BodyExt::collect(r.into_body())
+                    .await
+                    .unwrap()
+                    .to_bytes()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        // not signed in: the page sends you to sign in; the files beside it are public; the API says no
+        let r = call("GET", "/", None, None).await;
+        assert_eq!(
+            (r.status(), r.headers()["location"].to_str().unwrap()),
+            (StatusCode::SEE_OTHER, "/login")
+        );
+        assert_eq!(
+            call("GET", "/login", None, None).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            text(call("GET", "/app.js", None, None).await).await,
+            "console.log(1)"
+        );
+        assert_eq!(
+            call("GET", "/api/manifest", None, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // a wrong token is refused; the right one sets a cookie that holds a hash, not the token
+        let r = call("POST", "/login", None, Some(json!({"token": "wrong"}))).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        let r = call("POST", "/login", None, Some(json!({"token": TOKEN}))).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let set = r.headers()["set-cookie"].to_str().unwrap().to_string();
+        assert!(
+            set.starts_with("memr_session=")
+                && set.contains("HttpOnly")
+                && set.contains("SameSite=Strict"),
+            "{set}"
+        );
+        assert!(!set.contains(TOKEN));
+        let cookie = set.split(';').next().unwrap().to_string();
+
+        assert_eq!(
+            text(call("GET", "/", Some(&cookie), None).await).await,
+            "<h1>the viewer</h1>"
+        );
+        assert_eq!(
+            call("GET", "/api/manifest", Some(&cookie), None)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            call("GET", "/api/manifest", Some("memr_session=forged"), None)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let r = call("GET", "/api/stream", Some(&cookie), None).await;
+        assert_eq!(
+            (r.status(), r.headers()["content-type"].to_str().unwrap()),
+            (StatusCode::OK, "text/event-stream")
+        );
+        assert_eq!(
+            call("GET", "/api/stream", None, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let r = call("POST", "/logout", Some(&cookie), None).await;
+        assert!(
+            r.headers()["set-cookie"]
+                .to_str()
+                .unwrap()
+                .contains("Max-Age=0")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `--auth none`: nothing to sign in to, but a web page you happen to have open cannot use it.
+    #[tokio::test]
+    async fn no_auth_answers_only_this_machine() {
+        let app = router(
+            Db::new("host=127.0.0.1 port=1 connect_timeout=1"),
+            Services {
+                auth: Box::new(NoAuth::new(vec!["memr.lan".into()])),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+        );
+        let init =
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).to_string();
+        let call = |host: Option<&str>, origin: Option<&str>| {
+            let mut b = Request::post("/mcp").header("content-type", "application/json");
+            if let Some(h) = host {
+                b = b.header("host", h);
+            }
+            if let Some(o) = origin {
+                b = b.header("origin", o);
+            }
+            let (app, body) = (app.clone(), init.clone());
+            async move {
+                app.oneshot(b.body(Body::from(body)).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        // a tool on this machine (no Origin) and the viewer's own page (Origin = its own address) are fine
+        for host in [
+            "localhost:8787",
+            "127.0.0.1:8787",
+            "[::1]:8787",
+            "memr.localhost",
+            "MEMR.lan",
+        ] {
+            assert_eq!(call(Some(host), None).await, StatusCode::OK, "{host}");
+        }
+        assert_eq!(
+            call(Some("127.0.0.1:8787"), Some("http://127.0.0.1:8787")).await,
+            StatusCode::OK
+        );
+        // DNS rebinding (a name the attacker controls that points here), another site's page, and no Host at all
+        for (host, origin) in [
+            (Some("evil.example:8787"), None),
+            (Some("127.0.0.1:8787"), Some("https://evil.example")),
+            (Some("127.0.0.1:8787"), Some("http://127.0.0.1:9999")),
+            (Some("127.0.0.1:8787"), Some("null")),
+            (None, None),
+        ] {
+            assert_eq!(
+                call(host, origin).await,
+                StatusCode::FORBIDDEN,
+                "{host:?} {origin:?}"
+            );
+        }
+        // the API and the viewer's page are guarded the same way
+        let r = app
+            .clone()
+            .oneshot(
+                Request::get("/api/manifest")
+                    .header("host", "evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let r = app
+            .clone()
+            .oneshot(
+                Request::post("/api/changes/1/revert")
+                    .header("host", "127.0.0.1:8787")
+                    .header("origin", "https://evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r.status(),
+            StatusCode::FORBIDDEN,
+            "a cross-site form post must not reach a write"
+        );
+    }
+}
+
+// --- pictures ---------------------------------------------------------------------------------------------------------------
+
+/// Picture files in a directory of the install's home (`<home>/pictures/<namespace>/<entry>/<name>`), with links signed by a
+/// key kept next to them: a link names one file and stops working at its expiry, so an assistant can fetch it without a sign-in.
+pub struct FilePictures {
+    dir: std::path::PathBuf,
+    key: Vec<u8>,
+    base: String,
+}
+
+impl FilePictures {
+    /// `base` is the address links start with (`http://127.0.0.1:8787`, or the public one behind a proxy).
+    pub fn open(home: &std::path::Path, base: &str) -> anyhow::Result<Self> {
+        let dir = home.join("pictures");
+        std::fs::create_dir_all(&dir)?;
+        let key_path = home.join("pictures.key");
+        let key = match std::fs::read(&key_path) {
+            Ok(k) if k.len() >= 32 => k,
+            _ => {
+                let k = new_token()?.into_bytes();
+                std::fs::write(&key_path, &k)?;
+                k
+            }
+        };
+        Ok(Self {
+            dir,
+            key,
+            base: base.trim_end_matches('/').to_string(),
+        })
+    }
+
+    fn sign(&self, path: &str, expires: u64) -> String {
+        hex(&hmac_sha256(
+            &self.key,
+            format!("{path}\n{expires}").as_bytes(),
+        ))
+    }
+
+    /// Only plain relative paths made of our own parts: never a way out of the directory.
+    fn file(&self, path: &str) -> Option<std::path::PathBuf> {
+        let ok = !path.is_empty()
+            && path.split('/').all(|p| {
+                !p.is_empty()
+                    && p != "."
+                    && p != ".."
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
+            });
+        ok.then(|| self.dir.join(path))
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut k = if key.len() > 64 {
+        Sha256::digest(key).to_vec()
+    } else {
+        key.to_vec()
+    };
+    k.resize(64, 0);
+    let mut inner = Sha256::new();
+    inner.update(k.iter().map(|b| b ^ 0x36).collect::<Vec<_>>());
+    inner.update(msg);
+    let mut outer = Sha256::new();
+    outer.update(k.iter().map(|b| b ^ 0x5c).collect::<Vec<_>>());
+    outer.update(inner.finalize());
+    outer.finalize().to_vec()
+}
+
+#[async_trait]
+impl memr_server::pictures::Pictures for FilePictures {
+    async fn put(&self, path: &str, bytes: &[u8], _mime: &str) -> Result<(), String> {
+        let f = self.file(path).ok_or("bad picture path")?;
+        if let Some(parent) = f.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        // never overwrite: an earlier picture stays so a revert can bring it back
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        use std::io::Write;
+        o.open(&f)
+            .and_then(|mut h| h.write_all(bytes))
+            .map_err(|e| e.to_string())
+    }
+
+    async fn get(&self, path: &str) -> Option<(Vec<u8>, String)> {
+        let f = self.file(path)?;
+        let bytes = std::fs::read(&f).ok()?;
+        let mime = match f.extension()?.to_str()? {
+            "jpg" => "image/jpeg",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            _ => return None,
+        };
+        Some((bytes, mime.into()))
+    }
+
+    fn link(&self, path: &str, seconds: u64) -> String {
+        let e = now() + seconds;
+        format!(
+            "{}/api/pictures/{path}?e={e}&s={}",
+            self.base,
+            self.sign(path, e)
+        )
+    }
+
+    fn check(&self, path: &str, expires: u64, signature: &str) -> bool {
+        expires >= now() && constant_eq(self.sign(path, expires).as_bytes(), signature.as_bytes())
+    }
+}
+
+fn constant_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use memr_server::pictures::Pictures;
+
+    #[test]
+    fn hmac_matches_the_rfc_4231_vector() {
+        let mac = hmac_sha256(&[0x0b; 20], b"Hi There");
+        assert_eq!(
+            hex(&mac),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+    }
+
+    #[tokio::test]
+    async fn links_are_signed_expire_and_stay_inside_the_directory() {
+        let dir = std::env::temp_dir().join(format!("memr-pics-{}", uuid::Uuid::new_v4()));
+        let p = FilePictures::open(&dir, "http://x/").unwrap();
+        p.put("n/e/a.png", b"\x89PNG", "image/png").await.unwrap();
+        assert!(
+            p.put("n/e/a.png", b"again", "image/png").await.is_err(),
+            "never overwrites"
+        );
+        assert!(p.put("../escape.png", b"x", "image/png").await.is_err());
+        assert!(p.get("n/e/a.png").await.is_some());
+        let link = p.link("n/e/a.png", 60);
+        let q = link.split_once('?').unwrap().1;
+        let (e, s) = q.split_once("&s=").unwrap();
+        let e: u64 = e.trim_start_matches("e=").parse().unwrap();
+        assert!(p.check("n/e/a.png", e, s));
+        assert!(!p.check("n/e/b.png", e, s), "a link names one file");
+        assert!(
+            !p.check("n/e/a.png", e + 1, s),
+            "nor can the expiry be moved"
+        );
+        assert!(
+            !p.check("n/e/a.png", now() - 1, &p.sign("n/e/a.png", now() - 1)),
+            "expired"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

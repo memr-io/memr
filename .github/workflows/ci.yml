@@ -1,0 +1,64 @@
+# Tests on every push and pull request. No secrets, nothing deployed.
+#   ui       type-checks, builds and unit-tests the browser app
+#   rust     formatting, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
+#   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+        working-directory: ui
+      - name: Type-check and build
+        run: npm run build
+        working-directory: ui
+      - name: Unit tests
+        run: npm test
+        working-directory: ui
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (edition 2024 needs 1.85 or newer)
+        run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: memr-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: memr-${{ runner.os }}-
+      - name: Formatting
+        run: cargo fmt --check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install the app (its browser tests run against memrd at the end of db/test.sh)
+        run: npm ci
+        working-directory: ui
+      - name: Tests, against a fresh memr-postgres built from db/
+        run: db/test.sh
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose stack, end to end (build, up, MCP add and search over HTTP)
+        run: ./compose-smoke.sh

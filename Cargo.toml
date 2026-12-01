@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/memr-core", "crates/memr-pg", "crates/memr-proto", "crates/memr-server", "crates/memrd"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.4"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

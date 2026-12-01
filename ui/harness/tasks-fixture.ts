@@ -1,0 +1,32 @@
+// Made-up sample notes shaped like a real project tree (Acme Notes > Launch, Backlog, Decisions) for the tasks-page harness.
+export interface Note { id: string; kind: string; name: string; detail?: string; parent?: string; subkind?: string; status?: string; due?: string; assignee?: string; blocked_by?: string[]; tags?: string[]; updated?: string }
+const t = (id: string, name: string, parent: string, extra: Partial<Note> = {}): Note => ({ id: `todo:${id}`, kind: "todo", name, parent, status: "open", ...extra });
+export const FIXTURE: Note[] = [
+  { id: "project:acme", kind: "project", name: "Acme Notes", detail: "A made-up product used to try the app: a notes tool for small teams.\n\n**Pages:** [[Launch]], [[Backlog]], [[Decisions]]." },
+  { id: "note:acme-rules", kind: "note", subkind: "rules", name: "Acme Notes: rules", parent: "project:acme", detail: "- Run the tests before every release.\n- Ask before changing anything customers see." },
+  { id: "note:acme-log", kind: "note", subkind: "log", name: "Acme Notes: log", parent: "project:acme", detail: "2026-11-25: Rate limits shipped.\n2026-11-26: Export added to Settings." },
+  { id: "note:acme-decisions", kind: "note", subkind: "decisions", name: "Acme Notes: decisions", parent: "project:acme", detail: "2026-11-19: Start with a free trial.\n2026-11-22: No free plan after launch." },
+  { id: "project:launch", kind: "project", name: "Launch", parent: "project:acme", detail: "What must ship before launch." },
+  { id: "project:backlog", kind: "project", name: "Backlog", parent: "project:acme", detail: "Open work that is not needed for launch." },
+  { id: "project:decisions", kind: "project", name: "Decisions", parent: "project:acme", detail: "Dated decisions, newest first." },
+  t("signup", "Onboarding: landing page, account page, data export", "project:launch", { assignee: "claude", due: "2026-12-05" }),
+  t("beta-list", "Line up 10 beta testers", "project:launch", { assignee: "kyle", due: "2026-12-01" }),
+  t("beta-run", "Run the beta with 10 testers for 4 weeks", "project:launch", { assignee: "kyle", blocked_by: ["todo:beta-list"] }),
+  t("security", "Security summary page", "project:launch"),
+  t("purge", "Switch on the 90-day clean-up", "project:launch", { assignee: "claude" }),
+  t("discovery", "Talk to 5-10 customers", "project:launch", { status: "done", assignee: "kyle" }),
+  t("revoke", "Connected apps: verify revoke end to end", "project:backlog", { assignee: "claude" }),
+  t("headless", "Headless access for scheduled jobs", "project:backlog", { assignee: "claude" }),
+  t("readonly", "Let users connect agents as read-only", "project:backlog"),
+  t("assign-agents", "Assign tasks to connected agents, with a deep link back", "project:backlog", { blocked_by: ["todo:revoke"] }),
+  t("fictitious", "Register the business name", "project:backlog", { assignee: "kyle" }),
+  t("graph", "Timeline graph: try it with real data", "project:backlog", { status: "done", assignee: "kyle" }),
+  t("ratelimit", "MCP: rate limits and abuse protection", "project:backlog", { status: "done", assignee: "claude" }),
+  t("d1", "Decide pricing for teams", "project:decisions", { assignee: "kyle" }),
+  t("xmas1", "Gift: something they want", "event:christmas", { due: "2026-12-25" }),
+  { id: "project:house", kind: "project", name: "House: finish basement", detail: "Drywall, flooring and a bathroom rough-in." },
+  t("drywall", "Hang drywall", "project:house", { due: "2026-12-12", assignee: "kyle" }),
+  t("paint", "Paint", "project:house", { blocked_by: ["todo:drywall"] }),
+  { id: "memory:tone", kind: "memory", name: "Prefers terse replies", detail: "Short answers, no preamble." },
+  { id: "topic:mcp", kind: "topic", name: "MCP connectors", detail: "Notes on how clients behave (made up)." },
+];

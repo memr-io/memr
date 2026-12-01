@@ -1,0 +1,3 @@
+default_version = '0.20.4'
+comment = 'memr self-hosted stub: pg_net is not available; net.http_post raises'
+relocatable = false

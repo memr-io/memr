@@ -1,0 +1,430 @@
+//! memrd: the self-hosted memr daemon. One user, one namespace, one Postgres.
+//!
+//! `init` sets the database and the install up; `serve` answers MCP over HTTP on this machine (bearer token, no tunnel
+//! needed). Next (the design is in memr, project "memr self-hosted"): `activate` (sign in at memr.io, get a license), a setup wizard, and the outbound
+//! tunnel to the relay, so Claude can reach the install from anywhere.
+
+mod local;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use ed25519_dalek::SigningKey;
+use memr_core::NewEntry;
+use memr_pg::Pg;
+use memr_proto::license;
+use memr_server::{Db, Services};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(
+    name = "memrd",
+    version,
+    about = "Self-hosted memr: your notes, to-dos and life events on your own machine"
+)]
+struct Cli {
+    /// Where the install key and license live.
+    #[arg(long, env = "MEMR_HOME", global = true)]
+    home: Option<PathBuf>,
+    /// The install's Postgres (the hosted migrations applied; see selfhost/db).
+    #[arg(long, env = "MEMR_DATABASE_URL", global = true)]
+    database_url: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum AuthMode {
+    Token,
+    None,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create the install key and the one owner (and their home namespace) in the database.
+    Init {
+        #[arg(long, default_value = "owner@selfhost.local")]
+        email: String,
+    },
+    /// Show where things are, the license, and the plan limits.
+    Status,
+    /// Sign in at memr.io and fetch a license for this install.
+    Activate,
+    /// Answer MCP (and /healthz, /api/config) over HTTP, for Claude Desktop or Code on this machine. The tunnel to the
+    /// relay joins this later.
+    Serve {
+        #[arg(long, env = "MEMR_LISTEN", default_value = "127.0.0.1:8787")]
+        listen: String,
+        /// Serve the viewer (its non-hosted build: index.html, app.js ...) from this directory, with a sign-in page.
+        #[arg(long, env = "MEMR_VIEWER_DIR")]
+        viewer_dir: Option<PathBuf>,
+        /// How callers prove who they are. `token`: a bearer token (`memrd token`) or the sign-in page. `none`: nothing to
+        /// sign in to, for a service on your own machine; only requests that name this machine are answered.
+        #[arg(long, env = "MEMR_AUTH", value_enum, default_value = "token")]
+        auth: AuthMode,
+        /// With `--auth none`: also answer to these host names (comma separated), e.g. behind your own proxy.
+        #[arg(long, env = "MEMR_ALLOWED_HOSTS", value_delimiter = ',')]
+        allowed_hosts: Vec<String>,
+        /// With `--auth none`: allow listening on an address other machines can reach (a container publishes the port
+        /// itself, so it listens on 0.0.0.0 inside). Without it, `--auth none` refuses anything but loopback.
+        #[arg(long, env = "MEMR_ALLOW_OPEN_BIND", value_parser = clap::builder::BoolishValueParser::new(), default_value_t = false, num_args = 0..=1, default_missing_value = "true")]
+        allow_open_bind: bool,
+    },
+    /// Print the compose file for running memr from the published images (so nothing needs cloning).
+    Compose,
+    /// Print a .env for that compose file, with fresh random database passwords.
+    Env,
+    /// Print the bearer token that /mcp requires (it is a secret: this is how you copy it into Claude's config).
+    Token,
+    /// Exit 0 if a running `serve` answers /healthz (what the container's health check runs).
+    Healthcheck {
+        #[arg(long, env = "MEMR_LISTEN", default_value = "127.0.0.1:8787")]
+        listen: String,
+    },
+    /// Add a note, or with --kind event an event (needs --lane, --confidence and --source).
+    Add {
+        title: String,
+        #[arg(long, default_value = "note")]
+        kind: String,
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long)]
+        lane: Option<String>,
+        #[arg(long)]
+        confidence: Option<String>,
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Search entries (no query lists the most important).
+    Search { query: Vec<String> },
+    /// Recent changes, with the numbers to revert by.
+    Changes {
+        #[arg(long, default_value_t = 20)]
+        limit: i32,
+    },
+    /// Undo a change by number.
+    Revert {
+        number: i64,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+fn home(cli: &Cli) -> Result<PathBuf> {
+    if let Some(h) = &cli.home {
+        return Ok(h.clone());
+    }
+    if let Ok(x) = std::env::var("XDG_DATA_HOME") {
+        return Ok(PathBuf::from(x).join("memr"));
+    }
+    let h = std::env::var("HOME").context("HOME is not set; pass --home")?;
+    Ok(PathBuf::from(h).join(".local/share/memr"))
+}
+
+/// The token `/mcp` requires: `MEMR_MCP_TOKEN` if set, else the one `init` saved in the home directory.
+fn mcp_token(dir: &std::path::Path) -> Result<String> {
+    if let Ok(t) = std::env::var("MEMR_MCP_TOKEN") {
+        if t.len() >= 32 {
+            return Ok(t);
+        }
+        bail!("MEMR_MCP_TOKEN is too short: use at least 32 characters (`openssl rand -hex 32`)");
+    }
+    let path = dir.join("mcp.token");
+    let t = fs::read_to_string(&path)
+        .with_context(|| format!("reading {} (run `memrd init` first)", path.display()))?;
+    Ok(t.trim().to_string())
+}
+
+/// The install's private key: 32 random bytes, readable only by this user. It never leaves the machine; only its
+/// public half goes to memr.io at activation.
+fn install_key(dir: &std::path::Path, create: bool) -> Result<SigningKey> {
+    let path = dir.join("install.key");
+    match fs::read(&path) {
+        Ok(b) => {
+            Ok(SigningKey::from_bytes(&b.try_into().map_err(|_| {
+                anyhow::anyhow!("{} is damaged", path.display())
+            })?))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+            let mut seed = [0u8; 32];
+            getrandom::fill(&mut seed).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+            write_private(&path, &seed)?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+#[cfg(unix)]
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(bytes)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    Ok(fs::write(path, bytes)?)
+}
+
+async fn shutdown() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+}
+
+/// A plain HTTP/1.0 GET over TCP, so the container needs no curl.
+async fn healthcheck(listen: &str) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // `0.0.0.0:8787` is how a server listens; to connect, use the loopback address.
+    let addr = listen
+        .replace("0.0.0.0", "127.0.0.1")
+        .replace("[::]", "[::1]");
+    let probe = async {
+        let mut c = tokio::net::TcpStream::connect(&addr).await?;
+        c.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            .await?;
+        let mut head = String::new();
+        c.take(64).read_to_string(&mut head).await?;
+        anyhow::Ok(head)
+    };
+    let head = tokio::time::timeout(std::time::Duration::from_secs(5), probe)
+        .await
+        .context("no answer in 5 seconds")??;
+    if head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200") {
+        Ok(())
+    } else {
+        bail!("unhealthy: {}", head.lines().next().unwrap_or(""))
+    }
+}
+
+async fn connect(cli: &Cli) -> Result<(Pg, uuid::Uuid, uuid::Uuid)> {
+    let url = cli
+        .database_url
+        .as_deref()
+        .context("no database: set MEMR_DATABASE_URL (or --database-url)")?;
+    let mut pg = Pg::connect(url).await?;
+    let (user, ns) = pg
+        .owner()
+        .await?
+        .context("not set up yet: run `memrd init`")?;
+    Ok((pg, user, ns))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let dir = home(&cli)?;
+    match &cli.cmd {
+        Cmd::Init { email } => {
+            fs::create_dir_all(&dir)?;
+            let key = install_key(&dir, true)?;
+            let url = cli
+                .database_url
+                .as_deref()
+                .context("no database: set MEMR_DATABASE_URL (or --database-url)")?;
+            let mut pg = Pg::connect(url).await?;
+            let applied = pg.migrate_schema().await?;
+            if applied.is_empty() {
+                println!("database schema is current");
+            } else {
+                println!("database schema: applied {} files", applied.len());
+            }
+            if dir.join("mcp.token").exists() {
+                // keep the token the person has already put in Claude's config
+            } else {
+                write_private(&dir.join("mcp.token"), local::new_token()?.as_bytes())?;
+            }
+            // The plan is what the license will say; until activation it is the hosted `personal` plan: 1 seat, 1 namespace.
+            let (user, ns, _) = pg.bootstrap_owner_new(email, "personal", true).await?;
+            println!("initialized {}", dir.display());
+            println!("install key: {}", license::encode_key(&key.verifying_key()));
+            println!("owner {user}, namespace {ns}");
+            println!("next: memrd serve   (and memrd token, for Claude's config)");
+        }
+        Cmd::Status => {
+            let key = install_key(&dir, false).ok();
+            println!("home:      {}", dir.display());
+            println!(
+                "install:   {}",
+                key.map(|k| license::encode_key(&k.verifying_key()))
+                    .unwrap_or_else(|| "none (run memrd init)".into())
+            );
+            println!(
+                "license:   {}",
+                if dir.join("license").exists() {
+                    "present (verification not wired yet)"
+                } else {
+                    "not activated"
+                }
+            );
+            if cli.database_url.is_some() {
+                let (mut pg, user, ns) = connect(&cli).await?;
+                let l = pg.namespace_limits(user, ns).await?;
+                println!(
+                    "plan:      {} ({} seat, {} writes left this month)",
+                    l["plan"], l["seat_cap"], l["writes_left"]
+                );
+            } else {
+                println!("database:  not configured (MEMR_DATABASE_URL)");
+            }
+        }
+        Cmd::Activate => bail!(
+            "not built yet: this will start the sign-in at memr.io (device code), send the install's public key, and save the signed license. See the design in memr, \"Activation\"."
+        ),
+        Cmd::Compose => print!("{}", include_str!("../../../compose.release.yaml")),
+        Cmd::Env => {
+            println!("# memr: database passwords (keep this file private)");
+            println!("MEMR_DB_ADMIN_PASSWORD={}", &local::new_token()?[..48]);
+            println!("MEMR_DB_PASSWORD={}", &local::new_token()?[..48]);
+            println!(
+                "# MEMR_AUTH=none            # no sign-in at all (own machine only); default is token"
+            );
+            println!(
+                "# MEMR_BIND=0.0.0.0         # also reachable from your network (default: this machine only); keep token sign-in"
+            );
+        }
+        Cmd::Token => println!("{}", mcp_token(&dir)?),
+        Cmd::Healthcheck { listen } => healthcheck(listen).await?,
+        Cmd::Serve {
+            listen,
+            viewer_dir,
+            auth,
+            allowed_hosts,
+            allow_open_bind,
+        } => {
+            let url = cli
+                .database_url
+                .clone()
+                .context("no database: set MEMR_DATABASE_URL (or --database-url)")?;
+            let auth: Box<dyn memr_server::Auth> = match auth {
+                AuthMode::Token => Box::new(local::TokenAuth::new(mcp_token(&dir)?)),
+                AuthMode::None => {
+                    if !local::is_loopback(listen) && !allow_open_bind {
+                        bail!(
+                            "--auth none on {listen}: other machines could reach this with no sign-in. Listen on 127.0.0.1, or pass --allow-open-bind if something else (a container's published port, a firewall) keeps it local."
+                        );
+                    }
+                    eprintln!(
+                        "memrd: NO SIGN-IN. Anyone who can reach {listen} and names this machine can read and change everything."
+                    );
+                    Box::new(local::NoAuth::new(allowed_hosts.clone()))
+                }
+            };
+            // Links to pictures start with the address people reach this install at (MEMR_PUBLIC_URL behind a proxy).
+            let base =
+                std::env::var("MEMR_PUBLIC_URL").unwrap_or_else(|_| format!("http://{listen}"));
+            let services = Services {
+                auth,
+                tenancy: Box::new(local::OwnerTenancy),
+                entitlements: Box::new(local::LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: Some(Box::new(local::FilePictures::open(&dir, &base)?)),
+            };
+            let web = memr_server::WebOptions {
+                viewer_dir: viewer_dir.clone(),
+            };
+            let app = memr_server::router_with(Db::new(url), services, web);
+            let listener = tokio::net::TcpListener::bind(listen)
+                .await
+                .with_context(|| format!("listening on {listen}"))?;
+            println!("memrd serving on http://{}", listener.local_addr()?);
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown())
+                .await?;
+        }
+        Cmd::Add {
+            title,
+            kind,
+            summary,
+            lane,
+            confidence,
+            start,
+            end,
+            source,
+        } => {
+            let (mut pg, user, ns) = connect(&cli).await?;
+            let new = NewEntry {
+                kind: kind.clone(),
+                title: title.clone(),
+                summary: summary.clone().unwrap_or_default(),
+                lane: lane.clone(),
+                confidence: confidence.clone(),
+                start: start.clone(),
+                end: end.clone(),
+                source: source.clone(),
+                ..Default::default()
+            };
+            let added = pg.add(user, ns, &new, None).await?;
+            match added.change {
+                Some(n) => println!("added {} (change {n})", added.id),
+                None => println!("{} was already there; nothing changed", added.id),
+            }
+        }
+        Cmd::Search { query } => {
+            let (mut pg, user, ns) = connect(&cli).await?;
+            let q = query.join(" ");
+            let rows = pg
+                .search_entries(
+                    user,
+                    ns,
+                    (!q.is_empty()).then_some(q.as_str()),
+                    None,
+                    None,
+                    20,
+                )
+                .await?;
+            for r in rows.as_array().into_iter().flatten() {
+                println!(
+                    "{}  {}  {}",
+                    r["id"].as_str().unwrap_or(""),
+                    r["kind"].as_str().unwrap_or(""),
+                    r["title"].as_str().unwrap_or("")
+                );
+            }
+        }
+        Cmd::Changes { limit } => {
+            let (mut pg, user, ns) = connect(&cli).await?;
+            for c in pg
+                .recent_changes(user, ns, *limit, None, None)
+                .await?
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let titles: Vec<String> = c["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| {
+                        format!(
+                            "{} {}",
+                            e["action"].as_str().unwrap_or(""),
+                            e["title"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect();
+                println!("{:>5}  {}", c["change"], titles.join("; "));
+            }
+        }
+        Cmd::Revert { number, force } => {
+            let (mut pg, user, ns) = connect(&cli).await?;
+            let r = pg.revert_change(user, ns, *number, *force).await?;
+            println!("reverted: change {}", r["change"]);
+        }
+    }
+    Ok(())
+}

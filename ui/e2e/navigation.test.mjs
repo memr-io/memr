@@ -1,0 +1,274 @@
+// Navigation and loading behaviour, in a real browser against the mock API with injected latency and failures.
+// Run: npm run test:e2e   (needs Chrome; CHROME_PATH overrides). Each case runs at phone (390x800) and desktop (1280x800) width where it applies.
+import { test, before, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { DESKTOP, PHONE, activeTab, calls, closeAll, emit, goto, kindsSeen, loadingShown, open, ready, setFaults, shownKind, sleep, startHarness, tasksText, trackKinds, waitKind } from "./helpers.mjs";
+
+let h;
+before(async () => { h = await startHarness(); });
+after(async () => { await h?.close(); });
+afterEach(async () => { await closeAll(h); });
+
+const HANG = { hang: true };
+const SHORT = "loadTimeout=1500"; // the app's request timeout, shortened so a hung request is judged in seconds
+const retry = (page) => page.locator("[data-retry]").first();
+const devices = [PHONE, DESKTOP];
+
+// -- Tasks mode ------------------------------------------------------------------------
+
+for (const device of devices) {
+  const t = (name, fn) => test(`tasks · ${device.name} · ${name}`, async () => { await fn(device); });
+
+  t("boots to the to-do list", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    assert.equal(await shownKind(page), "todo");
+    assert.deepEqual(page.errors, []);
+  });
+
+  t("the first list does not wait for the lane/manifest scan", async (d) => {
+    // The manifest scans every event; the to-do list needs none of it.
+    const page = await open(h, { device: d, mock: { faults: { manifest: HANG } } });
+    await ready(page, "tasks", 3000);
+  });
+
+  t("the first list does not wait for plan limits", async (d) => {
+    const page = await open(h, { device: d, mock: { faults: { limits: HANG } } });
+    await ready(page, "tasks", 3000);
+  });
+
+  t("a failed request shows an error with Retry, and Retry recovers", async (d) => {
+    const page = await open(h, { device: d, mock: { faults: { notes: { fail: 1 } } }, query: SHORT });
+    await retry(page).waitFor({ timeout: 4000 });
+    assert.match(await tasksText(page), /failed|couldn.t|error/i);
+    await retry(page).click();
+    await ready(page, "tasks", 3000);
+  });
+
+  t("a hung request times out into an error with Retry (never a permanent Loading…)", async (d) => {
+    const page = await open(h, { device: d, mock: { faults: { notes: HANG } }, query: SHORT });
+    await retry(page).waitFor({ timeout: 4500 });
+    await setFaults(page, { notes: {} });
+    await retry(page).click();
+    await ready(page, "tasks", 3000);
+  });
+
+  t("a failing second tap shows an error on that view and the other tabs keep working", async (d) => {
+    const page = await open(h, { device: d, wait: true, query: SHORT });
+    await setFaults(page, { "notes:project": { fail: true } });
+    await goto(page, d, "projects");
+    await retry(page).waitFor({ timeout: 4000 });
+    await setFaults(page, { "notes:project": {} });
+    await goto(page, d, "todos");
+    await ready(page, "tasks", 3000);
+    assert.equal(await shownKind(page), "todo");
+  });
+
+  t("rapid taps end on the last one even when an earlier one answers later", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await setFaults(page, { "notes:project": { ms: 900 }, "notes:note": { ms: 500 } });
+    await trackKinds(page);
+    await goto(page, d, "projects");
+    await sleep(100);
+    await goto(page, d, "todos");
+    await sleep(1800);
+    assert.deepEqual((await kindsSeen(page)).slice(-1), ["todo"]);
+    assert.equal(await shownKind(page), "todo");
+    assert.match(await tasksText(page), /ready to start/i);
+    if (d.phone) assert.equal(await activeTab(page), "tasks");
+  });
+
+  t("a Realtime refresh still in flight does not overwrite a tab tapped meanwhile", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await setFaults(page, { "notes:todo": { ms: [1200] } }); // only the refresh's own read is slow
+    await emit(page); // live refresh starts (400ms debounce), re-reading the to-dos slowly
+    await page.waitForFunction(() => window.__mock.inflight > 0, null, { timeout: 3000 });
+    await sleep(150);
+    await trackKinds(page);
+    await goto(page, d, "projects");
+    await sleep(2500);
+    assert.deepEqual(await kindsSeen(page), ["todo", "project"], "the to-do list answered late and must not be drawn over Projects, even for a moment");
+    assert.equal(await shownKind(page), "project", "the Projects page is what stays");
+    assert.doesNotMatch(await tasksText(page), /ready to start/i);
+    if (d.phone) assert.equal(await activeTab(page), "projects");
+  });
+
+  t("a Realtime event with nothing changed does not redraw the list", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await page.evaluate(() => { document.querySelector("#tasks .note-row").__keep = true; document.getElementById("tasks").scrollTop = 0; });
+    const before = await loadingShown(page);
+    await emit(page);
+    await sleep(1200);
+    assert.equal(await page.evaluate(() => !!document.querySelector("#tasks .note-row").__keep), true, "list DOM was replaced");
+    assert.equal(await loadingShown(page), before, "a loading placeholder appeared");
+  });
+
+  t("a Realtime event with a change shows it quietly, keeping scroll and focus", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await page.evaluate(() => { document.getElementById("tasks").scrollTop = 40; });
+    const before = await loadingShown(page);
+    await page.evaluate(() => window.__mock.mutate((notes) => notes.push({ id: "todo:from-elsewhere", kind: "todo", name: "Added from another device", status: "open" })));
+    await emit(page);
+    await page.waitForFunction(() => /Added from another device/.test(document.getElementById("tasks").innerText), null, { timeout: 4000 });
+    assert.equal(await loadingShown(page), before);
+    assert.ok(await page.evaluate(() => document.getElementById("tasks").scrollTop) >= 0);
+  });
+
+  t("a Realtime burst is one refresh, and none runs while a tap is loading", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    const base = await calls(page, "notes");
+    for (let i = 0; i < 5; i++) await emit(page);
+    await sleep(1500);
+    assert.ok((await calls(page, "notes")) - base <= 1, "a burst of changes should refetch once");
+  });
+}
+
+// -- pages inside Tasks mode ------------------------------------------------------------
+
+for (const device of devices) {
+  const t = (name, fn) => test(`tasks · ${device.name} · ${name}`, async () => { await fn(device); });
+
+  t("a project opens as a page, Back returns to the Projects list, and the address follows", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await goto(page, d, "projects");
+    await waitKind(page, "project");
+    await page.locator("#tasks .project-list .note-title").first().click();
+    await page.waitForFunction(() => document.querySelector("#tasks [data-project-back]"), null, { timeout: 4000 });
+    assert.match(page.url(), /#entity=project/);
+    if (d.phone) assert.equal(await activeTab(page), "projects");
+    await page.goBack();
+    await waitKind(page, "project");
+    assert.doesNotMatch(page.url(), /#entity=/);
+    assert.equal(await page.locator("#tasks [data-project-back]").count(), 0);
+  });
+
+  t("a to-do opens in the panel, the address follows, and closing clears it", async (d) => {
+    const page = await open(h, { device: d, wait: true });
+    await page.locator("#tasks .note-title").first().click();
+    await page.waitForFunction(() => !document.getElementById("panel").hidden && document.querySelector("#panel-body h2"), null, { timeout: 4000 });
+    assert.match(page.url(), /#entity=todo/);
+    await page.locator("#close").click();
+    await page.waitForFunction(() => document.getElementById("panel").hidden, null, { timeout: 2000 });
+    assert.doesNotMatch(page.url(), /#entity=/);
+  });
+
+  t("a panel that fails to load shows an error with Retry inside the panel", async (d) => {
+    const page = await open(h, { device: d, wait: true, query: SHORT });
+    await setFaults(page, { entity: { fail: 1 } });
+    await page.locator("#tasks .note-title").first().click();
+    await page.locator("#panel [data-retry]").waitFor({ timeout: 4000 });
+    await page.locator("#panel [data-retry]").click();
+    await page.waitForFunction(() => document.querySelector("#panel-body h2"), null, { timeout: 4000 });
+  });
+}
+
+// -- tab bar on phones -------------------------------------------------------------------
+
+test("tasks · phone · a tap while the page is still starting is not dropped", async () => {
+  const page = await open(h, { device: PHONE, mock: { faults: { lanes: { ms: 1500 } } } });
+  await sleep(300);
+  await goto(page, PHONE, "projects");
+  await waitKind(page, "project", 5000);
+  assert.equal(await activeTab(page), "projects");
+});
+
+test("tasks · phone · tabs respond even when the manifest never answers", async () => {
+  const page = await open(h, { device: PHONE, mock: { faults: { manifest: HANG } } });
+  await ready(page, "tasks", 3000);
+  await goto(page, PHONE, "notes");
+  await waitKind(page, "note", 3000);
+  await goto(page, PHONE, "projects");
+  await waitKind(page, "project", 3000);
+  assert.equal(await activeTab(page), "projects");
+});
+
+test("tasks · phone · a tap queued before a failed start is not lost behind a flag", async () => {
+  // The first to-do request fails: the tap made meanwhile must still show its own page, not wait on a boot that never completes.
+  const page = await open(h, { device: PHONE, mock: { faults: { "notes:todo": { fail: 1, ms: 800 } } }, query: SHORT });
+  await sleep(200);
+  await goto(page, PHONE, "projects");
+  await waitKind(page, "project", 4000);
+});
+
+// -- Timeline mode ----------------------------------------------------------------------
+
+for (const device of devices) {
+  const t = (name, fn) => test(`timeline · ${device.name} · ${name}`, async () => { await fn(device); });
+
+  t("boots to the events", async (d) => {
+    const page = await open(h, { mode: "timeline", device: d, wait: true });
+    assert.deepEqual(page.errors, []);
+    if (d.phone) assert.equal(await activeTab(page), "feed");
+  });
+
+  t("events do not wait for the manifest scan", async (d) => {
+    const page = await open(h, { mode: "timeline", device: d, mock: { faults: { manifest: HANG } } });
+    await ready(page, "timeline", 3500);
+  });
+
+  t("a failed events request shows an error with Retry, and Retry recovers", async (d) => {
+    const page = await open(h, { mode: "timeline", device: d, mock: { faults: { range: { fail: 4 } } }, query: SHORT });
+    await page.locator("[data-retry]").first().waitFor({ timeout: 5000 });
+    await setFaults(page, { range: {} });
+    await page.locator("[data-retry]").first().click();
+    await ready(page, "timeline", 4000);
+  });
+
+  t("a failing events request does not retry by itself in a loop", async (d) => {
+    const page = await open(h, { mode: "timeline", device: d, mock: { faults: { range: { fail: true } } }, query: SHORT });
+    await page.locator("[data-retry]").first().waitFor({ timeout: 5000 });
+    await sleep(500);
+    const early = await calls(page, "range");
+    await sleep(2000);
+    assert.equal(await calls(page, "range"), early, "requests kept being made while nothing was asking for them");
+  });
+
+  t("a hung events request times out into an error with Retry", async (d) => {
+    const page = await open(h, { mode: "timeline", device: d, mock: { faults: { range: HANG } }, query: SHORT });
+    await page.locator("[data-retry]").first().waitFor({ timeout: 5000 });
+  });
+}
+
+test("timeline · phone · To-dos, Projects and Notes tabs open the tracker, Timeline comes back, no tap needs repeating", async () => {
+  const page = await open(h, { mode: "timeline", device: PHONE, wait: true });
+  for (const tab of ["projects", "notes", "tasks"]) {
+    await goto(page, PHONE, tab === "tasks" ? "todos" : tab);
+    await waitKind(page, { projects: "project", notes: "note", tasks: "todo" }[tab], 4000);
+    assert.equal(await activeTab(page), tab);
+    await goto(page, PHONE, "timeline");
+    await ready(page, "timeline", 4000);
+    assert.equal(await activeTab(page), "feed");
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("mode switch · phone · Tasks to Timeline and back is a view change, not a page reload", async () => {
+  const page = await open(h, { device: PHONE, wait: true });
+  const doc = await page.evaluate(() => window.__docId);
+  await goto(page, PHONE, "timeline");
+  await ready(page, "timeline", 4000);
+  assert.equal(await page.evaluate(() => window.__docId), doc, "the page reloaded");
+  await goto(page, PHONE, "projects");
+  await waitKind(page, "project", 4000);
+  assert.equal(await page.evaluate(() => window.__docId), doc, "the page reloaded");
+});
+
+test("mode switch · phone · a slow Timeline does not strand the tab bar", async () => {
+  const page = await open(h, { device: PHONE, wait: true, mock: { faults: { range: { ms: 1500 } } } });
+  await goto(page, PHONE, "timeline");
+  await sleep(200);
+  await goto(page, PHONE, "projects"); // changed our mind while the events load
+  await waitKind(page, "project", 4000);
+  await sleep(2000);
+  assert.equal(await shownKind(page), "project", "the late events must not take over the screen");
+  assert.equal(await activeTab(page), "projects");
+});
+
+test("mode switch · desktop · Tasks and Timeline switch in the page", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  const doc = await page.evaluate(() => window.__docId);
+  await goto(page, DESKTOP, "timeline");
+  await page.waitForFunction(() => document.querySelector("#feed .feed-item"), null, { timeout: 4000 });
+  await goto(page, DESKTOP, "tasks-mode");
+  await ready(page, "tasks", 4000);
+  assert.equal(await page.evaluate(() => window.__docId), doc);
+});

@@ -1,0 +1,127 @@
+// The real app against a real memrd (no sign-in mode) on a real database: what the fixture-backed tests cannot say, that the Rust /api answers
+// the way the app expects. Needs a database and the memrd binary, so it is skipped unless both are named:
+//   MEMR_TEST_PG       admin connection string (as db/test.sh sets it), used once for `memrd init`
+//   MEMR_TEST_PG_APP   the service's own role, used to serve
+//   MEMRD_BIN          path to memrd (default ../target/debug/memrd)
+// db/test.sh runs this after the Rust tests. Data it adds is prefixed "E2E <random>" and left behind (the database is a throwaway).
+import { test, before, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { chromePath, DESKTOP, PHONE } from "./helpers.mjs";
+
+const ADMIN = process.env.MEMR_TEST_PG, APP = process.env.MEMR_TEST_PG_APP;
+const BIN = process.env.MEMRD_BIN ?? new URL("../../target/debug/memrd", import.meta.url).pathname;
+const skip = !ADMIN || !APP || !existsSync(BIN) ? "needs MEMR_TEST_PG, MEMR_TEST_PG_APP and a built memrd" : false;
+
+const tag = `E2E ${Math.random().toString(36).slice(2, 7)}`;
+let server, browser, base, version;
+const contexts = [];
+
+before(async () => {
+  if (skip) return;
+  const home = mkdtempSync(join(tmpdir(), "memrd-e2e-"));
+  const dist = mkdtempSync(join(tmpdir(), "memr-ui-e2e-"));
+  execFileSync("node", ["build.mjs", `--out=${dist}`], { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" });
+  execFileSync(BIN, ["init"], { env: { ...process.env, MEMR_HOME: home, MEMR_DATABASE_URL: ADMIN, MEMR_DB_ADMIN_PASSWORD: "x", MEMR_DB_PASSWORD: "x" }, stdio: "pipe" });
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  server = spawn(BIN, ["serve"], { env: { ...process.env, MEMR_HOME: home, MEMR_DATABASE_URL: APP, MEMR_AUTH: "none", MEMR_LISTEN: `127.0.0.1:${port}`, MEMR_VIEWER_DIR: dist }, stdio: "ignore" });
+  base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
+  version = (await (await fetch(`${base}/api/config`)).json()).version;
+  const api = async (path, body) => { const r = await fetch(`${base}/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const out = await r.json(); assert.ok(r.ok, `${path}: ${JSON.stringify(out)}`); return out; };
+  const project = await api("entities", { kind: "project", name: `${tag} Garden` });
+  await api("entities", { kind: "todo", name: `${tag} Dig the bed`, parent_id: project.id });
+  await api("entities", { kind: "todo", name: `${tag} Loose to-do` });
+  await api("events", { title: `${tag} Born`, start: "1990-05-04", lane: "life", importance: 9, source: "from-test" });
+  await api("events", { title: `${tag} Started a job`, start: "2018-03", lane: "career", importance: 8, source: "from-test" });
+  browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
+});
+after(async () => { await browser?.close(); server?.kill(); });
+afterEach(async () => { await Promise.all(contexts.splice(0).map((c) => c.close().catch(() => {}))); });
+
+async function open(device, query = "timeline=0") {
+  const context = await browser.newContext({ viewport: device.viewport, isMobile: device.phone, hasTouch: device.phone });
+  contexts.push(context);
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") page.errors.push(m.text()); });
+  await page.goto(`${base}/?${query}`);
+  return page;
+}
+const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.innerText ?? "", sel);
+
+test("memrd · the to-do list shows what the API holds", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.getByText(`${tag} Loose to-do`).waitFor({ timeout: 8000 });
+  await page.getByText(`${tag} Dig the bed`).waitFor({ timeout: 2000 });
+  assert.deepEqual(page.errors, []);
+});
+
+test("memrd · a project opens on its tree with the to-do nested under it", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#tasks .task-kinds [data-notes-kind=project]").click();
+  await page.getByText(`${tag} Garden`).first().click();
+  await page.locator("#tasks").getByText(`${tag} Dig the bed`).waitFor({ timeout: 8000 });
+  assert.match(await text(page, "#tasks"), new RegExp(`Projects[\\s\\S]*${tag} Garden`));
+  assert.deepEqual(page.errors, []);
+});
+
+test("memrd · adding a to-do in the page reaches the database", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#tasks input[placeholder^='Add a to-do']").waitFor({ timeout: 8000 });
+  await page.locator("#tasks input[placeholder^='Add a to-do']").fill(`${tag} Typed in`);
+  await page.locator("#tasks button", { hasText: /^Add$/ }).first().click();
+  await page.getByText(`${tag} Typed in`).waitFor({ timeout: 8000 });
+  const found = await (await fetch(`${base}/api/notes?kind=todo`)).json();
+  assert.ok(found.some((n) => n.name === `${tag} Typed in`));
+});
+
+for (const device of [DESKTOP, PHONE]) {
+  test(`memrd · ${device.name} · the Timeline opens the graph, starts at the first event and Tasks leads back`, { skip }, async () => {
+    const page = await open(device);
+    await page.locator("#tasks").getByText(`${tag} Loose to-do`).waitFor({ timeout: 8000 });
+    if (device.phone) {
+      await page.locator(".tabbar [data-tab=feed]").click();
+      await page.locator("[data-tl-view=graph]").click();
+    } else await page.locator("[data-switch-view=list]").click();
+    await page.locator("#timeline svg").first().waitFor({ timeout: 8000 });
+    await page.waitForFunction(() => /19\d\d|20\d\d/.test(document.getElementById("timeline")?.innerText ?? ""), null, { timeout: 8000 });
+    const axis = await text(page, "#timeline");
+    assert.ok(!/\b1900\b/.test(axis), `the window still starts at the 1900 placeholder: ${axis.slice(0, 200)}`);
+    if (device.phone) await page.locator(".tabbar [data-tab=tasks]").click();
+    else await page.locator("[data-switch-view=tasks]").click();
+    await page.locator("#tasks").getByText(`${tag} Loose to-do`).waitFor({ timeout: 8000 });
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("memrd · Settings: add a lane, delete it, and see the version", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  const lane = `Lane ${tag.slice(4)}`;
+  await page.locator(".lane-add-label").fill(lane);
+  await page.locator("form.lane-add button[type=submit]").click();
+  const row = page.locator(".lane-row", { has: page.locator(`input.lane-label[value="${lane}"]`) });
+  await row.waitFor({ timeout: 8000 });
+  page.once("dialog", (d) => d.accept());
+  await row.locator("[data-act=delete]").click();
+  await row.waitFor({ state: "detached", timeout: 8000 });
+  await page.locator(".settings-tabs [data-tab=about]").click();
+  await page.locator("#settings-dialog").getByText(version, { exact: false }).first().waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
+});
+
+test("memrd · a built-in lane with events cannot be deleted, and the server's reason is shown", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  const row = page.locator(".lane-row", { has: page.locator("input.lane-label[value='Life']") });
+  await row.waitFor({ timeout: 8000 });
+  page.once("dialog", (d) => d.accept());
+  await row.locator("[data-act=delete]").click();
+  await page.locator(".lanes-error").getByText(/still has events/).waitFor({ timeout: 8000 });
+});

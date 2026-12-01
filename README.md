@@ -1,0 +1,61 @@
+# memr (`memrd`)
+
+Your notes, to-dos and life events on your own machine, in one Postgres database, answering MCP tools for your AI assistant and
+showing them in a browser: a to-do and project tracker, a life timeline with a graph, notes, and a lane manager. One user, one
+namespace. The same schema and tools run the hosted service at memr.io. Licensed AGPL-3.0-or-later.
+
+Version and update check: the page header shows the version, and Settings → About has a "Check for updates" button (the only thing
+that makes the service contact anyone).
+
+## Run it (Docker)
+
+```bash
+cp .env.example .env                       # set the two passwords: openssl rand -hex 24
+docker compose up -d --build               # db, a one-shot init (schema, owner, token), then the service
+docker compose exec memr /memrd token      # the bearer token for Claude's MCP config
+curl localhost:8787/healthz                # {"status":"ok"}
+# then open http://127.0.0.1:8787/ in a browser and sign in with that token: the viewer, served by memrd
+```
+
+Claude Desktop or Code on this machine then uses `http://127.0.0.1:8787/mcp` with `Authorization: Bearer <token>`. Only
+`127.0.0.1` is published. The service connects to Postgres as `memr_app`, which is not a superuser; only the one-shot
+`init` holds the admin password. `./compose-smoke.sh` runs the whole stack end to end in a throwaway project.
+**Backup and restore.** `docker compose run --rm backup` writes `memr-<time>.dump` (a `pg_dump`) to the `backups` volume;
+copy it out with `docker compose cp` or mount the volume elsewhere, and keep the `home` volume (install key, token) too.
+To restore into a fresh stack: `docker compose up -d db` (before the first `init`), then
+`docker compose exec -T db pg_restore -U postgres -d postgres --clean --if-exists --no-owner < memr.dump`, then `docker compose up -d`.
+(The dump and restore commands were run against a fresh `memr-postgres`: every entry came back, `memr_app` still works.)
+
+**No sign-in (your own machine).** `MEMR_AUTH=none docker compose up -d` serves the viewer at `http://127.0.0.1:8787/` and MCP at
+`http://127.0.0.1:8787/mcp` with nothing to sign in to or configure in Claude. Only requests that name this machine (`localhost`,
+`127.0.0.1`, `[::1]`; others via `MEMR_ALLOWED_HOSTS`) and that come from the viewer's own address, or from no web page at all, are
+answered, so a site you happen to have open cannot read or change your data. Without Docker: `memrd serve --auth none` (it refuses to
+listen on anything but loopback unless you pass `--allow-open-bind`). Signing in through memr.io (OAuth) and reaching the install from
+anywhere through the tunnel are the activation and relay milestones, not built yet.
+
+## Develop
+
+```bash
+db/test.sh                          # a fresh throwaway Postgres (needs Docker), then every Rust test and the app's browser tests
+cargo test                          # without MEMR_TEST_PG the database tests skip
+cd ui && npm ci && npm test         # the app's unit tests; `npm run test:e2e` drives it in Chrome against a fixture-backed client
+export MEMR_DATABASE_URL='host=127.0.0.1 port=54399 user=postgres password=spike dbname=postgres'   # db/spike.sh up; db/apply.sh
+cargo run -p memrd -- init          # schema, install key + token in ~/.local/share/memr (or $MEMR_HOME), the one owner
+cargo run -p memrd -- serve         # http://127.0.0.1:8787: /healthz, /api/config, /mcp (bearer token: memrd token)
+cargo run -p memrd -- add "Dentist" --summary "Cleaning booked"
+cargo run -p memrd -- search dentist
+```
+
+| | |
+|---|---|
+| `crates/memr-core` | dates, kinds and validation, checked against recorded vectors (`tests/vectors`) |
+| `crates/memr-pg` | the Postgres data layer: calls the schema's SQL functions as the user, applies the schema |
+| `crates/memr-proto` | signed license and tunnel frames |
+| `crates/memr-server` | the HTTP service as a library (axum): routes, MCP, `/api`, and the `Auth`, `Tenancy` and `Entitlements` seams a host wires |
+| `crates/memrd` | the daemon and CLI that wires the self-hosted seams |
+| `ui/` | the browser app, a library a host configures (data client, capabilities); `ui/README.md` |
+| `db/` | the baseline schema, the compatibility prelude, self-host guards and the scripts (`db/README.md`) |
+| `image/` | `memr-postgres`, the database image (`image/README.md`) |
+| `Dockerfile`, `compose.yaml` | `memrd` as a small static image; the db + init + service stack |
+
+Releases are tags named `v<version>`; they publish `ghcr.io/memr-io/memrd` and `ghcr.io/memr-io/memr-postgres`.
