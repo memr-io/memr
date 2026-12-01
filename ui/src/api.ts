@@ -116,7 +116,7 @@ export interface NoteRow {
   snippet: string;
   status: string | null;
   due: string | null;
-  /** To-dos: who does it (e.g. kyle, claude), if anyone. */
+  /** To-dos: who does it (a name or an assistant), if anyone. */
   assignee?: string | null;
   tags: string[] | null;
   meta: Record<string, unknown>;

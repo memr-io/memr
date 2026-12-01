@@ -408,6 +408,8 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
   }
   // Hosted to-dos can belong to one project.
   const projectOptions = en.kind === "todo" ? await api.notes("project").catch(() => []) : [];
+  // The names already used as assignees (nothing is built in): offered as suggestions, any other name is fine.
+  const assignees = en.kind === "todo" ? [...new Set((await api.notes("todo", "open,done,archived").catch(() => [])).map((r) => (r.assignee ?? "").toLowerCase()).filter(Boolean))].sort() : [];
   const projectNow = en.project?.id ?? "";
   if (projectNow && !projectOptions.some((p) => p.id === projectNow)) projectOptions.push({ id: projectNow, name: en.project!.name } as never);
   ctx.openPanel(`
@@ -420,7 +422,7 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
       ${en.kind === "todo" ? `<div class="pair">
         <label>Status <select name="status">${options([["open", "Open"], ["done", "Done"], ["archived", "Archived"]], meta.status ?? "open")}</select></label>
         <label>Due <input type="date" name="due" value="${escapeHtml(meta.due ?? "")}"></label></div>
-      <label>Assignee <span class="hint">who does it, e.g. kyle or claude</span><input name="assignee" list="assignee-list" value="${escapeHtml(meta.assignee ?? "")}" autocomplete="off"><datalist id="assignee-list"><option value="kyle"><option value="claude"></datalist></label>
+      <label>Assignee <span class="hint">who does it: a name, or an assistant such as claude</span><input name="assignee" list="assignee-list" value="${escapeHtml(meta.assignee ?? "")}" autocomplete="off"><datalist id="assignee-list">${assignees.map((a) => `<option value="${escapeHtml(a)}">`).join("")}</datalist></label>
       ${`<label>Project <select name="project"><option value="">None</option>${projectOptions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === projectNow ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select></label>`}
       <label>Waiting on <span class="hint">to-dos that must be done first (hold Ctrl or Cmd to pick several)</span>
         <select name="blocked_by" multiple size="${Math.min(6, Math.max(3, blockerOptions.length))}">${blockerOptions.map((o) => `<option value="${escapeHtml(o.id)}"${(en.blocked_by ?? []).includes(o.id) ? " selected" : ""}>${escapeHtml(o.name)}</option>`).join("")}</select></label>` : ""}

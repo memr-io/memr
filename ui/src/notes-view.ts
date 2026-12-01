@@ -48,8 +48,10 @@ export interface NotesData {
   roleText: Map<string, EntityDetail>;
 }
 
-const KNOWN_WHO = ["kyle", "claude"];
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Which of the six assignee colors a name gets (the same name always the same one; no name is special). */
+export const whoColor = (name: string): number => { let h = 0; for (const ch of name.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 6; };
+export const whoTag = (name: string, esc: (s: string) => string): string => `<span class="who" data-who="${esc(name.toLowerCase())}" data-c="${whoColor(name)}">${esc(cap(name))}</span>`;
 
 // -- 1. load ---------------------------------------------------------------------------
 
@@ -223,7 +225,7 @@ export function deriveNotes(data: NotesData, spec: NotesSpec, today: string, not
   } else if (isProject && spec.hosted) body = { type: "projects", nodes: nestProjects(visible.map((r) => ({ id: r.id, name: r.name, snippet: r.snippet, project: r.project })), openTodos.map((t) => t.project?.id)) };
   else body = { type: "list", rows: visible };
   const whoCount = (w: string) => rows.filter((r) => (w === "none" ? !whoOf(r) : whoOf(r) === w)).length;
-  const whos = [...new Set([...KNOWN_WHO, ...rows.map(whoOf).filter(Boolean)])].filter((w) => whoCount(w) || w === todoWho);
+  const whos = [...new Set(rows.map(whoOf).filter(Boolean))].filter((w) => whoCount(w) || w === todoWho);
   const whoChips = [["", "Everyone", rows.length], ...whos.map((w) => [w, cap(w), whoCount(w)]), ...(whoCount("none") ? [["none", "Unassigned", whoCount("none")]] : [])] as [string, string, number][];
   return {
     kind, label, isTodo, isProject, scope, tree, limits, today, rows, expired, body, unlocks, openCount, whos, whoChips,
@@ -243,7 +245,7 @@ const rowHtml = (r: NoteRow, v: NotesView, spec: NotesSpec): string => {
   const { isTodo, isProject, scope, today } = v;
   const whoOf = (x: NoteRow) => (x.assignee ?? "").toLowerCase();
   const done = r.status === "done" || r.status === "archived";
-  const who = whoOf(r) ? `<span class="who" data-who="${escapeHtml(whoOf(r))}">${escapeHtml(cap(whoOf(r)))}</span>` : "";
+  const who = whoOf(r) ? whoTag(whoOf(r), escapeHtml) : "";
   const late = !done && r.status !== "expired" && r.due != null && r.due < today;
   const due = r.due ? `<span class="due${late ? " overdue" : ""}">${late ? "overdue " : "due "}${escapeHtml(r.due)}</span>` : "";
   const unlocks = !done ? v.unlocks.get(r.id) ?? 0 : 0;
@@ -326,7 +328,7 @@ export function renderNotes(v: NotesView, spec: NotesSpec, deps: RenderDeps): st
     ${todoView === "done" ? '<p class="meta">Done to-dos are archived after 30 days of no changes, and stay searchable.</p>' : ""}` : ""}
     <form id="note-add" class="note-add">
       <input name="name" placeholder="${isTodo ? (scope ? `Add a to-do to ${escapeHtml(plain(scope.name))}` : "Add a to-do") : isProject ? "New project" : `New ${escapeHtml(v.label.toLowerCase().replace(/s$/, ""))}`}…" aria-label="Name" autocomplete="off" required>
-      ${isTodo ? `<select name="assignee" aria-label="Who does it"><option value="">Unassigned</option>${[...new Set([...KNOWN_WHO, ...v.whos])].map((w) => `<option value="${escapeHtml(w)}"${w === v.addWho ? " selected" : ""}>${escapeHtml(cap(w))}</option>`).join("")}</select>
+      ${isTodo ? `<input name="assignee" list="add-assignees" value="${escapeHtml(v.addWho)}" placeholder="Unassigned" aria-label="Who does it" autocomplete="off" size="12"><datalist id="add-assignees">${v.whos.map((w) => `<option value="${escapeHtml(w)}">`).join("")}</datalist>
       <input type="date" name="due" aria-label="Due date">` : ""}
       <button type="submit" class="primary">Add</button>
     </form>
@@ -380,7 +382,7 @@ function treeHtml(children: TreeNode[], today: string, treeShowDone: boolean): s
   const item = (n: TreeNode): string => {
     const kids = n.children.filter(shows);
     const done = isDone(n);
-    const who = n.assignee ? `<span class="who" data-who="${escapeHtml(n.assignee.toLowerCase())}">${escapeHtml(cap(n.assignee))}</span>` : "";
+    const who = n.assignee ? whoTag(n.assignee, escapeHtml) : "";
     const due = n.due && n.kind === "todo" ? `<span class="due${!done && n.due < today ? " overdue" : ""}">${!done && n.due < today ? "overdue " : "due "}${escapeHtml(n.due)}</span>` : "";
     const open = n.kind === "todo" ? 0 : openIn(n);
     const lead = n.kind === "todo"

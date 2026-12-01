@@ -762,7 +762,7 @@ mod tests {
         .await;
         let (e, rules) = call_tool(&mut cx, "add", json!({"kind": "note", "subkind": "rules", "name": format!("Shed {tag}: rules"), "detail": "Ask before buying wood.", "parent_id": proj["id"]})).await;
         assert!(!e, "{rules}");
-        let (e, t1) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": "Measure", "parent_id": proj["id"], "assignee": " Kyle ", "due": "2030-01-05"})).await;
+        let (e, t1) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": "Measure", "parent_id": proj["id"], "assignee": " Sam ", "due": "2030-01-05"})).await;
         assert!(
             !e && t1["project_rules"][0]["rules"] == "Ask before buying wood.",
             "{t1}"
@@ -778,7 +778,7 @@ mod tests {
         let (_, g1) = call_tool(&mut cx, "get", json!({"id": t1["id"]})).await;
         assert_eq!(
             (g1["meta"]["assignee"].as_str(), g1["meta"]["due"].as_str()),
-            (Some("kyle"), Some("2030-01-05")),
+            (Some("sam"), Some("2030-01-05")),
             "{g1}"
         );
         let (e, v) = call_tool(

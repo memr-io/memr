@@ -27,12 +27,12 @@ test("open to-dos split into ready and waiting, ready ordered by due date then b
 });
 
 test("tasks of passed events sit apart, and who chips count the rows", () => {
-  const rows = [row("a", "A", { assignee: "Kyle" }), row("b", "B", { status: "expired" }), row("c", "C", { assignee: "claude" }), row("d", "D")];
+  const rows = [row("a", "A", { assignee: "Sam" }), row("b", "B", { status: "expired" }), row("c", "C", { assignee: "claude" }), row("d", "D")];
   const v = derive(data({ rows }));
   assert.deepEqual(v.expired.map((r) => r.id), ["b"]);
   assert.deepEqual(v.body.ready.map((r) => r.id).sort(), ["a", "c", "d"]);
-  assert.deepEqual(v.whoChips, [["", "Everyone", 4], ["kyle", "Kyle", 1], ["claude", "Claude", 1], ["none", "Unassigned", 2]]);
-  const mine = derive(data({ rows }), spec({ todoWho: "kyle" }));
+  assert.deepEqual(v.whoChips, [["", "Everyone", 4], ["sam", "Sam", 1], ["claude", "Claude", 1], ["none", "Unassigned", 2]]);
+  const mine = derive(data({ rows }), spec({ todoWho: "sam" }));
   assert.deepEqual(mine.body.ready.map((r) => r.id), ["a"]);
 });
 

@@ -10,7 +10,7 @@ for (const device of [DESKTOP, PHONE]) {
   const click = async (sel) => { await page.locator(sel).first().click(); await sleep(250); };
   await grab("todo-open");
   for (const v of ["plan", "done", "open"]) { await click(`#tasks [data-todo-view=${v}]`); await grab(`todo-${v}`); }
-  for (const w of ["kyle", "claude", ""]) { const b = page.locator(`#tasks [data-todo-who="${w}"]`); if (await b.count()) { await b.first().click(); await grab(`who-${w || "all"}`); } }
+  for (const w of ["sam", "claude", ""]) { const b = page.locator(`#tasks [data-todo-who="${w}"]`); if (await b.count()) { await b.first().click(); await grab(`who-${w || "all"}`); } }
   await goto(page, device, "projects"); await sleep(250); await grab("projects");
   await click("#tasks .project-list .note-title"); await grab("project-page-tree");
   for (const v of ["open", "plan", "done"]) { await click(`#tasks [data-todo-view=${v}]`); await grab(`project-${v}`); }

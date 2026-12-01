@@ -56,7 +56,7 @@ test("the view key changes only when the data shown changes", () => {
   const k = (x, wide = false) => nav.viewKey(x, wide);
   assert.equal(k(n), k({ ...n, sheet: "more" }));
   assert.notEqual(k(n), k({ ...n, kind: "project" }));
-  assert.notEqual(k(n), k({ ...n, todoWho: "kyle" }));
+  assert.notEqual(k(n), k({ ...n, todoWho: "sam" }));
   assert.equal(k({ ...n, mode: "timeline", tlView: "feed" }, true), k({ ...n, mode: "timeline", tlView: "graph" }, true), "wide screens always show the graph");
   assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, false), "feed");
   assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, true), "graph");

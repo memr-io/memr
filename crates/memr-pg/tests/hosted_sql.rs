@@ -97,7 +97,7 @@ async fn events_use_hosted_rules_and_ids() {
         start: Some("2019-08".into()),
         lane: Some("home".into()),
         confidence: Some("confirmed".into()),
-        source: Some("from-kyle".into()),
+        source: Some("from-sam".into()),
         ..Default::default()
     };
     let added = pg.add(user, ns, &ev, None).await.unwrap();

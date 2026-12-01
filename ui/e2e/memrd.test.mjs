@@ -81,6 +81,18 @@ test("memrd · adding a to-do in the page reaches the database", { skip }, async
   assert.ok(found.some((n) => n.name === `${tag} Typed in`));
 });
 
+test("memrd · any name can be an assignee, and it becomes a filter chip (none is built in)", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#tasks input[placeholder^='Add a to-do']").waitFor({ timeout: 8000 });
+  assert.equal(await page.locator("#tasks [data-todo-who='kyle']").count(), 0, "a name was built in");
+  await page.locator("#tasks input[placeholder^='Add a to-do']").fill(`${tag} For Pat`);
+  await page.locator("#tasks input[name=assignee]").fill("pat");
+  await page.locator("#tasks button", { hasText: /^Add$/ }).first().click();
+  await page.locator("#tasks [data-todo-who='pat']").waitFor({ timeout: 8000 });
+  const found = await (await fetch(`${base}/api/notes?kind=todo`)).json();
+  assert.equal(found.find((n) => n.name === `${tag} For Pat`)?.assignee, "pat");
+});
+
 for (const device of [DESKTOP, PHONE]) {
   test(`memrd · ${device.name} · the Timeline opens the graph, starts at the first event and Tasks leads back`, { skip }, async () => {
     const page = await open(device);

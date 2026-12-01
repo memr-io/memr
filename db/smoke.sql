@@ -17,7 +17,7 @@ select (public.save_entry(:'ns'::uuid,
   '{"id":"person:sam-lee","kind":"note","type":"person","title":"Sam Lee","body":"","data":{"tags":"wife, spouse"},"importance":6,"confidence":"confirmed","source":"from-assistant","sensitive":false,"date_status":"needs_date"}'::jsonb,
   '[]'::jsonb, '{}', 'smoke test')) as change_note \gset
 select (public.save_entry(:'ns'::uuid,
-  '{"id":"ev:2019-08-moved-to-denver","kind":"event","type":"home","lane":"home","title":"Moved to Denver","summary":"Moved to Denver","start_date":"2019-08","start_prec":"month","sort_start":"2019-08-01","sort_end":"2019-08-31","importance":5,"confidence":"confirmed","source":"from-kyle","date_status":"needs_date"}'::jsonb,
+  '{"id":"ev:2019-08-moved-to-denver","kind":"event","type":"home","lane":"home","title":"Moved to Denver","summary":"Moved to Denver","start_date":"2019-08","start_prec":"month","sort_start":"2019-08-01","sort_end":"2019-08-31","importance":5,"confidence":"confirmed","source":"from-sam","date_status":"needs_date"}'::jsonb,
   '[]'::jsonb, '{}', null)) as change_event \gset
 \echo changes :change_note :change_event
 

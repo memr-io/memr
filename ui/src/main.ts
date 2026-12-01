@@ -11,7 +11,7 @@ import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
 import { SHOWN_ROLES, type ShownRole } from "./projects.js";
-import { analyseTodos, deriveNotes, kindSwitchHtml, loadNotesData, renderNotes, type NotesSpec } from "./notes-view.js";
+import { analyseTodos, deriveNotes, kindSwitchHtml, loadNotesData, renderNotes, whoTag, type NotesSpec } from "./notes-view.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
 import { TimeoutError, withTimeout } from "./net.js";
@@ -667,7 +667,7 @@ function eventTasksHtml(e: EventDetail): string {
       <input type="checkbox" data-task-toggle="${escapeHtml(t.id)}" data-event-id="${escapeHtml(e.id)}" aria-label="Done"${done ? " checked" : ""}>
       <div class="note-body"><div class="note-line"><button type="button" class="note-title" data-entity="${escapeHtml(t.id)}">${escapeHtml(plain(t.name))}</button>
       ${t.status === "expired" ? '<span class="expired-tag" title="The event has passed and this was never finished">expired</span>' : ""}
-      ${t.assignee ? `<span class="who" data-who="${escapeHtml(t.assignee)}">${escapeHtml(cap(t.assignee))}</span>` : ""}
+      ${t.assignee ? whoTag(t.assignee, escapeHtml) : ""}
       ${t.due ? `<span class="due">due ${escapeHtml(t.due)}</span>` : ""}</div></div></li>`;
   };
   return `<h3>Tasks${tasks.length ? ` <span class="count">${tasks.filter((t) => t.status === "open" || t.status === "expired").length} open</span>` : ""}</h3>

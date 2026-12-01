@@ -47,7 +47,6 @@ do $$ begin
   exception when others then assert sqlerrm like '%not available in a self-hosted memr install%', sqlerrm; end;
 end $$;
 
--- ...and the hosted functions that would call it never get that far: no vault, so they return at once, doing nothing.
-select private.email_kick(), private.embedding_kick(), private.pictures_kick(false), private.pictures_kick(true);
-select private.rate_prune();
+-- ...and the functions that would call it never get that far: no vault, so they return at once, doing nothing.
+select private.embedding_kick();
 \echo image ok: pgvector 0.8.2, pg_cron 1.6, pgmq 1.5.1, pgcrypto, roles, search_path, stub pg_net

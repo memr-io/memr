@@ -63,7 +63,7 @@
      "type": "string"
     },
     "assignee": {
-     "description": "With kind=todo: only to-dos for this person or agent (e.g. kyle, claude)",
+     "description": "With kind=todo: only to-dos for this person or agent (e.g. sam, claude)",
      "type": "string"
     },
     "parent": {
@@ -273,7 +273,7 @@
      "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
     },
     "assignee": {
-     "description": "For a todo: who does it, e.g. kyle or claude (no value: unassigned)",
+     "description": "For a todo: who does it, e.g. sam or claude (no value: unassigned)",
      "type": "string"
     },
     "tags": {
@@ -534,7 +534,7 @@
        ]
       },
       "assignee": {
-       "description": "A todo's owner, e.g. kyle or claude (null clears it)",
+       "description": "A todo's owner, e.g. sam or claude (null clears it)",
        "type": [
         "string",
         "null"
@@ -784,7 +784,7 @@
    "type": "object",
    "properties": {
     "assignee": {
-     "description": "Only to-dos for this person or agent (e.g. kyle, claude)",
+     "description": "Only to-dos for this person or agent (e.g. sam, claude)",
      "type": "string"
     },
     "days": {
