@@ -24,7 +24,7 @@ export interface Nav {
   todoWho: string;
   /** A project page's Tree view: whether finished to-dos show. */
   treeShowDone: boolean;
-  /** Timeline mode on a phone: the event list or the graph (wide screens always show the graph). */
+  /** Timeline mode: the event list or the graph (the List | Graph switch; remembered, and a wide screen starts on the graph). */
   tlView: "feed" | "graph";
   /** The Filters or More sheet over a phone's tab bar. */
   sheet: Sheet;
@@ -81,7 +81,7 @@ export function tabPatch(tab: "tasks" | "projects" | "notes", lastNoteKind: stri
 
 /** The part of a Nav that decides which data the main view loads. Two Navs with the same key show the same thing. */
 export function viewKey(n: Nav, wide: boolean): string {
-  if (n.mode === "timeline") return `timeline|${wide ? "graph" : n.tlView}`;
+  if (n.mode === "timeline") return `timeline|${n.tlView}`;
   if (n.section === "events") return "tasks-events";
   return `tasks|${n.kind}|${n.projectId ?? ""}|${n.todoView}|${n.todoWho}|${n.treeShowDone ? 1 : 0}`;
 }
@@ -89,7 +89,7 @@ export function viewKey(n: Nav, wide: boolean): string {
 /** Which of the main view's loaders a Nav needs. */
 export function mainView(n: Nav, wide: boolean): "notes" | "feed" | "graph" {
   if (n.mode === "tasks") return n.section === "events" ? "feed" : "notes";
-  return wide || n.tlView === "graph" ? "graph" : "feed";
+  return n.tlView === "graph" ? "graph" : "feed";
 }
 
 // -- the address bar ---------------------------------------------------------------

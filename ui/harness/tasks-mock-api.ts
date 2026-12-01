@@ -52,7 +52,7 @@ const delay = <T,>(v: T) => Promise.resolve(v); // the latency now lives in gate
 
 const impl = {
   async lanes() { return delay(["life", "education", "career", "home", "travel"].map((key, position) => ({ key, label: key[0].toUpperCase() + key.slice(1), color: "#888", position, hidden: false, builtin: true }))); },
-  async manifest() { return delay({ lanes: ["life", "education", "career", "home", "travel"].map((lane) => ({ lane, count: 1 })), span: { from: "1987-08-21", to: "2026-11-28" }, chapters: [], counts: { events: 6, needs_date: 0, needs_detail: 0, undated: 0, entities: 0 } }); },
+  async manifest() { return delay({ lanes: ["life", "education", "career", "home", "travel"].map((lane) => ({ lane, count: 1 })), span: { from: ((window as any).__mockInit?.noBorn ? "2009-06-15" : "1987-08-21"), to: "2026-11-28" }, chapters: [], counts: { events: 6, needs_date: 0, needs_detail: 0, undated: 0, entities: 0 } }); },
   async limits(): Promise<Limits> { return delay({ plan: "personal", state: "active", write_cap_month: 5000, writes_this_month: 177, writes_left: 4823, writes_reset: "2026-12-01", allowed_kinds: ["all"], kind_caps: {}, kind_counts: {}, embeddings: true }); },
   async namespaces() { return delay([{ id: "n1", name: "Acme", kind: "shared", scoped: false, plan: "personal", role: "owner", state: "active", active: true }]); },
   async namespaceAllowance() { return delay({ plan: "personal", cap: 1, owned: 1, canAdd: false }); },
@@ -99,10 +99,12 @@ const impl = {
 };
 // Every call is recorded on window.__mock.calls (name, time), and goes through gate(): latency, hang, failure.
 const calls = mock.calls;
-const EVENTS = [
+const NO_BORN = !!(window as any).__mockInit?.noBorn; // a life with no birth date recorded
+const ALL_EVENTS = [
   ["ev:born", "life", "Born", "1987-08-21", 9], ["ev:school", "education", "Started school", "1993-09-01", 6], ["ev:first-job", "career", "First job", "2009-06-15", 7],
   ["ev:move", "home", "Moved to Raleigh", "2014-03-01", 6], ["ev:memr", "career", "Started at Acme", "2026-05-01", 8], ["ev:trip", "travel", "Trip to Lisbon", "2027-02-10", 5],
 ] as const;
+const EVENTS = ALL_EVENTS.filter((e) => !(NO_BORN && e[0] === "ev:born"));
 const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number]) => ({
   id, parent_id: null, lane, level: importance >= 8 ? 1 : 2, importance, title, summary: "", start, start_precision: "day", end: null, end_precision: null, ongoing: false,
   date_status: "good_enough", status: "confirmed", confidence: "confirmed", visibility: "private", sensitive: false, private: false,

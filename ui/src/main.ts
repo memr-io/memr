@@ -57,7 +57,7 @@ let nav: Nav = (() => {
   return merge(initialNav(), {
     mode: start.mode,
     kind: kindFromTab(params.get("tab")), // ?tab= comes from links made before the modes switched in the page
-    tlView: store.get("lt.view") === "graph" ? "graph" : "feed",
+    tlView: (store.get("lt.view") ?? (window.matchMedia("(max-width: 760px)").matches ? "feed" : "graph")) === "graph" ? "graph" : "feed",
     section: "tasks",
   });
 })();
@@ -117,7 +117,7 @@ function syncChrome() {
   const b = document.body;
   const tasks = nav.mode === "tasks";
   b.classList.toggle("tasks-mode", tasks);
-  b.dataset.view = tasks ? "graph" : phoneQuery.matches ? nav.tlView : "graph";
+  b.dataset.view = tasks ? "graph" : nav.tlView;
   b.dataset.tasksView = nav.section === "events" ? "list" : "tasks";
   b.classList.toggle("sheet-open", nav.sheet !== null);
   if (nav.sheet) b.dataset.sheet = nav.sheet; else delete b.dataset.sheet;
@@ -434,8 +434,8 @@ async function findBirth() {
   try {
     const life = await api.range({ from, to: today(), min_importance: 1, lanes: ["life"] });
     const born = life.find((e) => /^born\b/i.test(plain(e.title)))?.start;
-    birth = born ?? from;
-    birthGuess = !born && !manifest; // the manifest loads beside the graph and may not be here yet: refit when it comes (see loadManifest)
+    birth = born ?? manifest?.span.from ?? from; // the manifest may have arrived while the range loaded: use it, not the placeholder
+    birthGuess = !born && !manifest?.span.from; // the manifest loads beside the graph and may not be here yet: refit when it comes (see loadManifest)
   } catch {
     birth = manifest?.span.from ?? null;
   }

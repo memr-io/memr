@@ -272,3 +272,26 @@ test("mode switch · desktop · Tasks and Timeline switch in the page", async ()
   await ready(page, "tasks", 4000);
   assert.equal(await page.evaluate(() => window.__docId), doc);
 });
+
+test("timeline · desktop · the List | Graph switch works on a wide screen, and the choice is remembered", async () => {
+  const page = await open(h, { mode: "timeline", device: DESKTOP });
+  await page.locator("#timeline svg").first().waitFor({ timeout: 6000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), "graph", "a wide screen starts on the graph");
+  await page.locator("[data-tl-view=feed]").click();
+  await page.waitForFunction(() => document.querySelector("#feed .feed-item"), null, { timeout: 4000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), "feed");
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector("#feed .feed-item"), null, { timeout: 6000 });
+  await page.locator("[data-tl-view=graph]").click();
+  await page.locator("#timeline svg").first().waitFor({ timeout: 4000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), "graph");
+});
+
+test("timeline · desktop · with no birth date the graph starts at the first event, even when the manifest answers while the birth lookup is still running", async () => {
+  const page = await open(h, { mode: "timeline", device: DESKTOP, mock: { noBorn: true, faults: { manifest: { ms: 250 }, range: { ms: 700 } } } });
+  await page.locator("#timeline svg").first().waitFor({ timeout: 6000 });
+  await sleep(3500);
+  const axis = await page.evaluate(() => document.getElementById("timeline")?.innerText ?? "");
+  assert.ok(/20\d\d/.test(axis), `no 20xx on the axis: ${axis.slice(0, 120)}`);
+  assert.ok(!/\b19\d\d\b/.test(axis), `the axis starts before the first event: ${axis.slice(0, 160)}`);
+});

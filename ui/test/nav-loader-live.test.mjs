@@ -57,9 +57,10 @@ test("the view key changes only when the data shown changes", () => {
   assert.equal(k(n), k({ ...n, sheet: "more" }));
   assert.notEqual(k(n), k({ ...n, kind: "project" }));
   assert.notEqual(k(n), k({ ...n, todoWho: "sam" }));
-  assert.equal(k({ ...n, mode: "timeline", tlView: "feed" }, true), k({ ...n, mode: "timeline", tlView: "graph" }, true), "wide screens always show the graph");
+  assert.notEqual(k({ ...n, mode: "timeline", tlView: "feed" }, true), k({ ...n, mode: "timeline", tlView: "graph" }, true), "the List | Graph switch works on a wide screen too");
   assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, false), "feed");
-  assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, true), "graph");
+  assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, true), "feed");
+  assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "graph" }, true), "graph");
   assert.equal(nav.mainView({ ...n, section: "events" }, true), "feed");
 });
 
