@@ -4,7 +4,7 @@ members = ["crates/memr-core", "crates/memr-pg", "crates/memr-proto", "crates/me
 
 [workspace.package]
 edition = "2024"
-version = "0.1.4"
+version = "0.1.5"
 license = "AGPL-3.0-or-later"
 publish = false
 
