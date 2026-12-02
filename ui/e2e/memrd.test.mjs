@@ -29,7 +29,7 @@ const ISSUER = (() => {
 })();
 const license = (installKey) => {
   const now = Math.floor(Date.now() / 1000);
-  const claims = { sub: "acct", install: "11111111-1111-1111-1111-111111111111", key: installKey, plan: "personal", users: 1, namespaces: 1, tunnel: true, iat: now, exp: now + 7 * 86400 };
+  const claims = { sub: "acct", install: "11111111-1111-1111-1111-111111111111", key: installKey, plan: "personal", users: 1, namespaces: 1, tunnel: false, iat: now, exp: now + 7 * 86400 };
   const body = "v1." + Buffer.from(JSON.stringify(claims)).toString("base64url");
   return body + "." + crypto.sign(null, Buffer.from(body), ISSUER.key).toString("base64url");
 };
@@ -192,7 +192,11 @@ test("memrd · Settings · memr.io: connect shows the code, the license arrives,
   await dlg.locator("button.memrio-connect").click();
   // the code is shown while the (stub) memr.io approves, then the page follows to the connected state
   await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 15000 });
-  await dlg.getByText("Tunnel: on", { exact: false }).waitFor({ timeout: 4000 });
+  await dlg.getByText("Tunnel: off", { exact: false }).waitFor({ timeout: 4000 });
+  // no tunnel yet: the plan that turns it on is bought on memr.io
+  const link = dlg.getByRole("link", { name: "Get the self-hosted plan on memr.io" });
+  await link.waitFor({ timeout: 4000 });
+  assert.equal(await link.getAttribute("href"), "https://memr.io/app/?settings=installs");
   assert.deepEqual(memrio.seen.filter((u) => u === "/api/installs/start"), ["/api/installs/start"]);
   // a reload keeps it (the license is on disk)
   await page.reload();
