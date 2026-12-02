@@ -9,7 +9,7 @@ publish.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "3"
-getrandom = "0.3"
+getrandom = "0.4"
 memr-core = { path = "../memr-core" }
 memr-pg = { path = "../memr-pg" }
 memr-proto = { path = "../memr-proto" }
