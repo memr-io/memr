@@ -29,6 +29,10 @@ HEALTH_TIMEOUT=${MEMR_HEALTH_TIMEOUT:-120}
 ONCE=${MEMR_UPDATER_ONCE:-}
 SELF=${MEMR_UPDATER_VERSION:-unknown}
 IMAGE="$REGISTRY/memrd"
+# cosign keeps a cache of Sigstore's trust root under $HOME/.sigstore, and this container's filesystem is read-only: with
+# nowhere to write it fails ("mkdir /root/.sigstore: read-only file system") and nothing can ever be verified. /tmp is a tmpfs.
+TUF_ROOT=${TUF_ROOT:-/tmp/tuf}
+export TUF_ROOT
 ENVFILE="$PROJECT/.env"
 
 log() { echo "updater: $*"; }

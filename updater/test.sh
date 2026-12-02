@@ -65,6 +65,9 @@ STUB
   cat > "$SB/bin/cosign" <<'STUB'
 #!/bin/sh
 echo "cosign $*" >> "$SB/calls"
+# the real cosign fails on a read-only filesystem unless it is told where to keep its trust cache
+[ -n "${TUF_ROOT:-}" ] || { echo "Error: getting Rekor public keys: creating cached local store: mkdir /root/.sigstore: read-only file system" >&2; exit 1; }
+echo "TUF_ROOT=$TUF_ROOT" >> "$SB/calls"
 [ -z "${STUB_COSIGN_FAIL:-}" ] || exit 1
 img=$2; ver=${img##*:}
 id=
@@ -104,6 +107,7 @@ check "idle again, with a heartbeat" [ "$(state)" = idle ]
 check "the signature is checked against the tag's own release workflow" has "$SB/calls" "cosign verify ghcr.io/memr-io/memrd:0.1.8"
 check "the image is pulled by the signed digest, not the tag" has "$SB/calls" "docker pull ghcr.io/memr-io/memrd@sha256:aaaa"
 check "the running image is kept under its version" has "$SB/calls" "docker tag sha256:oldimage ghcr.io/memr-io/memrd:0.1.7"
+check "cosign is given a place to keep its trust cache (the container is read-only)" has "$SB/calls" "TUF_ROOT=/tmp/tuf"
 check "order: verify before pull" before "$SB/calls" 'cosign verify' 'docker pull'
 check "order: pull before backup" before "$SB/calls" 'docker pull' 'run --rm -T backup'
 check "order: backup before the schema step" before "$SB/calls" 'run --rm -T backup' 'run --rm -T --no-deps init'
