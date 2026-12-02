@@ -1,5 +1,7 @@
 //! What a browser needs beyond the JSON API: a sign-in, the live-update stream, and the viewer's files.
 //!
+//! * `GET /setup` (the first-run wizard, only while [`Auth::setup_needed`]) and `POST /setup {"code", "password"}`.
+//! * `GET /api/connect` (signed in only): the bearer token for MCP clients, for Settings → Connect.
 //! * `GET /login` (a small page), `POST /login {"token": "..."}` sets the session cookie, `POST /logout` clears it. The
 //!   cookie is HttpOnly and SameSite=Strict, so other sites cannot make the browser send it; what it holds is up to
 //!   [`Auth::login`].
@@ -25,6 +27,7 @@ use tower_http::services::ServeDir;
 
 pub const COOKIE: &str = "memr_session";
 const LOGIN_PAGE: &str = include_str!("login.html");
+const SETUP_PAGE: &str = include_str!("setup.html");
 
 /// Optional extras for a deployment that serves the viewer itself.
 #[derive(Default, Clone)]
@@ -35,8 +38,10 @@ pub struct WebOptions {
 
 pub(crate) fn routes(opts: WebOptions) -> Router<State> {
     let mut r = Router::new()
+        .route("/setup", get(setup_page).post(setup))
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
+        .route("/api/connect", get(connect))
         .route("/api/stream", get(stream_changes));
     if let Some(dir) = opts.viewer_dir {
         // The page needs a session; the files beside it (script, styles, logo) do not.
@@ -48,27 +53,91 @@ pub(crate) fn routes(opts: WebOptions) -> Router<State> {
     r
 }
 
-async fn login_page() -> Html<&'static str> {
-    Html(LOGIN_PAGE)
+async fn login_page(St(s): St<State>) -> Response {
+    if s.svc.auth.setup_needed().await {
+        return Redirect::to("/setup").into_response();
+    }
+    Html(LOGIN_PAGE).into_response()
+}
+
+fn session_cookie(value: &str) -> String {
+    format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000")
+}
+
+/// The wizard, while the install has no password yet; afterwards the way in is the sign-in page.
+async fn setup_page(St(s): St<State>) -> Response {
+    if !s.svc.auth.setup_needed().await {
+        return Redirect::to("/login").into_response();
+    }
+    Html(SETUP_PAGE).into_response()
+}
+
+async fn setup(St(s): St<State>, Json(body): Json<Value>) -> Response {
+    if !s.svc.auth.setup_needed().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"problems": ["This install is already set up. Sign in instead."]})),
+        )
+            .into_response();
+    }
+    let code = body["code"].as_str().unwrap_or("");
+    let password = body["password"].as_str().unwrap_or("");
+    match s.svc.auth.setup(code, password).await {
+        Ok(done) => (
+            [(header::SET_COOKIE, session_cookie(&done.session))],
+            Json(json!({"ok": true, "token": done.token})),
+        )
+            .into_response(),
+        Err(why) => {
+            tokio::time::sleep(Duration::from_millis(500)).await; // slows guessing the code
+            (StatusCode::BAD_REQUEST, Json(json!({"problems": [why]}))).into_response()
+        }
+    }
 }
 
 async fn login(St(s): St<State>, Json(body): Json<Value>) -> Response {
-    let secret = body["token"].as_str().unwrap_or("");
+    let secret = body["password"]
+        .as_str()
+        .or_else(|| body["token"].as_str())
+        .unwrap_or("");
     match s.svc.auth.login(secret).await {
-        Some(value) => {
-            let cookie =
-                format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000");
-            ([(header::SET_COOKIE, cookie)], Json(json!({"ok": true}))).into_response()
-        }
+        Some(value) => (
+            [(header::SET_COOKIE, session_cookie(&value))],
+            Json(json!({"ok": true})),
+        )
+            .into_response(),
         None => {
             tokio::time::sleep(Duration::from_millis(500)).await; // slows guessing; the token is 256 bits anyway
             (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({"problems": ["That token is not right."]})),
+                Json(json!({"problems": ["That is not right."]})),
             )
                 .into_response()
         }
     }
+}
+
+/// What a person needs to point an MCP client at this install: its bearer token (the address the browser already knows).
+/// Only for someone signed in; never cached.
+async fn connect(St(s): St<State>, headers: HeaderMap) -> Response {
+    if let Err(e) = s.svc.auth.authenticate(&headers).await {
+        return match e {
+            crate::AuthError::Rejected(why) => (StatusCode::FORBIDDEN, why).into_response(),
+            _ => StatusCode::UNAUTHORIZED.into_response(),
+        };
+    }
+    let Some(token) = s.svc.auth.connect_token().await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"problems": ["This install has no access token to show."]})),
+        )
+            .into_response();
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"token": token})),
+    )
+        .into_response()
 }
 
 async fn logout() -> Response {
@@ -83,7 +152,14 @@ async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
         Err(crate::AuthError::Rejected(why)) => {
             return (StatusCode::FORBIDDEN, why).into_response();
         }
-        Err(_) => return Redirect::to("/login").into_response(),
+        Err(_) => {
+            let to = if s.svc.auth.setup_needed().await {
+                "/setup"
+            } else {
+                "/login"
+            };
+            return Redirect::to(to).into_response();
+        }
     }
     let Some(dir) = s.web.viewer_dir.clone() else {
         return StatusCode::NOT_FOUND.into_response();

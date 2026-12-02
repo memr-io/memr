@@ -71,6 +71,30 @@ pub trait Auth: Send + Sync {
     async fn login(&self, _secret: &str) -> Option<String> {
         None
     }
+
+    /// True while a fresh install still waits for its first-run setup (`/setup`): nobody has chosen a password yet. The
+    /// sign-in page and the viewer then send the browser to the wizard. Schemes without a wizard keep the default.
+    async fn setup_needed(&self) -> bool {
+        false
+    }
+
+    /// The wizard's one step that changes anything: check the one-time setup code printed in the service's log, store
+    /// the chosen password, and sign the person in. An `Err` is shown to them as it is.
+    async fn setup(&self, _code: &str, _password: &str) -> Result<SetupDone, String> {
+        Err("this install has no setup wizard".into())
+    }
+
+    /// The bearer token an MCP client must send, for the signed-in person's "Connect" page (`GET /api/connect`). `None`
+    /// when this scheme has none to show (no sign-in at all, or a hosted JWT).
+    async fn connect_token(&self) -> Option<String> {
+        None
+    }
+}
+
+/// What a finished setup hands back: the session cookie's value, and the bearer token that an MCP client sends.
+pub struct SetupDone {
+    pub session: String,
+    pub token: String,
 }
 
 #[async_trait]

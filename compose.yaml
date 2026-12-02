@@ -2,6 +2,7 @@
 #   cp .env.example .env     # then fill in the two passwords (openssl rand -hex 24)
 #   docker compose up -d --build
 #   docker compose exec memr /memrd token      # the bearer token for Claude's MCP config
+# Then open http://127.0.0.1:8787/: the setup page asks for the one-time code (docker compose logs memr | grep "setup code") and a password.
 # Claude Desktop/Code on this machine then talks to http://127.0.0.1:8787/mcp. Nothing else is exposed.
 name: memr
 

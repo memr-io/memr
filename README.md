@@ -14,10 +14,19 @@ cp .env.example .env                       # set the two passwords: openssl rand
 docker compose up -d --build               # db, a one-shot init (schema, owner, token), then the service
 docker compose exec memr /memrd token      # the bearer token for Claude's MCP config
 curl localhost:8787/healthz                # {"status":"ok"}
-# then open http://127.0.0.1:8787/ in a browser and sign in with that token: the viewer, served by memrd
+docker compose logs memr | grep 'setup code'   # the one-time code for the setup page
+# then open http://127.0.0.1:8787/ in a browser: the setup page asks for that code and a password, then shows the app
 ```
 
-Claude Desktop or Code on this machine then uses `http://127.0.0.1:8787/mcp` with `Authorization: Bearer <token>`. Only
+**First run.** Until a password exists every page of the app redirects to `/setup`. It asks for the one-time setup code (printed in the
+service's log, or `docker compose exec memr /memrd setup-code`, so only whoever runs the service can claim it), a password of at least 10
+characters (stored as an argon2id hash in the `home` volume), and then shows the address and access token for connecting an assistant. After that
+`/setup` is closed and the sign-in page takes the password (the access token works there too). The same address, token and ready-made settings stay available in the app under Settings → Connect. Lost the password?
+`docker compose exec memr /memrd reset-password` forgets it, signs everyone out and starts the wizard again with a new code.
+Steps that need memr.io (activating the install, reaching it from your phone through the tunnel, importing from hosted) are not part of the
+wizard yet.
+
+An MCP client on this machine (Claude Desktop or Code, say) then uses `http://127.0.0.1:8787/mcp` with `Authorization: Bearer <token>`. Only
 `127.0.0.1` is published. The service connects to Postgres as `memr_app`, which is not a superuser; only the one-shot
 `init` holds the admin password. `./compose-smoke.sh` runs the whole stack end to end in a throwaway project.
 **Backup and restore.** `docker compose run --rm backup` writes `memr-<time>.dump` (a `pg_dump`) to the `backups` volume;

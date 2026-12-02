@@ -76,6 +76,10 @@ enum Cmd {
     Env,
     /// Print the bearer token that /mcp requires (it is a secret: this is how you copy it into Claude's config).
     Token,
+    /// Print the one-time code the first-run setup page asks for (only while no password has been chosen).
+    SetupCode,
+    /// Forget the web password, for when it is lost: the app's next visit is the setup page again, with a new code.
+    ResetPassword,
     /// Exit 0 if a running `serve` answers /healthz (what the container's health check runs).
     Healthcheck {
         #[arg(long, env = "MEMR_LISTEN", default_value = "127.0.0.1:8787")]
@@ -152,29 +156,11 @@ fn install_key(dir: &std::path::Path, create: bool) -> Result<SigningKey> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
             let mut seed = [0u8; 32];
             getrandom::fill(&mut seed).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
-            write_private(&path, &seed)?;
+            local::write_private(&path, &seed)?;
             Ok(SigningKey::from_bytes(&seed))
         }
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
-}
-
-#[cfg(unix)]
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(bytes)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    Ok(fs::write(path, bytes)?)
 }
 
 async fn shutdown() {
@@ -246,7 +232,7 @@ async fn main() -> Result<()> {
             if dir.join("mcp.token").exists() {
                 // keep the token the person has already put in Claude's config
             } else {
-                write_private(&dir.join("mcp.token"), local::new_token()?.as_bytes())?;
+                local::write_private(&dir.join("mcp.token"), local::new_token()?.as_bytes())?;
             }
             // The plan is what the license will say; until activation it is the hosted `personal` plan: 1 seat, 1 namespace.
             let (user, ns, _) = pg.bootstrap_owner_new(email, "personal", true).await?;
@@ -298,6 +284,23 @@ async fn main() -> Result<()> {
             );
         }
         Cmd::Token => println!("{}", mcp_token(&dir)?),
+        Cmd::SetupCode => {
+            let auth = local::TokenAuth::with_home(mcp_token(&dir)?, &dir)?;
+            match auth.setup_code() {
+                Some(c) => println!("{c}"),
+                None => {
+                    bail!("this install already has a password; `memrd reset-password` forgets it")
+                }
+            }
+        }
+        Cmd::ResetPassword => {
+            local::TokenAuth::reset_password(&dir)?;
+            let auth = local::TokenAuth::with_home(mcp_token(&dir)?, &dir)?;
+            println!(
+                "password forgotten. Open the app to set a new one; setup code: {}",
+                auth.setup_code().unwrap_or_default()
+            );
+        }
         Cmd::Healthcheck { listen } => healthcheck(listen).await?,
         Cmd::Serve {
             listen,
@@ -311,7 +314,15 @@ async fn main() -> Result<()> {
                 .clone()
                 .context("no database: set MEMR_DATABASE_URL (or --database-url)")?;
             let auth: Box<dyn memr_server::Auth> = match auth {
-                AuthMode::Token => Box::new(local::TokenAuth::new(mcp_token(&dir)?)),
+                AuthMode::Token => {
+                    let auth = local::TokenAuth::with_home(mcp_token(&dir)?, &dir)?;
+                    if let Some(code) = auth.setup_code() {
+                        println!(
+                            "memrd: first run. Open http://{listen}/setup and enter the setup code {code} to choose a password."
+                        );
+                    }
+                    Box::new(auth)
+                }
                 AuthMode::None => {
                     if !local::is_loopback(listen) && !allow_open_bind {
                         bail!(
