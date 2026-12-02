@@ -1,6 +1,6 @@
 # Tests on every push and pull request. No secrets, nothing deployed.
 #   ui       type-checks, builds and unit-tests the browser app
-#   rust     formatting, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
+#   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
 name: ci
 on:
@@ -46,6 +46,8 @@ jobs:
           restore-keys: memr-${{ runner.os }}-
       - name: Formatting
         run: cargo fmt --check
+      - name: Updater script (against stand-ins for docker and cosign)
+        run: sh updater/test.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 20

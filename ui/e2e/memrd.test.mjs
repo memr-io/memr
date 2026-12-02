@@ -128,6 +128,29 @@ test("memrd · Settings: add a lane, delete it, and see the version", { skip }, 
   assert.deepEqual(page.errors, []);
 });
 
+test("memrd · Settings · About: the updates section, and the automatic-upgrade setting is kept", { skip }, async () => {
+  const page = await open(DESKTOP);
+  const dlg = page.locator("#settings-dialog");
+  const box = dlg.locator("input.upd-auto");
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=about]").click();
+  await box.waitFor({ timeout: 4000 });
+  assert.equal(await box.isChecked(), false, "off by default");
+  // this test install has no updater: the commands to run by hand are shown, and there is no Upgrade now button
+  await dlg.getByText("docker compose pull && docker compose up -d").waitFor({ timeout: 4000 });
+  assert.equal(await dlg.locator("button.upd-now").isHidden(), true);
+  await box.check();
+  await dlg.getByText("takes effect once the updater is running", { exact: false }).waitFor({ timeout: 4000 });
+  await page.reload();
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=about]").click();
+  await box.waitFor({ timeout: 4000 });
+  assert.equal(await box.isChecked(), true, "kept across a reload");
+  await box.uncheck();
+  await dlg.getByText("Off:", { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
+});
+
 test("memrd · a built-in lane with events cannot be deleted, and the server's reason is shown", { skip }, async () => {
   const page = await open(DESKTOP);
   await page.locator("#open-settings").click();

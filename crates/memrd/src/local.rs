@@ -1151,6 +1151,7 @@ mod serve_tests {
             },
             memr_server::WebOptions {
                 viewer_dir: Some(dir.clone()),
+                ..Default::default()
             },
         );
         let call = |method: &str, path: &str, cookie: Option<&str>, body: Option<Value>| {
@@ -1348,6 +1349,181 @@ mod serve_tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The upgrade routes over HTTP: they need a sign-in, "upgrade automatically" is a stored setting that starts off,
+    /// "Upgrade now" needs a newer release and a running updater, and what it writes is a bare version number.
+    #[tokio::test]
+    async fn the_upgrade_routes_ask_the_updater_and_nothing_else() {
+        let dir = temp_home();
+        let (home, handoff) = (dir.join("home"), dir.join("updates"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&handoff).unwrap();
+        // a registry on a local port that lists two releases
+        let registry = axum::Router::new()
+            .route(
+                "/token",
+                axum::routing::get(|| async { axum::Json(json!({"token": "t"})) }),
+            )
+            .route(
+                "/v2/memr-io/memrd/tags/list",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"tags": ["latest", "0.1.7", "0.1.8"]}))
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reg = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, registry).await.unwrap() });
+        let updates = std::sync::Arc::new(memr_server::Updates::with_registry(
+            &home,
+            Some(&handoff),
+            "0.1.7",
+            &reg,
+        ));
+        let app = memr_server::router_with(
+            Db::new("host=127.0.0.1 port=1 user=x".to_string()),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+            memr_server::WebOptions {
+                updates: Some(updates),
+                ..Default::default()
+            },
+        );
+        let call = |method: &str, path: &str, signed_in: bool, body: Option<Value>| {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json");
+            if signed_in {
+                b = b.header("authorization", format!("Bearer {TOKEN}"));
+            }
+            let req = b
+                .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let r = app.oneshot(req).await.unwrap();
+                let status = r.status();
+                let b = http_body_util::BodyExt::collect(r.into_body())
+                    .await
+                    .unwrap()
+                    .to_bytes();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null),
+                )
+            }
+        };
+        for (m, p) in [
+            ("GET", "/api/updates"),
+            ("POST", "/api/updates/check"),
+            ("PUT", "/api/updates/settings"),
+            ("POST", "/api/updates/upgrade"),
+        ] {
+            assert_eq!(
+                call(m, p, false, Some(json!({"auto": true}))).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{m} {p}"
+            );
+        }
+        let (st, v) = call("GET", "/api/updates", true, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (v["current"].as_str(), v["auto"].as_bool()),
+            (Some("0.1.7"), Some(false))
+        );
+        assert_eq!(v["upgrader"]["configured"], true);
+        assert_eq!(v["upgrader"]["available"], false);
+        // nothing newer is known yet
+        assert_eq!(
+            call("POST", "/api/updates/upgrade", true, None).await.0,
+            StatusCode::CONFLICT
+        );
+        // the setting
+        assert_eq!(
+            call(
+                "PUT",
+                "/api/updates/settings",
+                true,
+                Some(json!({"auto": "yes"}))
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+        let (_, v) = call(
+            "PUT",
+            "/api/updates/settings",
+            true,
+            Some(json!({"auto": true})),
+        )
+        .await;
+        assert_eq!(v["auto"], true);
+        assert!(
+            std::fs::read_to_string(home.join("updates.json"))
+                .unwrap()
+                .contains("true")
+        );
+        assert!(!handoff.join("request").exists());
+        // "Check now" learns of 0.1.8; with no updater running there is nothing to ask
+        let (st, v) = call("POST", "/api/updates/check", true, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            (v["latest"].as_str(), v["update_available"].as_bool()),
+            (Some("0.1.8"), Some(true))
+        );
+        assert_eq!(
+            call("POST", "/api/updates/upgrade", true, None).await.0,
+            StatusCode::CONFLICT
+        );
+        assert!(!handoff.join("request").exists());
+        // an updater that heartbeats: the button works once, and only writes the version
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let beat = json!({"ts": ts, "state": "idle", "last": null}).to_string();
+        std::fs::write(handoff.join("status.json"), beat).unwrap();
+        assert!(!handoff.join("request").exists());
+        let (st, _) = call("POST", "/api/updates/upgrade", true, None).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        assert_eq!(
+            std::fs::read_to_string(handoff.join("request")).unwrap(),
+            "0.1.8\n"
+        );
+        assert_eq!(
+            call("POST", "/api/updates/upgrade", true, None).await.0,
+            StatusCode::CONFLICT
+        );
+        // a hosted-style deployment (no updates) has none of these routes
+        let hosted = memr_server::router_with(
+            Db::new("host=127.0.0.1 port=1 user=x".to_string()),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+            memr_server::WebOptions::default(),
+        );
+        let r = hosted
+            .oneshot(
+                Request::builder()
+                    .uri("/api/updates")
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// The wizard over HTTP: a fresh install sends every browser visit to `/setup`, the right code and a password sign the
     /// person in and show the token once, and afterwards `/setup` is closed.
     #[tokio::test]
@@ -1370,6 +1546,7 @@ mod serve_tests {
             },
             memr_server::WebOptions {
                 viewer_dir: Some(viewer),
+                ..Default::default()
             },
         );
         let call = |method: &str, path: &str, cookie: Option<&str>, body: Option<Value>| {

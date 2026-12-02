@@ -7,6 +7,7 @@ import { Feed, type FeedKind } from "./feed.js";
 import { LifeGraph } from "./graph.js";
 import { openEditor, openEntityEditor, resetEntityCache, setCanPrivate, type EditorContext } from "./editor.js";
 import { initSettings } from "./settings.js";
+import { watchForUpdate } from "./about.js";
 import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
@@ -1365,6 +1366,7 @@ export function startApp() {
   window.addEventListener("hashchange", openFromHash);
   const openSettings = initSettings(async () => { resetEntityCache(); await loadLanes(); await refresh(); });
   $("open-settings").addEventListener("click", () => openSettings());
+  if (caps().mode === "selfhost") watchForUpdate($("open-settings")); // a dot on Settings while a newer version exists
   const handle: AppHandle = {
     status,
     setCanPrivate,

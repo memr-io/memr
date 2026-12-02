@@ -15,12 +15,13 @@ pub mod mcp;
 pub mod pictures;
 mod routes;
 pub(crate) mod tools;
-mod update;
+pub mod update;
 pub mod validate;
 mod web;
 
 pub use db::{Db, DbGuard};
 pub use routes::{router, router_with};
+pub use update::Updates;
 pub use web::{COOKIE as SESSION_COOKIE, WebOptions};
 
 use async_trait::async_trait;

@@ -4,8 +4,8 @@ Your notes, to-dos and life events on your own machine, in one Postgres database
 showing them in a browser: a to-do and project tracker, a life timeline with a graph, notes, and a lane manager. One user, one
 namespace. The same schema and tools run the hosted service at memr.io. Licensed AGPL-3.0-or-later.
 
-Version and update check: the page header shows the version, and Settings → About has a "Check for updates" button (the only thing
-that makes the service contact anyone).
+Updates: Settings → About shows the version and whether a newer one exists (the service looks about twice a day; see
+[Upgrades](#upgrades) for exactly what that contacts, and how a new version gets installed).
 
 ## Run it (Docker)
 
@@ -42,9 +42,44 @@ answered, so a site you happen to have open cannot read or change your data. Wit
 listen on anything but loopback unless you pass `--allow-open-bind`). Signing in through memr.io (OAuth) and reaching the install from
 anywhere through the tunnel are the activation and relay milestones, not built yet.
 
+## Upgrades
+
+**Looking.** On start and then about every twelve hours the service asks the public image registry (`ghcr.io`) which version tags
+`memr-io/memrd` has: an anonymous token request and a tag list, so the registry sees this machine's address like any download, and
+nothing else leaves (no install key, version or data). A newer release shows as a dot on Settings and in Settings → About, which also
+has a "Check now" button. This is the only thing the service contacts on its own.
+
+**Installing.** The service cannot replace itself, and does not touch Docker. Installing is done by the optional *updater*, a small
+container (one script, [updater/updater.sh](updater/updater.sh)) that is the only thing given the Docker socket, which is root on
+the machine, so it is off unless you turn it on: add `COMPOSE_PROFILES=updater` to `.env` and run `docker compose up -d`. (A `.env`
+made by `memrd env` has the line commented out; an older compose file needs `docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml`
+first.) With it running, Settings → About has an **Upgrade now** button when a newer version exists, and an **Upgrade automatically**
+setting (off by default; the same upgrade, as soon as a release is found). Without it, the page shows the commands to run by hand, and
+nothing is installed unless you run them.
+
+What an upgrade does, in order, and what stops it:
+
+1. **Verify.** The image `memrd:<version>` must carry a Sigstore signature from this repository's release workflow for exactly the tag
+   `v<version>` (what `cosign verify` below checks). Failing that, nothing changes. It then pulls by the *digest* the signature covers,
+   not by the tag, and checks the image says it is that version. It never installs the same or an older version.
+2. **Back up.** The `backup` service writes a `pg_dump` to the `backups` volume first. If that fails, nothing changes. (Old dumps are
+   kept; delete them when you like.)
+3. **Switch.** It records the version in `.env` as `MEMR_APP_VERSION` (so a later `docker compose up -d` agrees), runs `init` (the new
+   version's database schema; the database container and its data volume are never replaced or touched otherwise), and recreates only
+   the `memr` service.
+4. **Check and go back.** It waits for the container's health check (`/healthz`). If the new version does not come up healthy it starts
+   the previous image again (kept under its own tag), restores `.env`, and reports that it went back. The app says what happened.
+   Going back restores the old *service*, not the database: if a release changed the schema in a way the old version cannot use, restore
+   the backup (see Backup and restore above).
+
+Automatic upgrades do not retry a version that just failed; they wait for the next release (the button tries again). The updater
+upgrades only the service; its own image and the database image move when you run `docker compose pull && docker compose up -d`.
+With the updater, `.env` carries `MEMR_APP_VERSION`: to move the service by hand, delete that line first (or set it).
+Running from a clone (`compose.yaml` builds locally) has no updater: `git pull && docker compose up -d --build`.
+
 ## Verify what you pull
 
-Every image is signed by this repository's release workflow (Sigstore keyless signing: no key to steal; the signature names the workflow and
+Every image (the service, the database, and the updater) is signed by this repository's release workflow (Sigstore keyless signing: no key to steal; the signature names the workflow and
 the tag) and has a build provenance attestation. Each release on GitHub lists the digests. To check an image before you run it:
 
 ```bash

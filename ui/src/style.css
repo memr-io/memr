@@ -100,6 +100,7 @@ button.secondary { background: transparent; }
   display: inline-block; min-width: 1.6em; padding: 0 5px; margin-left: 2px; border-radius: 9px;
   background: var(--grid); color: var(--ink-2); font-size: 12px; text-align: center;
 }
+.update-dot { color: var(--accent); font-size: 10px; vertical-align: middle; }
 #show-candidates.has-items .count { background: var(--accent); color: var(--page); }
 .controls {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
