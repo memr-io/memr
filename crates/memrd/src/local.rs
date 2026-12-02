@@ -4,9 +4,9 @@
 use async_trait::async_trait;
 use axum::http::{HeaderMap, header};
 use memr_pg::Pg;
-use memr_server::{
-    Auth, AuthError, Entitlement, Entitlements, Identity, Principal, SetupDone, Tenancy,
-};
+use memr_server::{Auth, AuthError, Identity, Principal, SetupDone, Tenancy};
+#[cfg(test)]
+use memr_server::{Entitlement, Entitlements};
 
 /// A random token, 64 hex characters: what Claude Desktop or Code sends as `Authorization: Bearer <token>`.
 pub fn new_token() -> anyhow::Result<String> {
