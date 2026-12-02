@@ -286,9 +286,6 @@ async fn main() -> Result<()> {
             println!(
                 "# MEMR_BIND=0.0.0.0         # also reachable from your network (default: this machine only); keep token sign-in"
             );
-            println!(
-                "# COMPOSE_PROFILES=updater  # lets the app install new releases (a container with the Docker socket; see the README)"
-            );
         }
         Cmd::Token => println!("{}", mcp_token(&dir)?),
         Cmd::SetupCode => {

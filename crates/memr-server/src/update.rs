@@ -293,7 +293,7 @@ impl Updates {
             "check_error": i.error,
             "auto": self.auto(),
             "upgrader": {
-                // a directory is shared with an updater service (the published compose file, with its `updater` profile)
+                // a directory is shared with an updater service (the published compose file, with its `updater` service)
                 "configured": configured,
                 // and it is running: it heartbeats
                 "available": available,

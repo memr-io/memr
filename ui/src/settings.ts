@@ -114,12 +114,12 @@ export function initSettings(onLanesChange: () => Promise<void>) {
         <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.images)}</pre>
         <p class="hint">Running from a clone of the repository:</p>
         <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.clone)}</pre>
-        <p class="hint">To let the app install new versions instead, add this line to the <code>.env</code> beside your compose file and run <code>docker compose up -d</code> (with the published compose file, from <code>memrd compose</code>):</p>
+        <p class="hint">To let the app install new versions instead, get the current published compose file (it includes the updater) and start it. This keeps your <code>.env</code> and your data:</p>
         <pre class="about-cmd">${escapeHtml(ENABLE_UPDATER)}</pre>
       </div>
       <h3>How it works</h3>
       <p class="hint">About twice a day the service asks the public image registry (ghcr.io) which versions exist. That is a plain download of a list of version numbers: nothing about you or this install is sent, and the registry sees the address of this machine like any download. Your data lives in the database volume and is not touched by looking.</p>
-      <p class="hint">Installing is done by a separate, optional updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces only the memr service, and goes back to the old version if the new one does not start. With it off, nothing is installed without you.</p></div>`;
+      <p class="hint">Installing is done by a separate updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces only the memr service, and goes back to the old version if the new one does not start. Without the updater, nothing is installed unless you run the commands yourself.</p></div>`;
     const q = <T extends HTMLElement>(sel: string) => pane.querySelector<T>(sel)!;
     const headline = q("p.upd-headline"), detail = q("p.upd-detail"), problem = q("p.upd-problem");
     const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");

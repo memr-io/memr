@@ -40,6 +40,7 @@ jobs:
       packages: write      # push the image and its signature
       id-token: write      # the identity Sigstore signs for
       attestations: write  # the provenance attestation
+      artifact-metadata: write  # records the image's storage in the attestation (without it the attest step warns)
     strategy:
       fail-fast: false
       matrix:
