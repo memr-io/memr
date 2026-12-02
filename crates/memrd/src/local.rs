@@ -4,9 +4,9 @@
 use async_trait::async_trait;
 use axum::http::{HeaderMap, header};
 use memr_pg::Pg;
-use memr_server::{
-    Auth, AuthError, Entitlement, Entitlements, Identity, Principal, SetupDone, Tenancy,
-};
+use memr_server::{Auth, AuthError, Identity, Principal, SetupDone, Tenancy};
+#[cfg(test)]
+use memr_server::{Entitlement, Entitlements};
 
 /// A random token, 64 hex characters: what Claude Desktop or Code sends as `Authorization: Bearer <token>`.
 pub fn new_token() -> anyhow::Result<String> {
@@ -352,10 +352,11 @@ impl Tenancy for OwnerTenancy {
     }
 }
 
-/// Until activation (M4) there is no license to read: the install is the `personal` plan and may write. When the license
-/// is wired, a lapsed one (past its grace) answers `writes: false`, and nothing is hidden or deleted.
+/// Tests that do not exercise the license: the `personal` plan, may write. (`serve` uses `activation::Licensed`.)
+#[cfg(test)]
 pub struct LocalEntitlements;
 
+#[cfg(test)]
 #[async_trait]
 impl Entitlements for LocalEntitlements {
     async fn entitlement(&self, _: &Principal) -> Entitlement {
