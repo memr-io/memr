@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
       - run: npm ci
@@ -48,7 +48,7 @@ jobs:
         run: cargo fmt --check
       - name: Updater script (against stand-ins for docker and cosign)
         run: sh updater/test.sh
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
       - name: Install the app (its browser tests run against memrd at the end of db/test.sh)
