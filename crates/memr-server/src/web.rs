@@ -34,6 +34,9 @@ const SETUP_PAGE: &str = include_str!("setup.html");
 pub struct WebOptions {
     /// The viewer's built files (`index.html`, `app.js`, ...). Without it only the API is served.
     pub viewer_dir: Option<PathBuf>,
+    /// Looks for newer releases and asks the updater for them (self-hosted only; see `update.rs`). Without it the
+    /// `/api/updates` routes answer 404.
+    pub updates: Option<std::sync::Arc<crate::update::Updates>>,
 }
 
 pub(crate) fn routes(opts: WebOptions) -> Router<State> {

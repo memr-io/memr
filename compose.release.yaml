@@ -5,6 +5,9 @@
 #   docker compose exec memr /memrd token      # the bearer token for Claude's MCP config (or run with MEMR_AUTH=none)
 # Then open http://127.0.0.1:8787/ (the first run asks for the setup code in `docker compose logs memr`, and a password) or point Claude at http://127.0.0.1:8787/mcp. Nothing else is exposed.
 # MEMR_VERSION pins a release (default: the latest); `docker compose pull && docker compose up -d` upgrades.
+# Upgrades from the app: the service looks for new releases by itself and shows them in Settings → About. To let it install them
+# (a button, or automatically), turn on the updater: add COMPOSE_PROFILES=updater to .env and run `docker compose up -d`.
+# It is the one container with the Docker socket; see "Upgrades" in the README for what it does and what it cannot do.
 name: memr
 
 services:
@@ -25,7 +28,7 @@ services:
   # One-shot, as the database admin: applies the schema, creates the one owner and the install key and token. Safe to run
   # again. The long-running service below never sees the admin password.
   init:
-    image: ghcr.io/memr-io/memrd:${MEMR_VERSION:-latest}
+    image: ghcr.io/memr-io/memrd:${MEMR_APP_VERSION:-${MEMR_VERSION:-latest}}
     command: ["init"]
     environment:
       MEMR_DATABASE_URL: host=db user=postgres password=${MEMR_DB_ADMIN_PASSWORD} dbname=postgres
@@ -36,7 +39,7 @@ services:
     restart: "no"
 
   memr:
-    image: ghcr.io/memr-io/memrd:${MEMR_VERSION:-latest}
+    image: ghcr.io/memr-io/memrd:${MEMR_APP_VERSION:-${MEMR_VERSION:-latest}}
     command: ["serve"]
     environment:
       MEMR_DATABASE_URL: host=db user=memr_app password=${MEMR_DB_PASSWORD} dbname=postgres
@@ -45,8 +48,11 @@ services:
       MEMR_AUTH: ${MEMR_AUTH:-token}
       MEMR_ALLOW_OPEN_BIND: "1"
       MEMR_ALLOWED_HOSTS: ${MEMR_ALLOWED_HOSTS:-}
+      # Where requests for the updater (below) go. Nothing else is shared with it.
+      MEMR_UPDATES_DIR: /updates
     volumes:
       - home:/data
+      - updates:/updates
     ports:
       - "${MEMR_BIND:-127.0.0.1}:${MEMR_PORT:-8787}:8787"
     depends_on:
@@ -65,7 +71,33 @@ services:
     depends_on:
       db: {condition: service_healthy}
 
+  # Optional (profile `updater`): installs new releases of the service when the app asks it to (a button, or "upgrade
+  # automatically" in Settings). It has the Docker socket, which is root on this machine, so it is off unless you turn it on
+  # and it is small on purpose: one shell script (updater/updater.sh) that
+  #   - verifies the Sigstore signature on the new image (made by this repository's release workflow for exactly that tag),
+  #   - backs the database up first (the backup service above),
+  #   - recreates only the `memr` service (the database container and its volume are never touched),
+  #   - and goes back to the old image if the new one does not report healthy.
+  # It only acts on a version number the service writes into the `updates` volume, and only for a version it has verified.
+  updater:
+    image: ghcr.io/memr-io/memr-updater:${MEMR_VERSION:-latest}
+    profiles: ["updater"]
+    environment:
+      MEMR_COMPOSE_FILE: ${MEMR_COMPOSE_FILE:-compose.yaml}   # the name of this file, if it is not compose.yaml
+      MEMR_REGISTRY: ${MEMR_REGISTRY:-ghcr.io/memr-io}        # where the service's image comes from (a mirror, say)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - updates:/updates
+      - ./:/project
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]   # write .env and the updates volume whoever owns them
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
 volumes:
   db:
   home:
   backups:
+  updates:

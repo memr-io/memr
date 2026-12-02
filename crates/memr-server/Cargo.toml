@@ -13,7 +13,7 @@ memr-core = { path = "../memr-core" }
 memr-pg = { path = "../memr-pg" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "net"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "net", "time"] }
 uuid = "1"
 regex = "1"
 futures-util = { version = "0.3", default-features = false }

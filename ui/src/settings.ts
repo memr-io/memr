@@ -1,7 +1,9 @@
 // Settings: a dialog with a tab bar. The core brings Lanes and (self-hosted) About; a host adds its own tabs (hosted: profile,
 // spaces and members, connected apps, your data, plan and billing) through `Extensions.settingsTabs`. Every write goes through
 // `api`; the service enforces who may do what, and its message is shown as is.
-import { about, checkForUpdate, connectToken } from "./about.js";
+import {
+  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, type UpdatesView,
+} from "./about.js";
 import { api, ApiError } from "./api.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
@@ -94,29 +96,79 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     });
   }
 
-  // -- about (self-hosted): which version this is, and how to update it ---------------
+  // -- about (self-hosted): which version this is, whether a newer one exists, and how it gets installed ------------
   async function renderAbout(pane: HTMLElement) {
     const { version } = await about();
     pane.innerHTML = `<div class="settings-form"><h3>memr self-hosted</h3>
       <p>Version <strong>${escapeHtml(version ?? "unknown")}</strong></p>
-      <p class="hint">Your data lives in the database volume and is not touched by an update. The service never looks for new versions by itself: only when you press the button, it asks the public image registry (ghcr.io) for the list of release tags. Nothing about you or this install is sent.</p>
-      <h3>Update</h3>
-      <p><button type="button" class="about-check">Check for updates</button> <span class="about-result" role="status"></span></p>
-      <p class="hint">Installed from the published images:</p>
-      <pre class="about-cmd">docker compose pull &amp;&amp; docker compose up -d</pre>
-      <p class="hint">Running from a clone of the repository:</p>
-      <pre class="about-cmd">git pull &amp;&amp; cd selfhost &amp;&amp; docker compose up -d --build</pre>
-      <p class="hint">Then reload this page. Releases are tagged <code>selfhost-v…</code>; the version above should change.</p></div>`;
-    const btn = pane.querySelector<HTMLButtonElement>(".about-check")!, out = pane.querySelector<HTMLElement>(".about-result")!;
-    btn.addEventListener("click", async () => {
-      btn.disabled = true; out.textContent = "Checking…";
+      <h3>Updates</h3>
+      <p class="upd-headline" role="status">Looking…</p>
+      <p class="upd-detail hint"></p>
+      <p class="upd-problem ns-error" hidden></p>
+      <p><button type="button" class="upd-check">Check now</button> <button type="button" class="upd-now" hidden>Upgrade now</button></p>
+      <label class="toggle"><input type="checkbox" class="upd-auto"> Upgrade automatically</label>
+      <p class="hint upd-auto-hint"></p>
+      <div class="upd-manual" hidden>
+        <p class="hint upd-why"></p>
+        <p class="hint">Upgrade by hand. Installed from the published images:</p>
+        <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.images)}</pre>
+        <p class="hint">Running from a clone of the repository:</p>
+        <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.clone)}</pre>
+        <p class="hint">To let the app install new versions instead, add this line to the <code>.env</code> beside your compose file and run <code>docker compose up -d</code> (with the published compose file, from <code>memrd compose</code>):</p>
+        <pre class="about-cmd">${escapeHtml(ENABLE_UPDATER)}</pre>
+      </div>
+      <h3>How it works</h3>
+      <p class="hint">About twice a day the service asks the public image registry (ghcr.io) which versions exist. That is a plain download of a list of version numbers: nothing about you or this install is sent, and the registry sees the address of this machine like any download. Your data lives in the database volume and is not touched by looking.</p>
+      <p class="hint">Installing is done by a separate, optional updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces only the memr service, and goes back to the old version if the new one does not start. With it off, nothing is installed without you.</p></div>`;
+    const q = <T extends HTMLElement>(sel: string) => pane.querySelector<T>(sel)!;
+    const headline = q("p.upd-headline"), detail = q("p.upd-detail"), problem = q("p.upd-problem");
+    const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");
+    const autoBox = q<HTMLInputElement>(".upd-auto"), autoHint = q(".upd-auto-hint");
+    const manual = q(".upd-manual"), why = q(".upd-why");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let before: string | null = null;
+
+    const paint = (v: UpdatesView) => {
+      const d = describeUpdates(v, Math.floor(Date.now() / 1000));
+      headline.textContent = d.headline;
+      detail.textContent = [d.checked, d.failure].filter(Boolean).join(" ");
+      problem.textContent = d.problem; problem.hidden = !d.problem;
+      nowBtn.hidden = !d.canUpgrade;
+      checkBtn.disabled = d.busy;
+      autoBox.checked = v.auto;
+      autoHint.textContent = v.auto && !v.upgrader.available
+        ? "On. It takes effect once the updater is running."
+        : v.auto ? "On: a new version is installed as soon as it is found." : "Off: you press the button when you want a new version.";
+      manual.hidden = v.upgrader.available || v.upgrader.busy; // the commands, for an install with nobody to install it
+      why.textContent = d.noUpdater;
+      // while an upgrade runs, follow it: the service restarts, so the page loads again once it is back on the new version
+      clearTimeout(timer);
+      if (d.busy) timer = setTimeout(follow, 3000);
+    };
+    async function follow() {
+      if (!pane.isConnected) return;
       try {
-        const r = await checkForUpdate();
-        out.textContent = r.update_available ? `Version ${r.latest} is available (you have ${r.current}). Run the update command below.`
-          : r.latest ? `You're up to date (${r.current}).` : "No releases were listed.";
-      } catch (e) { out.textContent = `Couldn't check: ${(e as Error).message}`; }
+        const v = await updatesView();
+        if (before !== null && v.current !== before) { location.reload(); return; }
+        paint(v);
+      } catch { headline.textContent = "Restarting…"; timer = setTimeout(follow, 3000); }
+    }
+    const act = async (btn: HTMLButtonElement, run: () => Promise<UpdatesView>) => {
+      btn.disabled = true; problem.hidden = true;
+      try { paint(await run()); }
+      catch (e) { problem.textContent = (e as Error).message; problem.hidden = false; }
       finally { btn.disabled = false; }
+    };
+    checkBtn.addEventListener("click", () => { headline.textContent = "Checking…"; void act(checkBtn, checkNow); });
+    nowBtn.addEventListener("click", () => void act(nowBtn, upgradeNow));
+    autoBox.addEventListener("change", async () => {
+      const on = autoBox.checked; autoBox.disabled = true; problem.hidden = true;
+      try { paint(await setAutoUpgrade(on)); }
+      catch (e) { autoBox.checked = !on; problem.textContent = (e as Error).message; problem.hidden = false; }
+      finally { autoBox.disabled = false; }
     });
+    try { const v = await updatesView(); before = v.current; paint(v); }
+    catch (e) { headline.textContent = `Couldn't read the update status: ${(e as Error).message}`; }
   }
 
   /** Open the page, optionally on a given tab. */

@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+const { outputFiles } = await build({ entryPoints: ["src/about.ts"], bundle: true, format: "esm", write: false });
+const { describeUpdates } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+
+const view = (over = {}, up = {}) => ({
+  current: "0.1.7", latest: "0.1.7", update_available: false, checked_at: 1000, check_error: null, auto: false,
+  upgrader: { configured: true, available: true, busy: false, problem: null, last: null, ...up }, ...over,
+});
+
+test("up to date: says so and when it last looked, offers nothing", () => {
+  const d = describeUpdates(view(), 1000 + 3 * 3600);
+  assert.match(d.headline, /up to date \(0\.1\.7\)/);
+  assert.equal(d.checked, "Last checked 3 hours ago.");
+  assert.equal(d.canUpgrade, false);
+  assert.equal(d.manual, false);
+});
+
+test("a newer version with a running updater offers the button", () => {
+  const d = describeUpdates(view({ latest: "0.1.8", update_available: true }), 1010);
+  assert.match(d.headline, /Version 0\.1\.8 is available \(you have 0\.1\.7\)/);
+  assert.equal(d.canUpgrade, true);
+  assert.equal(d.manual, false);
+});
+
+test("a newer version with no updater gives the commands and says why", () => {
+  const gone = describeUpdates(view({ latest: "0.1.8", update_available: true }, { available: false }), 1010);
+  assert.equal(gone.canUpgrade, false);
+  assert.equal(gone.manual, true);
+  assert.match(gone.noUpdater, /not running/);
+  const none = describeUpdates(view({ latest: "0.1.8", update_available: true }, { available: false, configured: false }), 1010);
+  assert.match(none.noUpdater, /no updater/);
+  const broken = describeUpdates(view({ latest: "0.1.8", update_available: true }, { available: false, problem: "cannot reach the Docker socket" }), 1010);
+  assert.match(broken.noUpdater, /cannot reach the Docker socket/);
+});
+
+test("while an upgrade runs there is no button and no commands", () => {
+  const d = describeUpdates(view({ latest: "0.1.8", update_available: true }, { busy: true }), 1010);
+  assert.match(d.headline, /Upgrading to 0\.1\.8/);
+  assert.equal(d.canUpgrade, false);
+  assert.equal(d.manual, false);
+  assert.equal(d.busy, true);
+});
+
+test("a failed or rolled back try at the newest version is reported, an old one is not", () => {
+  const last = (result, version) => ({ result, version, message: "Version 0.1.8 did not start healthy.", at: 1005 });
+  const failed = describeUpdates(view({ latest: "0.1.8", update_available: true }, { last: last("rolled_back", "0.1.8") }), 1010);
+  assert.match(failed.failure, /went back/);
+  const old = describeUpdates(view({ latest: "0.1.9", update_available: true }, { last: last("failed", "0.1.8") }), 1010);
+  assert.equal(old.failure, "");
+  const done = describeUpdates(view({}, { last: last("done", "0.1.7") }), 1010);
+  assert.equal(done.failure, "");
+});
+
+test("a registry that cannot be reached is reported, before and after a first answer", () => {
+  const first = describeUpdates(view({ latest: null, checked_at: null, check_error: "Couldn't reach the registry: timed out" }), 1010);
+  assert.match(first.headline, /Couldn't reach the registry/);
+  const later = describeUpdates(view({ check_error: "Couldn't reach the registry: timed out" }), 1010);
+  assert.match(later.headline, /up to date/);
+  assert.match(later.problem, /Couldn't reach/);
+  assert.match(describeUpdates(view({ latest: null, checked_at: null }), 1010).headline, /Looking/);
+});

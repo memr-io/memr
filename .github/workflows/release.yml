@@ -1,6 +1,7 @@
 # Publishes the images to GitHub's container registry, signed:
 #   ghcr.io/memr-io/memrd           the service (Dockerfile)
 #   ghcr.io/memr-io/memr-postgres   its database (image)
+#   ghcr.io/memr-io/memr-updater    the optional container that installs new releases (updater)
 # Runs when a tag like v0.1.0 is pushed (or by hand). The tag's number is the image tag, and `latest` moves with it;
 # it should match `version` in Cargo.toml. No secrets: it uses the workflow's own token.
 #
@@ -51,6 +52,10 @@ jobs:
             context: image
             file: image/Dockerfile
             description: 'PostgreSQL 17 for self-hosted memr: pgvector, pg_cron, pgmq, pgcrypto; no JIT'
+          - image: memr-updater
+            context: updater
+            file: updater/Dockerfile
+            description: 'Optional updater for self-hosted memr: checks the signature on a new release, backs up, switches, and rolls back if it does not start'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Version
@@ -85,6 +90,7 @@ jobs:
           platforms: linux/amd64
           push: true
           provenance: false
+          build-args: VERSION=${{ steps.v.outputs.version }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -133,6 +139,7 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           memrd=$(awk '$1=="memrd" {print $2}' digest/memrd.txt)
           pg=$(awk '$1=="memr-postgres" {print $2}' digest/memr-postgres.txt)
+          up=$(awk '$1=="memr-updater" {print $2}' digest/memr-updater.txt)
           {
             echo "Images, signed by this repository's release workflow:"
             echo
@@ -140,6 +147,7 @@ jobs:
             echo "|---|---|"
             echo "| \`ghcr.io/memr-io/memrd:$v\` | \`$memrd\` |"
             echo "| \`ghcr.io/memr-io/memr-postgres:$v\` | \`$pg\` |"
+            echo "| \`ghcr.io/memr-io/memr-updater:$v\` | \`$up\` |"
             echo
             echo "Check one before you run it (see \"Verify what you pull\" in the README):"
             echo

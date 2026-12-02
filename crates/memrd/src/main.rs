@@ -67,6 +67,10 @@ enum Cmd {
         allowed_hosts: Vec<String>,
         /// With `--auth none`: allow listening on an address other machines can reach (a container publishes the port
         /// itself, so it listens on 0.0.0.0 inside). Without it, `--auth none` refuses anything but loopback.
+        /// The directory this service shares with the optional updater container (see updater/): upgrade requests go in, its
+        /// status comes out. Without one, the app shows the commands to upgrade by hand.
+        #[arg(long, env = "MEMR_UPDATES_DIR")]
+        updates_dir: Option<PathBuf>,
         #[arg(long, env = "MEMR_ALLOW_OPEN_BIND", value_parser = clap::builder::BoolishValueParser::new(), default_value_t = false, num_args = 0..=1, default_missing_value = "true")]
         allow_open_bind: bool,
     },
@@ -282,6 +286,9 @@ async fn main() -> Result<()> {
             println!(
                 "# MEMR_BIND=0.0.0.0         # also reachable from your network (default: this machine only); keep token sign-in"
             );
+            println!(
+                "# COMPOSE_PROFILES=updater  # lets the app install new releases (a container with the Docker socket; see the README)"
+            );
         }
         Cmd::Token => println!("{}", mcp_token(&dir)?),
         Cmd::SetupCode => {
@@ -308,6 +315,7 @@ async fn main() -> Result<()> {
             auth,
             allowed_hosts,
             allow_open_bind,
+            updates_dir,
         } => {
             let url = cli
                 .database_url
@@ -345,8 +353,19 @@ async fn main() -> Result<()> {
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: Some(Box::new(local::FilePictures::open(&dir, &base)?)),
             };
+            // Looks for new releases every half day, and asks the updater container (if one runs) to install them.
+            // (MEMR_UPDATE_REGISTRY: a registry mirror to look at instead of ghcr.io)
+            let updates = std::sync::Arc::new(memr_server::Updates::with_registry(
+                &dir,
+                updates_dir.as_deref(),
+                env!("CARGO_PKG_VERSION"),
+                &std::env::var("MEMR_UPDATE_REGISTRY")
+                    .unwrap_or_else(|_| memr_server::update::REGISTRY.to_string()),
+            ));
+            updates.spawn();
             let web = memr_server::WebOptions {
                 viewer_dir: viewer_dir.clone(),
+                updates: Some(updates),
             };
             let app = memr_server::router_with(Db::new(url), services, web);
             let listener = tokio::net::TcpListener::bind(listen)
