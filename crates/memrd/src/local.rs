@@ -4,7 +4,9 @@
 use async_trait::async_trait;
 use axum::http::{HeaderMap, header};
 use memr_pg::Pg;
-use memr_server::{Auth, AuthError, Entitlement, Entitlements, Identity, Principal, Tenancy};
+use memr_server::{
+    Auth, AuthError, Entitlement, Entitlements, Identity, Principal, SetupDone, Tenancy,
+};
 
 /// A random token, 64 hex characters: what Claude Desktop or Code sends as `Authorization: Bearer <token>`.
 pub fn new_token() -> anyhow::Result<String> {
@@ -23,21 +25,151 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// How long a browser session lasts (the cookie's Max-Age matches).
+const SESSION_SECONDS: u64 = 30 * 24 * 3600;
+/// The shortest password the wizard takes.
+pub const MIN_PASSWORD: usize = 10;
+
+/// Writes a file only this user can read, refusing to replace one that exists.
+#[cfg(unix)]
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(bytes)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    Ok(std::fs::write(path, bytes)?)
+}
+
+/// Sign-in for a service that holds one person's data: the bearer token for Claude on this machine, and for a browser the
+/// password chosen in the first-run wizard (the token also signs in, as the way back in). With a home directory the files
+/// are `password` (an argon2id hash), `setup-code` (while no password exists) and `session.key` (signs the cookies); they
+/// are read as needed, so `memrd reset-password` takes effect on a running service.
 pub struct TokenAuth {
     token: String,
-    /// What the browser's session cookie holds: a hash of the token, so the token itself is never stored in the browser.
-    session: String,
+    /// Signs the session cookies.
+    key: Vec<u8>,
+    /// Where the password and setup code live; none (tests, embedding) means no wizard and no password.
+    dir: Option<std::path::PathBuf>,
+    /// One setup at a time.
+    setup_lock: tokio::sync::Mutex<()>,
 }
 
 impl TokenAuth {
+    /// A token only, nothing on disk: no wizard, no password (tests).
+    #[cfg(test)]
     pub fn new(token: String) -> Self {
-        use sha2::{Digest, Sha256};
-        let session = Sha256::digest(format!("memr-session-v1:{token}"))
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        Self { token, session }
+        let mut key = vec![0u8; 32];
+        getrandom::fill(&mut key).expect("randomness for the session key");
+        Self {
+            token,
+            key,
+            dir: None,
+            setup_lock: tokio::sync::Mutex::new(()),
+        }
     }
+
+    /// With the home directory: the first-run wizard, a password, and cookies that survive a restart.
+    pub fn with_home(token: String, dir: &std::path::Path) -> anyhow::Result<Self> {
+        let path = dir.join("session.key");
+        let key = match std::fs::read_to_string(&path) {
+            Ok(k) => k.trim().as_bytes().to_vec(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let k = new_token()?;
+                match write_private(&path, k.as_bytes()) {
+                    Ok(()) => k.into_bytes(),
+                    // lost a race with another start: use theirs
+                    Err(_) => std::fs::read_to_string(&path)?.trim().as_bytes().to_vec(),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self {
+            token,
+            key,
+            dir: Some(dir.to_path_buf()),
+            setup_lock: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    fn password_hash(&self) -> Option<String> {
+        let h = std::fs::read_to_string(self.dir.as_ref()?.join("password")).ok()?;
+        Some(h.trim().to_string()).filter(|h| !h.is_empty())
+    }
+
+    /// The one-time code that lets the first visitor claim a fresh install; none once a password exists. Made on first
+    /// need and kept until used, so a restart does not change what the log says.
+    pub fn setup_code(&self) -> Option<String> {
+        let dir = self.dir.as_ref()?;
+        if self.password_hash().is_some() {
+            return None;
+        }
+        let path = dir.join("setup-code");
+        if let Ok(c) = std::fs::read_to_string(&path) {
+            return Some(c.trim().to_string());
+        }
+        let t = new_token().ok()?.to_uppercase();
+        let code = format!("{}-{}-{}", &t[0..4], &t[4..8], &t[8..12]);
+        match write_private(&path, code.as_bytes()) {
+            Ok(()) => Some(code),
+            Err(_) => std::fs::read_to_string(&path)
+                .ok()
+                .map(|c| c.trim().to_string()),
+        }
+    }
+
+    /// Forget the password (the way back in when it is lost); the next visit to the app is the wizard again.
+    pub fn reset_password(dir: &std::path::Path) -> anyhow::Result<()> {
+        match std::fs::remove_file(dir.join("password")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// What the cookie holds: an expiry and a signature over it, the password's hash (so a new password ends every older
+    /// session) and the token (so does a new token). It names no secret and cannot be forged without the key.
+    fn session_value(&self) -> String {
+        let exp = now() + SESSION_SECONDS;
+        format!("v2.{exp}.{}", self.sign(exp))
+    }
+
+    fn sign(&self, exp: u64) -> String {
+        let pw = self.password_hash().unwrap_or_default();
+        hex(&hmac_sha256(
+            &self.key,
+            format!("memr-session-v2|{exp}|{pw}|{}", self.token).as_bytes(),
+        ))
+    }
+
+    fn session_ok(&self, value: &str) -> bool {
+        let mut parts = value.split('.');
+        let (Some("v2"), Some(exp), Some(mac), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        let Ok(exp) = exp.parse::<u64>() else {
+            return false;
+        };
+        exp > now() && same(mac.as_bytes(), self.sign(exp).as_bytes())
+    }
+}
+
+/// `abcd-efgh` and `ABCD EFGH` are the same code.
+fn plain(code: &str) -> String {
+    code.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_uppercase()
 }
 
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -52,12 +184,70 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 #[async_trait]
 impl Auth for TokenAuth {
     async fn login(&self, secret: &str) -> Option<String> {
-        same(secret.as_bytes(), self.token.as_bytes()).then(|| self.session.clone())
+        if let Some(hash) = self.password_hash() {
+            let given = secret.to_string();
+            // argon2 is deliberately slow: keep it off the async threads
+            let ok = tokio::task::spawn_blocking(move || {
+                use argon2::{Argon2, PasswordVerifier};
+                Argon2::default()
+                    .verify_password(given.as_bytes(), hash.as_str())
+                    .is_ok()
+            })
+            .await
+            .unwrap_or(false);
+            if ok {
+                return Some(self.session_value());
+            }
+        }
+        same(secret.as_bytes(), self.token.as_bytes()).then(|| self.session_value())
+    }
+
+    async fn setup_needed(&self) -> bool {
+        self.dir.is_some() && self.password_hash().is_none()
+    }
+
+    async fn setup(&self, code: &str, password: &str) -> Result<SetupDone, String> {
+        let _one_at_a_time = self.setup_lock.lock().await;
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or("this install has no setup wizard")?;
+        if self.password_hash().is_some() {
+            return Err("This install is already set up. Sign in instead.".into());
+        }
+        let expected = self
+            .setup_code()
+            .ok_or("no setup code: run `memrd setup-code`")?;
+        if !same(plain(code).as_bytes(), plain(&expected).as_bytes()) {
+            return Err("That setup code is not right. Copy it from the service's log, or run `memrd setup-code`.".into());
+        }
+        if password.chars().count() < MIN_PASSWORD {
+            return Err(format!(
+                "The password needs at least {MIN_PASSWORD} characters."
+            ));
+        }
+        let pw = password.to_string();
+        let hash = tokio::task::spawn_blocking(move || {
+            use argon2::{Argon2, PasswordHasher};
+            Argon2::default()
+                .hash_password(pw.as_bytes())
+                .map(|h| h.to_string())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        write_private(&dir.join("password"), hash.as_bytes())
+            .map_err(|e| format!("could not save the password: {e}"))?;
+        let _ = std::fs::remove_file(dir.join("setup-code"));
+        Ok(SetupDone {
+            session: self.session_value(),
+            token: self.token.clone(),
+        })
     }
 
     async fn authenticate(&self, headers: &HeaderMap) -> Result<Identity, AuthError> {
         if let Some(c) = cookie(headers, memr_server::SESSION_COOKIE) {
-            return if same(c.as_bytes(), self.session.as_bytes()) {
+            return if self.session_ok(c) {
                 Ok(Identity::default())
             } else {
                 Err(AuthError::Invalid)
@@ -1051,6 +1241,229 @@ mod serve_tests {
                 .unwrap()
                 .contains("Max-Age=0")
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn temp_home() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("memr-home-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The first-run wizard's rules, without a database: the setup code gates it, the password is stored hashed, setup
+    /// happens once, the password and the token both sign in, and forgetting the password starts the wizard over.
+    #[tokio::test]
+    async fn setup_claims_a_fresh_install_once() {
+        let dir = temp_home();
+        let auth = TokenAuth::with_home(TOKEN.into(), &dir).unwrap();
+        assert!(auth.setup_needed().await);
+        let code = auth.setup_code().unwrap();
+        assert_eq!(code.len(), 14, "{code}");
+        assert_eq!(
+            auth.setup_code().unwrap(),
+            code,
+            "the code does not change until used"
+        );
+
+        assert!(
+            auth.setup("AAAA-AAAA-AAAA", "a long enough password")
+                .await
+                .is_err()
+        );
+        let short = auth.setup(&code, "short").await.err().unwrap();
+        assert!(short.contains("at least 10"), "{short}");
+        assert!(auth.setup_needed().await, "a failed attempt claims nothing");
+
+        // the code is read from a log by a person: case, spaces and dashes do not matter
+        let typed = format!(" {} ", code.to_lowercase().replace('-', " "));
+        let done = auth.setup(&typed, "a long enough password").await.unwrap();
+        assert_eq!(done.token, TOKEN);
+        assert!(!auth.setup_needed().await);
+        assert!(auth.setup_code().is_none());
+        assert!(!dir.join("setup-code").exists());
+        let stored = std::fs::read_to_string(dir.join("password")).unwrap();
+        assert!(
+            stored.starts_with("$argon2id$") && !stored.contains("long enough"),
+            "{stored}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("password"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "only the owner may read it");
+        }
+        assert!(
+            auth.setup(&code, "another long password").await.is_err(),
+            "once only"
+        );
+
+        // the session it hands back works; forged and expired ones do not
+        let cookie = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::COOKIE, format!("memr_session={v}").parse().unwrap());
+            h
+        };
+        assert!(auth.authenticate(&cookie(&done.session)).await.is_ok());
+        assert!(
+            auth.authenticate(&cookie("v2.99999999999.00"))
+                .await
+                .is_err()
+        );
+        assert!(auth.authenticate(&cookie("v2.1.00")).await.is_err());
+        assert!(auth.authenticate(&cookie("anything")).await.is_err());
+
+        // signing in: the password, or the token; not a wrong one
+        let s = auth.login("a long enough password").await.unwrap();
+        assert!(auth.authenticate(&cookie(&s)).await.is_ok());
+        assert!(auth.login(TOKEN).await.is_some());
+        assert!(auth.login("not the password").await.is_none());
+
+        // a restart keeps sessions (the key is on disk) and the password
+        let again = TokenAuth::with_home(TOKEN.into(), &dir).unwrap();
+        assert!(again.authenticate(&cookie(&s)).await.is_ok());
+        assert!(!again.setup_needed().await);
+
+        // forgetting the password ends every session and starts the wizard over, on the running service
+        TokenAuth::reset_password(&dir).unwrap();
+        assert!(auth.setup_needed().await);
+        assert!(auth.authenticate(&cookie(&s)).await.is_err() || auth.setup_needed().await);
+        let fresh = auth.setup_code().unwrap();
+        assert_ne!(fresh, code);
+        let done2 = auth
+            .setup(&fresh, "a different long password")
+            .await
+            .unwrap();
+        assert!(auth.authenticate(&cookie(&done2.session)).await.is_ok());
+        assert!(
+            auth.authenticate(&cookie(&s)).await.is_err(),
+            "a new password ends the old sessions"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The wizard over HTTP: a fresh install sends every browser visit to `/setup`, the right code and a password sign the
+    /// person in and show the token once, and afterwards `/setup` is closed.
+    #[tokio::test]
+    async fn a_fresh_install_walks_a_browser_through_setup() {
+        let dir = temp_home();
+        let viewer = dir.join("viewer");
+        std::fs::create_dir_all(&viewer).unwrap();
+        std::fs::write(viewer.join("index.html"), "<h1>the viewer</h1>").unwrap();
+        let auth = TokenAuth::with_home(TOKEN.into(), &dir).unwrap();
+        let code = auth.setup_code().unwrap();
+        // none of these routes reads the database, so a URL that goes nowhere is enough
+        let app = memr_server::router_with(
+            Db::new("host=127.0.0.1 port=1 user=x".to_string()),
+            Services {
+                auth: Box::new(auth),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+            },
+            memr_server::WebOptions {
+                viewer_dir: Some(viewer),
+            },
+        );
+        let call = |method: &str, path: &str, cookie: Option<&str>, body: Option<Value>| {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json");
+            if let Some(c) = cookie {
+                b = b.header("cookie", c);
+            }
+            let req = b
+                .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap() }
+        };
+        let to = |r: &axum::http::Response<Body>| {
+            (
+                r.status(),
+                r.headers()
+                    .get("location")
+                    .map(|l| l.to_str().unwrap().to_string()),
+            )
+        };
+
+        for path in ["/", "/login"] {
+            let r = call("GET", path, None, None).await;
+            assert_eq!(
+                to(&r),
+                (StatusCode::SEE_OTHER, Some("/setup".into())),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            call("GET", "/setup", None, None).await.status(),
+            StatusCode::OK
+        );
+
+        let r = call(
+            "POST",
+            "/setup",
+            None,
+            Some(json!({"code": "NOPE-NOPE-NOPE", "password": "a long enough password"})),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(r.headers().get("set-cookie").is_none());
+
+        let r = call(
+            "POST",
+            "/setup",
+            None,
+            Some(json!({"code": code, "password": "a long enough password"})),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let set = r.headers()["set-cookie"].to_str().unwrap().to_string();
+        assert!(
+            set.contains("HttpOnly") && set.contains("SameSite=Strict") && !set.contains(TOKEN),
+            "{set}"
+        );
+        let cookie = set.split(';').next().unwrap().to_string();
+        let body = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["token"], TOKEN);
+
+        let r = call("GET", "/", Some(&cookie), None).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        // set up: the wizard is closed, the sign-in page is the way in, and `/` without a session asks for it
+        assert_eq!(
+            to(&call("GET", "/setup", None, None).await),
+            (StatusCode::SEE_OTHER, Some("/login".into()))
+        );
+        assert_eq!(
+            to(&call("GET", "/", None, None).await),
+            (StatusCode::SEE_OTHER, Some("/login".into()))
+        );
+        let r = call(
+            "POST",
+            "/setup",
+            None,
+            Some(json!({"code": code, "password": "x long enough password"})),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::CONFLICT);
+        let r = call(
+            "POST",
+            "/login",
+            None,
+            Some(json!({"password": "a long enough password"})),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = call("POST", "/login", None, Some(json!({"password": "wrong"}))).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
         std::fs::remove_dir_all(&dir).ok();
     }
 

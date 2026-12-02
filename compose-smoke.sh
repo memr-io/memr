@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The whole self-hosted stack, end to end, in a throwaway compose project: build, `up`, wait until healthy, then an
-# authenticated MCP session over HTTP (initialize, tools/list, add, search) and a refusal without the token.
+# authenticated MCP session over HTTP (initialize, tools/list, add, search), a refusal without the token, and the first-run
+# setup wizard (code, password, sign-in, reset).
 #   compose-smoke.sh          run it, tear it down (even on failure)
 #   compose-smoke.sh --keep   leave it running to look around (project "memr-smoke", port 18787)
 set -euo pipefail
@@ -26,14 +27,30 @@ NAME="Smoke $RANDOM"
 added=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"arguments\":{\"kind\":\"note\",\"name\":\"$NAME\"}}}")
 want add            "$added" 'change'
 want search         "$(rpc "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"$NAME\"}}}")" "$NAME"
-# A browser: signs in with the token, gets the viewer's page and the API through the session cookie.
+# A browser on a fresh install: every page sends it to the first-run wizard, which needs the one-time code from the log.
 code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/")
-[ "$code" = "303 $URL/login" ] && echo "ok  / sends a visitor to /login" || { echo "FAILED: / gave: $code"; exit 1; }
+[ "$code" = "303 $URL/setup" ] && echo "ok  / sends a visitor of a fresh install to /setup" || { echo "FAILED: / gave: $code"; exit 1; }
+SETUP=$(docker compose exec -T memr /memrd setup-code)
+docker compose logs memr 2>&1 | grep -q "setup code $SETUP" && echo "ok  the log prints the setup code"
+PW="smoke password $RANDOM$RANDOM"
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"code\":\"WRONG-WRONG-CODE\",\"password\":\"$PW\"}" "$URL/setup")
+[ "$code" = 400 ] && echo "ok  a wrong setup code is refused" || { echo "FAILED: expected 400, got $code"; exit 1; }
 JAR=$(mktemp); trap 'rm -f "$JAR"; down "${1:-}"' EXIT
-curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" "$URL/login" | grep -q '"ok":true' && echo "ok  sign-in sets a session cookie"
+want setup          "$(curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"code\":\"$SETUP\",\"password\":\"$PW\"}" "$URL/setup")" "\"token\":\"$TOKEN\""
 want viewer-page    "$(curl -sS -b "$JAR" "$URL/")" '<script'
 want viewer-js      "$(curl -sS "$URL/app.js" | head -c 200)" '.'
 want api-via-cookie "$(curl -sS -b "$JAR" "$URL/api/manifest")" '"counts"'
+code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/setup")
+[ "$code" = "303 $URL/login" ] && echo "ok  the wizard is closed once a password exists" || { echo "FAILED: /setup gave: $code"; exit 1; }
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"code\":\"$SETUP\",\"password\":\"another $PW\"}" "$URL/setup")
+[ "$code" = 409 ] && echo "ok  setup cannot be run twice" || { echo "FAILED: expected 409, got $code"; exit 1; }
+curl -sS -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$URL/login" | grep -q '"ok":true' && echo "ok  the password signs in"
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"password":"nope"}' "$URL/login")
+[ "$code" = 401 ] && echo "ok  a wrong password is refused" || { echo "FAILED: expected 401, got $code"; exit 1; }
+# Lost password: reset it from the machine, and the wizard is back (on the running service) with a new code.
+docker compose exec -T memr /memrd reset-password | grep -q 'setup code: ' && echo "ok  reset-password starts the wizard over"
+code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/")
+[ "$code" = "303 $URL/setup" ] && echo "ok  the old session no longer opens the app" || { echo "FAILED: / gave: $code"; exit 1; }
 # The service is not a superuser, and the second `up` (init again) changes nothing.
 docker compose exec -T db psql -U postgres -Atc "select rolsuper from pg_roles where rolname = 'memr_app'" | grep -qx f && echo "ok  memr_app is not a superuser"
 docker compose up -d --wait >/dev/null

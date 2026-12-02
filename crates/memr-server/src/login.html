@@ -20,9 +20,9 @@
 <body>
 <main>
   <h1>memr</h1>
-  <p>Enter the access token for this install. On the machine that runs it: <code>memrd token</code>.</p>
+  <p>Enter the password you chose when you set this install up. (The access token from <code>memrd token</code> works too.)</p>
   <form id="f">
-    <input id="t" type="password" autocomplete="current-password" placeholder="Access token" autofocus required>
+    <input id="t" type="password" autocomplete="current-password" placeholder="Password" autofocus required>
     <button type="submit">Sign in</button>
     <div id="err" role="alert"></div>
   </form>
@@ -34,7 +34,7 @@
     err.textContent = "";
     try {
       const r = await fetch("/login", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: document.getElementById("t").value.trim() }) });
+        body: JSON.stringify({ password: document.getElementById("t").value.trim() }) });
       if (r.ok) { location.replace("/"); return; }
       const b = await r.json().catch(() => ({}));
       err.textContent = (b.problems && b.problems[0]) || "Could not sign in.";
