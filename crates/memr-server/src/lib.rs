@@ -10,6 +10,7 @@
 
 pub mod api;
 mod api_write;
+mod connection;
 mod db;
 pub mod mcp;
 pub mod pictures;
@@ -19,6 +20,7 @@ pub mod update;
 pub mod validate;
 mod web;
 
+pub use connection::Connection;
 pub use db::{Db, DbGuard};
 pub use routes::{router, router_with};
 pub use update::Updates;

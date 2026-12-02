@@ -405,9 +405,19 @@ async fn main() -> Result<()> {
                     activation::issuer_keys(),
                 );
             }
+            let connection: Option<std::sync::Arc<dyn memr_server::Connection>> =
+                install_key(&dir, false).ok().map(|key| {
+                    std::sync::Arc::new(activation::Manager::new(
+                        cli.activation_url.clone(),
+                        dir.clone(),
+                        key,
+                        activation::issuer_keys(),
+                    )) as std::sync::Arc<dyn memr_server::Connection>
+                });
             let web = memr_server::WebOptions {
                 viewer_dir: viewer_dir.clone(),
                 updates: Some(updates),
+                connection,
             };
             let app = memr_server::router_with(Db::new(url), services, web);
             let listener = tokio::net::TcpListener::bind(listen)

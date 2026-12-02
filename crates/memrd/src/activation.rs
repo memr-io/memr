@@ -374,6 +374,173 @@ pub fn renew_if_due(
     renew(base, dir, key, issuers, &claims).map(Some)
 }
 
+// ---- the same thing from Settings → memr.io ----------------------------------------------------------------------
+
+#[derive(Default)]
+struct Flow {
+    /// A code the person has been shown and may still approve.
+    pending: Option<Pending>,
+    /// Why the last attempt ended without a license (denied, expired, memr.io unreachable).
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+struct Pending {
+    user_code: String,
+    url: String,
+    expires: i64,
+}
+
+/// What Settings → memr.io talks to: the saved license, and a connecting flow that runs in the background while the
+/// page shows the code and waits.
+pub struct Manager {
+    base: String,
+    dir: PathBuf,
+    key: SigningKey,
+    issuers: Vec<VerifyingKey>,
+    flow: std::sync::Arc<tokio::sync::Mutex<Flow>>,
+}
+
+impl Manager {
+    pub fn new(base: String, dir: PathBuf, key: SigningKey, issuers: Vec<VerifyingKey>) -> Self {
+        Manager {
+            base,
+            dir,
+            key,
+            issuers,
+            flow: Default::default(),
+        }
+    }
+
+    fn view(&self, flow: &Flow, now: i64) -> serde_json::Value {
+        use serde_json::json;
+        let pending = flow
+            .pending
+            .as_ref()
+            .filter(|p| p.expires > now)
+            .map(|p| json!({"user_code": p.user_code, "url": p.url, "expires": p.expires}));
+        let mut error = flow.error.clone();
+        let (state, plan, tunnel, expires) =
+            match current(&self.dir, &self.issuers, &self.key.verifying_key()) {
+                Ok(None) => ("none", None, false, None),
+                Ok(Some(c)) => (
+                    match c.state(now) {
+                        State::Valid => "active",
+                        State::Grace => "grace",
+                        State::ReadOnly => "read_only",
+                    },
+                    Some(c.plan.clone()),
+                    c.tunnel,
+                    Some(c.exp),
+                ),
+                Err(e) => {
+                    error = Some(format!("{e:#}"));
+                    ("invalid", None, false, None)
+                }
+            };
+        json!({
+            "available": !self.issuers.is_empty(),
+            "state": state, "plan": plan, "tunnel": tunnel, "expires": expires,
+            "pending": pending, "error": error,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl memr_server::Connection for Manager {
+    async fn status(&self) -> serde_json::Value {
+        let flow = self.flow.lock().await;
+        self.view(&flow, now())
+    }
+
+    async fn start(&self) -> Result<serde_json::Value, String> {
+        if self.issuers.is_empty() {
+            return Err("this build has no memr.io issuer key, so it cannot be activated".into());
+        }
+        let mut flow = self.flow.lock().await;
+        if flow.pending.as_ref().is_some_and(|p| p.expires > now()) {
+            return Ok(self.view(&flow, now()));
+        }
+        flow.error = None;
+        let (base, key) = (self.base.clone(), self.key.clone());
+        let s = tokio::task::spawn_blocking(move || start(&base, &key))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+        flow.pending = Some(Pending {
+            user_code: s.user_code.clone(),
+            url: s.verification_url.clone(),
+            expires: now() + s.expires_in as i64,
+        });
+        let view = self.view(&flow, now());
+        drop(flow);
+        // Wait for the approval in the background; Settings polls `status` meanwhile.
+        let (base, dir, key, issuers, state) = (
+            self.base.clone(),
+            self.dir.clone(),
+            self.key.clone(),
+            self.issuers.clone(),
+            self.flow.clone(),
+        );
+        tokio::spawn(async move {
+            let deadline = std::time::Instant::now() + Duration::from_secs(s.expires_in as u64);
+            let outcome: Option<String> = loop {
+                tokio::time::sleep(Duration::from_secs(s.interval.max(1) as u64)).await;
+                if std::time::Instant::now() > deadline {
+                    break Some("The code expired. Connect again for a new one.".into());
+                }
+                let (b, d, k, i, c) = (
+                    base.clone(),
+                    dir.clone(),
+                    key.clone(),
+                    issuers.clone(),
+                    s.device_code.clone(),
+                );
+                match tokio::task::spawn_blocking(move || poll(&b, &d, &k, &i, &c)).await {
+                    Ok(Ok(PollResponse::Pending)) => {}
+                    Ok(Ok(PollResponse::Approved { .. })) => break None,
+                    Ok(Ok(PollResponse::Denied)) => {
+                        break Some("The request was denied at memr.io.".into());
+                    }
+                    Ok(Ok(PollResponse::Expired)) => {
+                        break Some("The code expired. Connect again for a new one.".into());
+                    }
+                    Ok(Ok(PollResponse::InstallLimit { message })) => break Some(message),
+                    // a hiccup reaching memr.io: keep trying until the code runs out
+                    Ok(Err(_)) | Err(_) => {}
+                }
+            };
+            let mut f = state.lock().await;
+            f.pending = None;
+            f.error = outcome;
+        });
+        Ok(view)
+    }
+
+    async fn deactivate(&self, local_only: bool) -> Result<(), String> {
+        let (base, dir, key, issuers) = (
+            self.base.clone(),
+            self.dir.clone(),
+            self.key.clone(),
+            self.issuers.clone(),
+        );
+        tokio::task::spawn_blocking(move || deactivate(&base, &dir, &key, &issuers, local_only))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| {
+                if local_only {
+                    format!("{e:#}")
+                } else {
+                    format!(
+                        "{e:#}. If memr.io cannot be reached, you can forget the license here only."
+                    )
+                }
+            })?;
+        self.flow.lock().await.error = None;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,5 +835,93 @@ mod tests {
             &install.verifying_key(),
             now()
         ));
+    }
+
+    #[test]
+    fn settings_connect_flow_shows_a_code_then_the_license() {
+        use memr_server::Connection;
+        let (issuer, install) = (k(9), k(1));
+        let tok = license::sign(&claims(&install, now() + 7 * 86400), &issuer);
+        let (base, _) = stub(vec![
+            (
+                START_PATH,
+                200,
+                r#"{"device_code":"dc","user_code":"ABCD-1234","verification_url":"https://memr.io/activate?code=ABCD-1234","interval":1,"expires_in":600}"#.into(),
+            ),
+            (POLL_PATH, 200, format!(r#"{{"status":"approved","license":"{tok}"}}"#)),
+            (DEACTIVATE_PATH, 200, "{}".into()),
+        ]);
+        let dir = tmp("manager");
+        let m = Manager::new(
+            base,
+            dir.clone(),
+            install.clone(),
+            vec![issuer.verifying_key()],
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            assert_eq!(m.status().await["state"], "none");
+            let v = m.start().await.unwrap();
+            assert_eq!(v["pending"]["user_code"], "ABCD-1234");
+            assert_eq!(
+                v["pending"]["url"],
+                "https://memr.io/activate?code=ABCD-1234"
+            );
+            // starting again while a code is live hands back the same one
+            assert_eq!(
+                m.start().await.unwrap()["pending"]["user_code"],
+                "ABCD-1234"
+            );
+            for _ in 0..30 {
+                if m.status().await["state"] == "active" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let st = m.status().await;
+            assert_eq!(st["state"], "active");
+            assert_eq!(st["pending"], serde_json::Value::Null);
+            assert_eq!(st["plan"], "free");
+            m.deactivate(false).await.unwrap();
+            assert_eq!(m.status().await["state"], "none");
+        });
+    }
+
+    #[test]
+    fn settings_connect_reports_a_denial_and_a_missing_issuer_key() {
+        use memr_server::Connection;
+        let (issuer, install) = (k(9), k(1));
+        let (base, _) = stub(vec![
+            (START_PATH, 200, r#"{"device_code":"dc","user_code":"WXYZ-9999","verification_url":"u","interval":1,"expires_in":600}"#.into()),
+            (POLL_PATH, 200, r#"{"status":"denied"}"#.into()),
+        ]);
+        let m = Manager::new(
+            base.clone(),
+            tmp("denied"),
+            install.clone(),
+            vec![issuer.verifying_key()],
+        );
+        let none = Manager::new(base, tmp("nokey"), install, vec![]);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            m.start().await.unwrap();
+            for _ in 0..30 {
+                if m.status().await["pending"].is_null() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let st = m.status().await;
+            assert_eq!(st["state"], "none");
+            assert!(st["error"].as_str().unwrap().contains("denied"), "{st}");
+            assert_eq!(none.status().await["available"], false);
+            assert!(none.start().await.is_err());
+        });
     }
 }

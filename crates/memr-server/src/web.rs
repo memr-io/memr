@@ -37,6 +37,8 @@ pub struct WebOptions {
     /// Looks for newer releases and asks the updater for them (self-hosted only; see `update.rs`). Without it the
     /// `/api/updates` routes answer 404.
     pub updates: Option<std::sync::Arc<crate::update::Updates>>,
+    /// The install's connection to memr.io (activation), for Settings. Without it the `/api/memrio` routes answer 404.
+    pub connection: Option<std::sync::Arc<dyn crate::Connection>>,
 }
 
 pub(crate) fn routes(opts: WebOptions) -> Router<State> {
