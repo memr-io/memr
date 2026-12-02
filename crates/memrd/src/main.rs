@@ -4,6 +4,7 @@
 //! needed). Next (the design is in memr, project "memr self-hosted"): `activate` (sign in at memr.io, get a license), a setup wizard, and the outbound
 //! tunnel to the relay, so Claude can reach the install from anywhere.
 
+mod activation;
 mod local;
 
 use anyhow::{Context, Result, bail};
@@ -29,6 +30,9 @@ struct Cli {
     /// The install's Postgres (the hosted migrations applied; see selfhost/db).
     #[arg(long, env = "MEMR_DATABASE_URL", global = true)]
     database_url: Option<String>,
+    /// Where activation talks to (memr.io; changed for tests or staging).
+    #[arg(long, env = "MEMR_ACTIVATION_URL", global = true, default_value = activation::DEFAULT_URL)]
+    activation_url: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -50,6 +54,12 @@ enum Cmd {
     Status,
     /// Sign in at memr.io and fetch a license for this install.
     Activate,
+    /// Tell memr.io this install is gone (so the account can activate another) and forget its license.
+    Deactivate {
+        /// Forget the license here even if memr.io cannot be reached.
+        #[arg(long)]
+        local_only: bool,
+    },
     /// Answer MCP (and /healthz, /api/config) over HTTP, for Claude Desktop or Code on this machine. The tunnel to the
     /// relay joins this later.
     Serve {
@@ -253,14 +263,19 @@ async fn main() -> Result<()> {
                 key.map(|k| license::encode_key(&k.verifying_key()))
                     .unwrap_or_else(|| "none (run memrd init)".into())
             );
-            println!(
-                "license:   {}",
-                if dir.join("license").exists() {
-                    "present (verification not wired yet)"
-                } else {
-                    "not activated"
-                }
-            );
+            let issuers = activation::issuer_keys();
+            let license = match install_key(&dir, false) {
+                Err(_) => "not activated (run memrd init first)".to_string(),
+                Ok(k) => match activation::current(&dir, &issuers, &k.verifying_key()) {
+                    Ok(Some(c)) => activation::describe(&c, activation::now()),
+                    Ok(None) => {
+                        "not activated (memr works fully without it; activation is for the tunnel)"
+                            .into()
+                    }
+                    Err(e) => format!("{e:#}"),
+                },
+            };
+            println!("license:   {license}");
             if cli.database_url.is_some() {
                 let (mut pg, user, ns) = connect(&cli).await?;
                 let l = pg.namespace_limits(user, ns).await?;
@@ -272,9 +287,27 @@ async fn main() -> Result<()> {
                 println!("database:  not configured (MEMR_DATABASE_URL)");
             }
         }
-        Cmd::Activate => bail!(
-            "not built yet: this will start the sign-in at memr.io (device code), send the install's public key, and save the signed license. See the design in memr, \"Activation\"."
-        ),
+        Cmd::Activate => {
+            let key = install_key(&dir, false).context("no install key: run `memrd init` first")?;
+            let c =
+                activation::activate(&cli.activation_url, &dir, &key, activation::issuer_keys())
+                    .await?;
+            println!("activated: {}", activation::describe(&c, activation::now()));
+        }
+        Cmd::Deactivate { local_only } => {
+            let key = install_key(&dir, false).context("no install key: run `memrd init` first")?;
+            let (base, d, issuers, lo) = (
+                cli.activation_url.clone(),
+                dir.clone(),
+                activation::issuer_keys(),
+                *local_only,
+            );
+            tokio::task::spawn_blocking(move || {
+                activation::deactivate(&base, &d, &key, &issuers, lo)
+            })
+            .await??;
+            println!("deactivated; this install keeps working without a license");
+        }
         Cmd::Compose => print!("{}", include_str!("../../../compose.release.yaml")),
         Cmd::Env => {
             println!("# memr: database passwords (keep this file private)");
@@ -346,7 +379,11 @@ async fn main() -> Result<()> {
             let services = Services {
                 auth,
                 tenancy: Box::new(local::OwnerTenancy),
-                entitlements: Box::new(local::LocalEntitlements),
+                entitlements: Box::new(activation::Licensed {
+                    dir: dir.clone(),
+                    issuers: activation::issuer_keys(),
+                    install: install_key(&dir, false).ok().map(|k| k.verifying_key()),
+                }),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: Some(Box::new(local::FilePictures::open(&dir, &base)?)),
             };
@@ -360,6 +397,14 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|_| memr_server::update::REGISTRY.to_string()),
             ));
             updates.spawn();
+            if let Ok(key) = install_key(&dir, false) {
+                activation::spawn_renewal(
+                    cli.activation_url.clone(),
+                    dir.clone(),
+                    key,
+                    activation::issuer_keys(),
+                );
+            }
             let web = memr_server::WebOptions {
                 viewer_dir: viewer_dir.clone(),
                 updates: Some(updates),

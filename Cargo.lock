@@ -923,6 +923,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "base64 0.23.1",
  "clap",
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -931,10 +932,12 @@ dependencies = [
  "memr-pg",
  "memr-proto",
  "memr-server",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tower",
+ "ureq",
  "uuid",
 ]
 

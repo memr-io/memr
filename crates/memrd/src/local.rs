@@ -352,10 +352,11 @@ impl Tenancy for OwnerTenancy {
     }
 }
 
-/// Until activation (M4) there is no license to read: the install is the `personal` plan and may write. When the license
-/// is wired, a lapsed one (past its grace) answers `writes: false`, and nothing is hidden or deleted.
+/// Tests that do not exercise the license: the `personal` plan, may write. (`serve` uses `activation::Licensed`.)
+#[cfg(test)]
 pub struct LocalEntitlements;
 
+#[cfg(test)]
 #[async_trait]
 impl Entitlements for LocalEntitlements {
     async fn entitlement(&self, _: &Principal) -> Entitlement {
