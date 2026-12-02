@@ -84,6 +84,7 @@ services:
     environment:
       MEMR_COMPOSE_FILE: ${MEMR_COMPOSE_FILE:-compose.yaml}   # the name of this file, if it is not compose.yaml
       MEMR_REGISTRY: ${MEMR_REGISTRY:-ghcr.io/memr-io}        # where the service's image comes from (a mirror, say)
+      TUF_ROOT: /tmp/tuf   # where cosign keeps its trust cache (this container is read-only; /tmp is a tmpfs)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - updates:/updates
