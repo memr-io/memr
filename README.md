@@ -58,6 +58,12 @@ commands to run, and nothing is installed unless you run them. An install made b
 `docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml && docker compose up -d` brings it in (your `.env` and data are kept).
 Installs from a clone of the repository (`compose.yaml`) have no updater.
 
+**An updater from 0.1.8 to 0.1.11** cannot verify anything: its container is read-only and its signature checker (cosign) had no
+writable place for its cache. The same command above fixes it (the new compose file sets `TUF_ROOT`), or add `TUF_ROOT: /tmp/tuf` under
+the `updater` service's `environment`. Releases up to 0.1.13 were signed in two formats so that a 0.1.8 updater could still verify its
+successor; from the release after that, an install still on the 0.1.8 updater needs the newer compose file (and
+`docker compose pull && docker compose up -d`) before it can upgrade.
+
 What an upgrade does, in order, and what stops it:
 
 1. **Verify.** The image `memrd:<version>` must carry a Sigstore signature from this repository's release workflow for exactly the tag
