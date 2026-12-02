@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain (edition 2024 needs 1.85 or newer)
         run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
