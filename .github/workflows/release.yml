@@ -103,6 +103,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
       - name: Sign the image (Sigstore keyless, by digest)
         run: cosign sign --yes "ghcr.io/memr-io/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+      # cosign 3 writes a Sigstore bundle (an OCI referrer) that cosign 2 cannot see, and cosign 3 cannot see the older
+      # `.sig` tag. Until no updater older than the one that ships with this step is in use, sign in the old format as well, so
+      # an installed updater (cosign 2.5.x) can still verify the release that replaces it. Drop this step after that.
+      - name: Sign the image in the older format (for cosign 2)
+        run: cosign sign --yes --new-bundle-format=false --use-signing-config=false "ghcr.io/memr-io/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
