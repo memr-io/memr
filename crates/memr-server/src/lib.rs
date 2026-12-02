@@ -83,9 +83,15 @@ pub trait Auth: Send + Sync {
     async fn setup(&self, _code: &str, _password: &str) -> Result<SetupDone, String> {
         Err("this install has no setup wizard".into())
     }
+
+    /// The bearer token an MCP client must send, for the signed-in person's "Connect" page (`GET /api/connect`). `None`
+    /// when this scheme has none to show (no sign-in at all, or a hosted JWT).
+    async fn connect_token(&self) -> Option<String> {
+        None
+    }
 }
 
-/// What a finished setup hands back: the session cookie's value, and the bearer token that Claude on this machine sends.
+/// What a finished setup hands back: the session cookie's value, and the bearer token that an MCP client sends.
 pub struct SetupDone {
     pub session: String,
     pub token: String,

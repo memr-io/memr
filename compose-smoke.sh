@@ -39,6 +39,8 @@ JAR=$(mktemp); trap 'rm -f "$JAR"; down "${1:-}"' EXIT
 want setup          "$(curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"code\":\"$SETUP\",\"password\":\"$PW\"}" "$URL/setup")" "\"token\":\"$TOKEN\""
 want viewer-page    "$(curl -sS -b "$JAR" "$URL/")" '<script'
 want viewer-js      "$(curl -sS "$URL/app.js" | head -c 200)" '.'
+want connect-page   "$(curl -sS -b "$JAR" "$URL/api/connect")" "\"token\":\"$TOKEN\""
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "$URL/api/connect")" = 401 ] && echo "ok  the token is shown only when signed in" || { echo "FAILED: /api/connect without a session"; exit 1; }
 want api-via-cookie "$(curl -sS -b "$JAR" "$URL/api/manifest")" '"counts"'
 code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/setup")
 [ "$code" = "303 $URL/login" ] && echo "ok  the wizard is closed once a password exists" || { echo "FAILED: /setup gave: $code"; exit 1; }

@@ -1,7 +1,7 @@
 // Settings: a dialog with a tab bar. The core brings Lanes and (self-hosted) About; a host adds its own tabs (hosted: profile,
 // spaces and members, connected apps, your data, plan and billing) through `Extensions.settingsTabs`. Every write goes through
 // `api`; the service enforces who may do what, and its message is shown as is.
-import { about, checkForUpdate } from "./about.js";
+import { about, checkForUpdate, connectToken } from "./about.js";
 import { api, ApiError } from "./api.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
@@ -25,9 +25,10 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       el.textContent = scope ?? "";
     },
   };
+  const connectTab: SettingsTab = { id: "connect", label: "Connect", render: renderConnect };
   const aboutTab: SettingsTab = { id: "about", label: "About", render: renderAbout };
-  // A host's tabs come first (the person's own account before the lanes), then Lanes, then About (self-hosted).
-  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(caps().mode === "selfhost" ? [aboutTab] : [])];
+  // A host's tabs come first (the person's own account before the lanes), then Lanes, then Connect and About (self-hosted).
+  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(caps().mode === "selfhost" ? [connectTab, aboutTab] : [])];
   const panes = new Map<string, HTMLElement>(tabs.map((t) => {
     const pane = document.createElement("section");
     pane.dataset.pane = t.id; pane.hidden = true;
@@ -57,6 +58,39 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     for (const [k, el] of panes) el.hidden = k !== tab.id;
     void Promise.resolve(tab.render(panes.get(tab.id)!, { note, close: () => dlg.close() }, withArgs)).catch((e) => {
       panes.get(tab.id)!.innerHTML = `<p class="ns-error">${escapeHtml(msg(e))}</p>`;
+    });
+  }
+
+  // -- connect (self-hosted): what an MCP client needs to reach this install ------------
+  async function renderConnect(pane: HTMLElement) {
+    const token = await connectToken();
+    const url = `${location.origin}/mcp`;
+    if (token === null) {
+      pane.innerHTML = `<div class="settings-form"><h3>Connect an assistant</h3>
+        <p>Any app that speaks MCP over HTTP can use your notes. Give it this address:</p><pre class="about-cmd">${escapeHtml(url)}</pre>
+        <p class="hint">This install is set to need no sign-in, so there is no token.</p></div>`;
+      return;
+    }
+    const cmd = `claude mcp add --transport http memr ${url} --header "Authorization: Bearer ${token}"`;
+    const json = JSON.stringify({ mcpServers: { memr: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
+    pane.innerHTML = `<div class="settings-form"><h3>Connect an assistant</h3>
+      <p>Any app that speaks MCP over HTTP can read and write your notes here. Give it the address and send the access token as a bearer token.</p>
+      <h3>Address</h3><pre class="about-cmd" data-copy>${escapeHtml(url)}</pre>
+      <h3>Access token</h3><pre class="about-cmd" data-copy>${escapeHtml(token)}</pre>
+      <p class="hint">Header to send: <code>Authorization: Bearer &lt;token&gt;</code>. The token is a secret: anyone who has it can read and change everything here. The same token is also shown by <code>memrd token</code>.</p>
+      <h3>Ready-made settings</h3>
+      <p class="hint">A command-line client (Claude Code):</p><pre class="about-cmd" data-copy>${escapeHtml(cmd)}</pre>
+      <p class="hint">A client with a JSON settings file:</p><pre class="about-cmd" data-copy>${escapeHtml(json)}</pre>
+      <p class="hint">Most apps take just the address and the token, in whatever form their own "add a custom MCP server" screen asks. This address only works from machines that can reach this one: from another device, replace the host with a name or address that reaches this machine.</p>
+      <p><span class="about-result" role="status"></span></p></div>`;
+    const out = pane.querySelector<HTMLElement>(".about-result")!;
+    // click a box to copy it
+    pane.querySelectorAll<HTMLElement>("pre[data-copy]").forEach((el) => {
+      el.title = "Click to copy"; el.style.cursor = "copy";
+      el.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(el.textContent ?? ""); out.textContent = "Copied."; }
+        catch { out.textContent = "Select the text and copy it by hand."; }
+      });
     });
   }
 

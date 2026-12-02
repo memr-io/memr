@@ -1,6 +1,7 @@
 //! What a browser needs beyond the JSON API: a sign-in, the live-update stream, and the viewer's files.
 //!
 //! * `GET /setup` (the first-run wizard, only while [`Auth::setup_needed`]) and `POST /setup {"code", "password"}`.
+//! * `GET /api/connect` (signed in only): the bearer token for MCP clients, for Settings → Connect.
 //! * `GET /login` (a small page), `POST /login {"token": "..."}` sets the session cookie, `POST /logout` clears it. The
 //!   cookie is HttpOnly and SameSite=Strict, so other sites cannot make the browser send it; what it holds is up to
 //!   [`Auth::login`].
@@ -40,6 +41,7 @@ pub(crate) fn routes(opts: WebOptions) -> Router<State> {
         .route("/setup", get(setup_page).post(setup))
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
+        .route("/api/connect", get(connect))
         .route("/api/stream", get(stream_changes));
     if let Some(dir) = opts.viewer_dir {
         // The page needs a session; the files beside it (script, styles, logo) do not.
@@ -113,6 +115,29 @@ async fn login(St(s): St<State>, Json(body): Json<Value>) -> Response {
                 .into_response()
         }
     }
+}
+
+/// What a person needs to point an MCP client at this install: its bearer token (the address the browser already knows).
+/// Only for someone signed in; never cached.
+async fn connect(St(s): St<State>, headers: HeaderMap) -> Response {
+    if let Err(e) = s.svc.auth.authenticate(&headers).await {
+        return match e {
+            crate::AuthError::Rejected(why) => (StatusCode::FORBIDDEN, why).into_response(),
+            _ => StatusCode::UNAUTHORIZED.into_response(),
+        };
+    }
+    let Some(token) = s.svc.auth.connect_token().await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"problems": ["This install has no access token to show."]})),
+        )
+            .into_response();
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"token": token})),
+    )
+        .into_response()
 }
 
 async fn logout() -> Response {

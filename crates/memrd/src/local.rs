@@ -206,6 +206,10 @@ impl Auth for TokenAuth {
         self.dir.is_some() && self.password_hash().is_none()
     }
 
+    async fn connect_token(&self) -> Option<String> {
+        Some(self.token.clone())
+    }
+
     async fn setup(&self, code: &str, password: &str) -> Result<SetupDone, String> {
         let _one_at_a_time = self.setup_lock.lock().await;
         let dir = self
@@ -1437,6 +1441,19 @@ mod serve_tests {
 
         let r = call("GET", "/", Some(&cookie), None).await;
         assert_eq!(r.status(), StatusCode::OK);
+        // the token for MCP clients: shown to a signed-in browser only, and never cached
+        assert_eq!(
+            call("GET", "/api/connect", None, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let r = call("GET", "/api/connect", Some(&cookie), None).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        let b = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["token"], TOKEN);
         // set up: the wizard is closed, the sign-in page is the way in, and `/` without a session asks for it
         assert_eq!(
             to(&call("GET", "/setup", None, None).await),

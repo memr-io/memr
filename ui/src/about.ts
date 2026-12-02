@@ -11,3 +11,12 @@ export async function checkForUpdate(): Promise<{ current: string; latest: strin
 export const about = (): Promise<{ version: string | null }> =>
   fetch("/api/config").then((r) => r.json()).then((c) => ({ version: typeof c.version === "string" ? c.version : null })).catch(() => ({ version: null }));
 
+
+/** The bearer token MCP clients send (signed in only). `null` when this install has none to show (it needs no sign-in). */
+export async function connectToken(): Promise<string | null> {
+  const res = await fetch("/api/connect", { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(res.statusText || `error ${res.status}`);
+  const b = await res.json();
+  return typeof b.token === "string" ? b.token : null;
+}
