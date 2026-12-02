@@ -49,13 +49,14 @@ anywhere through the tunnel are the activation and relay milestones, not built y
 nothing else leaves (no install key, version or data). A newer release shows as a dot on Settings and in Settings → About, which also
 has a "Check now" button. This is the only thing the service contacts on its own.
 
-**Installing.** The service cannot replace itself, and does not touch Docker. Installing is done by the optional *updater*, a small
-container (one script, [updater/updater.sh](updater/updater.sh)) that is the only thing given the Docker socket, which is root on
-the machine, so it is off unless you turn it on: add `COMPOSE_PROFILES=updater` to `.env` and run `docker compose up -d`. (A `.env`
-made by `memrd env` has the line commented out; an older compose file needs `docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml`
-first.) With it running, Settings → About has an **Upgrade now** button when a newer version exists, and an **Upgrade automatically**
-setting (off by default; the same upgrade, as soon as a release is found). Without it, the page shows the commands to run by hand, and
-nothing is installed unless you run them.
+**Installing.** The service cannot replace itself, and does not touch Docker. Installing is done by the *updater*, a small container
+(one script, [updater/updater.sh](updater/updater.sh)) that is part of the published compose file and the only thing given the Docker
+socket, which is root on the machine. Nothing to turn on: it starts with `docker compose up -d`. Settings → About then has an
+**Upgrade now** button when a newer version exists, and an **Upgrade automatically** setting (off by default; the same upgrade, as soon as
+a release is found). If you would rather install by hand, delete the `updater` service from the compose file: the page then shows the
+commands to run, and nothing is installed unless you run them. An install made before the updater existed has a compose file without it:
+`docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml && docker compose up -d` brings it in (your `.env` and data are kept).
+Installs from a clone of the repository (`compose.yaml`) have no updater.
 
 What an upgrade does, in order, and what stops it:
 

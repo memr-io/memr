@@ -23,7 +23,7 @@ maj=${V%.*}; patch=${V##*.}
 A=$V; C=$maj.$((patch + 1)); D=$maj.$((patch + 2))
 
 cleanup() {
-  (cd "$WORK/project" 2>/dev/null && docker compose --profile updater --profile backup down -v --remove-orphans >/dev/null 2>&1) || true
+  (cd "$WORK/project" 2>/dev/null && docker compose --profile backup down -v --remove-orphans >/dev/null 2>&1) || true
   docker rm -f memr-e2e-registry >/dev/null 2>&1 || true
   docker network rm memr-e2e >/dev/null 2>&1 || true
   for v in $A $C $D; do docker rmi -f "$REG/memrd:$v" >/dev/null 2>&1 || true; done
@@ -99,7 +99,6 @@ MEMR_VERSION=$A
 MEMR_AUTH=none
 MEMR_PORT=$PORT
 MEMR_REGISTRY=$REG
-COMPOSE_PROFILES=updater
 ENV
 cd "$WORK/project"
 docker compose up -d --wait --wait-timeout 300

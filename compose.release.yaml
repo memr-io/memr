@@ -5,9 +5,9 @@
 #   docker compose exec memr /memrd token      # the bearer token for Claude's MCP config (or run with MEMR_AUTH=none)
 # Then open http://127.0.0.1:8787/ (the first run asks for the setup code in `docker compose logs memr`, and a password) or point Claude at http://127.0.0.1:8787/mcp. Nothing else is exposed.
 # MEMR_VERSION pins a release (default: the latest); `docker compose pull && docker compose up -d` upgrades.
-# Upgrades from the app: the service looks for new releases by itself and shows them in Settings → About. To let it install them
-# (a button, or automatically), turn on the updater: add COMPOSE_PROFILES=updater to .env and run `docker compose up -d`.
-# It is the one container with the Docker socket; see "Upgrades" in the README for what it does and what it cannot do.
+# Upgrades from the app: the service looks for new releases by itself and shows them in Settings → About, and the `updater`
+# service below installs them (a button, or automatically if you turn that on). It is the one container with the Docker socket;
+# see "Upgrades" in the README for what it does and what it cannot do. Delete that service to install upgrades by hand.
 name: memr
 
 services:
@@ -71,9 +71,9 @@ services:
     depends_on:
       db: {condition: service_healthy}
 
-  # Optional (profile `updater`): installs new releases of the service when the app asks it to (a button, or "upgrade
-  # automatically" in Settings). It has the Docker socket, which is root on this machine, so it is off unless you turn it on
-  # and it is small on purpose: one shell script (updater/updater.sh) that
+  # Installs new releases of the service when the app asks it to (a button, or "upgrade automatically" in Settings; that
+  # setting is off until you turn it on, and nothing is installed before then without a button press). It has the Docker
+  # socket, which is root on this machine, so it is small on purpose: one shell script (updater/updater.sh) that
   #   - verifies the Sigstore signature on the new image (made by this repository's release workflow for exactly that tag),
   #   - backs the database up first (the backup service above),
   #   - recreates only the `memr` service (the database container and its volume are never touched),
@@ -81,7 +81,6 @@ services:
   # It only acts on a version number the service writes into the `updates` volume, and only for a version it has verified.
   updater:
     image: ghcr.io/memr-io/memr-updater:${MEMR_VERSION:-latest}
-    profiles: ["updater"]
     environment:
       MEMR_COMPOSE_FILE: ${MEMR_COMPOSE_FILE:-compose.yaml}   # the name of this file, if it is not compose.yaml
       MEMR_REGISTRY: ${MEMR_REGISTRY:-ghcr.io/memr-io}        # where the service's image comes from (a mirror, say)

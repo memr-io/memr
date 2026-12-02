@@ -67,13 +67,13 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$URL/api
 [ "$code" = 403 ] && echo "ok  no-auth refuses a request naming another host" || { echo "FAILED: expected 403, got $code"; exit 1; }
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' -X POST "$URL/api/changes/1/revert")
 [ "$code" = 403 ] && echo "ok  no-auth refuses a cross-site write" || { echo "FAILED: expected 403, got $code"; exit 1; }
-# The published compose file (compose.release.yaml) is valid, and the updater is what its description says: off unless its profile
-# is on, the only service with the Docker socket, and a pinned MEMR_APP_VERSION moves the service and not the database.
+# The published compose file (compose.release.yaml) is valid, and the updater is what its description says: on by default,
+# the only service with the Docker socket, and a pinned MEMR_APP_VERSION moves the service and not the database.
 REL="docker compose -f compose.release.yaml"
 $REL config -q && echo "ok  compose.release.yaml is valid"
-$REL config --services | grep -qx updater && { echo "FAILED: the updater is on without its profile"; exit 1; }
-echo "ok  the updater is off unless asked for"
-MEMR_APP_VERSION=9.9.9 $REL --profile updater config --format json | python3 -c '
+$REL config --services | grep -qx updater || { echo "FAILED: the updater is not part of the published compose file"; exit 1; }
+echo "ok  the updater is on by default"
+MEMR_APP_VERSION=9.9.9 $REL config --format json | python3 -c '
 import json, sys
 c = json.load(sys.stdin)["services"]
 def socket(s): return any("docker.sock" in str(v.get("source", "")) for v in c[s].get("volumes", []))

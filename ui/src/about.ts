@@ -50,8 +50,8 @@ export const MANUAL_COMMANDS = {
   images: "docker compose pull && docker compose up -d",
   clone: "git pull && docker compose up -d --build",
 };
-/** What to add to .env to turn the updater on. */
-export const ENABLE_UPDATER = "COMPOSE_PROFILES=updater";
+/** How to get the updater on an install that has none (its compose file is older) or whose updater is stopped. */
+export const ENABLE_UPDATER = "docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml && docker compose up -d";
 
 const ago = (secs: number): string => {
   if (secs < 90) return "just now";
