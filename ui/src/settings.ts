@@ -116,7 +116,9 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       const now = Math.floor(Date.now() / 1000);
       const d = describeConnection(v, now);
       headline.textContent = d.headline;
-      details.innerHTML = d.details.map((t) => `<p>${escapeHtml(t)}</p>`).join("");
+      details.innerHTML = d.details.map((t) => `<p>${escapeHtml(t)}</p>`).join("")
+        // connected without the tunnel: the plan that turns it on is bought on memr.io, in the account's Self-hosted installs tab
+        + (v.state !== "none" && v.state !== "invalid" && !v.tunnel ? `<p><a href="https://memr.io/app/?settings=installs" target="_blank" rel="noopener">Get the self-hosted plan on memr.io</a> ($4 a month).</p>` : "");
       if (v.pending && d.waiting) {
         let href = "";
         try { const u = new URL(v.pending.url); if (u.protocol === "https:" || u.protocol === "http:") href = u.href; } catch { /* not a link */ }
