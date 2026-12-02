@@ -21,9 +21,9 @@ pub const DEFAULT_URL: &str = "https://memr.io";
 
 /// The keys memr.io signs licenses with: `(key id, public key base64url)`. A list so a key can be rotated: a release ships
 /// the new key, then memr.io starts signing with it, then the old one is dropped from a later release.
-/// Empty until the issuer key exists (it is generated on the hosted side and its public half added here before the
-/// first release that can activate).
-pub const ISSUER_KEYS: &[(&str, &str)] = &[];
+/// The private halves are Supabase secrets of memr.io's installs function, never in any repository.
+pub const ISSUER_KEYS: &[(&str, &str)] =
+    &[("2026-12-02", "ada-O5BUpHTIrcemrfUeEdo8ovUXtNb6X0Z7cwTtZbo")];
 
 /// Renew when less than this much of the license is left, so a week-long license is refreshed on day 4.
 const RENEW_WITHIN_SECS: i64 = 3 * 24 * 3600;
@@ -452,6 +452,19 @@ mod tests {
             }
         });
         (base, seen)
+    }
+
+    #[test]
+    fn the_compiled_in_issuer_keys_are_valid_and_distinct() {
+        assert!(!ISSUER_KEYS.is_empty(), "a release that cannot activate");
+        for (id, k) in ISSUER_KEYS {
+            assert!(
+                license::decode_key(k).is_some(),
+                "issuer key {id} does not decode"
+            );
+        }
+        let ids: std::collections::HashSet<_> = ISSUER_KEYS.iter().map(|(i, _)| i).collect();
+        assert_eq!(ids.len(), ISSUER_KEYS.len(), "duplicate key ids");
     }
 
     #[test]
