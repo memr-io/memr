@@ -7,6 +7,7 @@ import {
 import { api, ApiError } from "./api.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
+import { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "./memrio.js";
 import { escapeHtml } from "./markdown.js";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.problems.join("; ") : (e as Error).message);
@@ -28,9 +29,10 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     },
   };
   const connectTab: SettingsTab = { id: "connect", label: "Connect", render: renderConnect };
+  const memrioTab: SettingsTab = { id: "memrio", label: "memr.io", render: renderMemrio };
   const aboutTab: SettingsTab = { id: "about", label: "About", render: renderAbout };
   // A host's tabs come first (the person's own account before the lanes), then Lanes, then Connect and About (self-hosted).
-  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(caps().mode === "selfhost" ? [connectTab, aboutTab] : [])];
+  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(caps().mode === "selfhost" ? [connectTab, memrioTab, aboutTab] : [])];
   const panes = new Map<string, HTMLElement>(tabs.map((t) => {
     const pane = document.createElement("section");
     pane.dataset.pane = t.id; pane.hidden = true;
@@ -94,6 +96,65 @@ export function initSettings(onLanesChange: () => Promise<void>) {
         catch { out.textContent = "Select the text and copy it by hand."; }
       });
     });
+  }
+
+  // -- memr.io (self-hosted): connect this install to a memr.io account (optional) -----------------------------------
+  async function renderMemrio(pane: HTMLElement) {
+    pane.innerHTML = `<div class="settings-form"><h3>memr.io</h3><p class="memrio-headline" role="status">Checking…</p>
+      <div class="memrio-details"></div><div class="memrio-code" hidden></div>
+      <p><button type="button" class="memrio-connect" hidden>Connect to memr.io</button>
+      <button type="button" class="memrio-disconnect" hidden>Disconnect</button>
+      <button type="button" class="memrio-forget" hidden>Forget the license here only</button></p>
+      <p class="ns-error memrio-problem" hidden></p>
+      <p class="hint">The connection is optional: this install keeps all your notes on your own machine and works fully without it. Connecting lets memr.io check that this install belongs to your account; with the self-hosted plan it also lets Claude reach this install from anywhere. Nothing you have written is sent to memr.io to connect.</p></div>`;
+    const q = <T extends HTMLElement>(sel: string) => pane.querySelector<T>(sel)!;
+    const headline = q(".memrio-headline"), details = q(".memrio-details"), code = q(".memrio-code");
+    const connectBtn = q<HTMLButtonElement>(".memrio-connect"), offBtn = q<HTMLButtonElement>(".memrio-disconnect");
+    const forgetBtn = q<HTMLButtonElement>(".memrio-forget"), problem = q(".memrio-problem");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const paint = (v: ConnectionView) => {
+      const now = Math.floor(Date.now() / 1000);
+      const d = describeConnection(v, now);
+      headline.textContent = d.headline;
+      details.innerHTML = d.details.map((t) => `<p>${escapeHtml(t)}</p>`).join("");
+      if (v.pending && d.waiting) {
+        let href = "";
+        try { const u = new URL(v.pending.url); if (u.protocol === "https:" || u.protocol === "http:") href = u.href; } catch { /* not a link */ }
+        code.hidden = false;
+        code.innerHTML = `<p>Open ${href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">this page on memr.io</a>` : "memr.io/activate"}, sign in, and confirm this code:</p>
+          <pre class="about-cmd">${escapeHtml(v.pending.user_code)}</pre>`;
+      } else code.hidden = true;
+      connectBtn.hidden = !d.canConnect; offBtn.hidden = !d.canDisconnect;
+      forgetBtn.hidden = true;
+      problem.textContent = v.error && v.state !== "invalid" ? v.error : ""; problem.hidden = !problem.textContent;
+      clearTimeout(timer);
+      if (d.waiting) timer = setTimeout(follow, 3000);
+    };
+    async function follow() {
+      if (!pane.isConnected) return;
+      try { const v = await connectionView(); if (v) paint(v); } catch { timer = setTimeout(follow, 5000); }
+    }
+    connectBtn.addEventListener("click", async () => {
+      connectBtn.disabled = true; problem.hidden = true;
+      try { paint(await startConnecting()); }
+      catch (e) { problem.textContent = (e as Error).message; problem.hidden = false; }
+      finally { connectBtn.disabled = false; }
+    });
+    const off = async (localOnly: boolean) => {
+      offBtn.disabled = true; forgetBtn.disabled = true; problem.hidden = true;
+      try { paint(await disconnect(localOnly)); }
+      catch (e) { problem.textContent = (e as Error).message; problem.hidden = false; forgetBtn.hidden = localOnly; }
+      finally { offBtn.disabled = false; forgetBtn.disabled = false; }
+    };
+    offBtn.addEventListener("click", () => {
+      if (confirm("Disconnect this install from memr.io? Your notes stay here. Claude can no longer reach it through memr.io until you connect again.")) void off(false);
+    });
+    forgetBtn.addEventListener("click", () => void off(true));
+    try {
+      const v = await connectionView();
+      if (!v) { headline.textContent = "This install cannot connect to memr.io."; return; }
+      paint(v);
+    } catch (e) { headline.textContent = `Couldn't read the connection: ${(e as Error).message}`; }
   }
 
   // -- about (self-hosted): which version this is, whether a newer one exists, and how it gets installed ------------

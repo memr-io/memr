@@ -29,6 +29,7 @@ pub fn router_with(db: Db, services: Services, web: crate::WebOptions) -> Router
         .merge(crate::api::routes())
         .merge(crate::api_write::routes())
         .merge(crate::update::routes())
+        .merge(crate::connection::routes())
         .route("/api/pictures/{*path}", get(picture_file))
         .layer(axum::extract::DefaultBodyLimit::max(10 << 20))
         .merge(crate::web::routes(web))

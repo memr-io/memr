@@ -10,6 +10,8 @@ import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import crypto from "node:crypto";
+import http from "node:http";
 import { chromium } from "playwright-core";
 import { chromePath, DESKTOP, PHONE } from "./helpers.mjs";
 
@@ -17,8 +19,36 @@ const ADMIN = process.env.MEMR_TEST_PG, APP = process.env.MEMR_TEST_PG_APP;
 const BIN = process.env.MEMRD_BIN ?? new URL("../../target/debug/memrd", import.meta.url).pathname;
 const skip = !ADMIN || !APP || !existsSync(BIN) ? "needs MEMR_TEST_PG, MEMR_TEST_PG_APP and a built memrd" : false;
 
+
+// A stand-in for memr.io's activation endpoints: it approves any code at once and signs a license (for the key it was
+// given) with a test issuer key, which the service is told to trust through MEMR_ISSUER_KEY.
+const ISSUER = (() => {
+  const seed = Buffer.alloc(32, 7);
+  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
+  return { key, pub: crypto.createPublicKey(key).export({ format: "jwk" }).x };
+})();
+const license = (installKey) => {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { sub: "acct", install: "11111111-1111-1111-1111-111111111111", key: installKey, plan: "personal", users: 1, namespaces: 1, tunnel: true, iat: now, exp: now + 7 * 86400 };
+  const body = "v1." + Buffer.from(JSON.stringify(claims)).toString("base64url");
+  return body + "." + crypto.sign(null, Buffer.from(body), ISSUER.key).toString("base64url");
+};
+function startMemrIoStub() {
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const j = b ? JSON.parse(b) : {}; seen.push(req.url);
+      const out = req.url === "/api/installs/start"
+        ? { device_code: "dc", user_code: "ABCD-1234", verification_url: "https://memr.io/activate?code=ABCD-1234", interval: 1, expires_in: 600 }
+        : req.url === "/api/installs/poll" ? { status: "approved", license: license(j.key) } : {};
+      res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(out));
+    });
+  });
+  return new Promise((ok) => srv.listen(0, "127.0.0.1", () => ok({ srv, seen, url: `http://127.0.0.1:${srv.address().port}` })));
+}
+
 const tag = `E2E ${Math.random().toString(36).slice(2, 7)}`;
-let server, browser, base, version;
+let server, browser, base, version, memrio;
 const contexts = [];
 
 before(async () => {
@@ -28,7 +58,8 @@ before(async () => {
   execFileSync("node", ["build.mjs", `--out=${dist}`], { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" });
   execFileSync(BIN, ["init"], { env: { ...process.env, MEMR_HOME: home, MEMR_DATABASE_URL: ADMIN, MEMR_DB_ADMIN_PASSWORD: "x", MEMR_DB_PASSWORD: "x" }, stdio: "pipe" });
   const port = 20000 + Math.floor(Math.random() * 20000);
-  server = spawn(BIN, ["serve"], { env: { ...process.env, MEMR_HOME: home, MEMR_DATABASE_URL: APP, MEMR_AUTH: "none", MEMR_LISTEN: `127.0.0.1:${port}`, MEMR_VIEWER_DIR: dist }, stdio: "ignore" });
+  memrio = await startMemrIoStub();
+  server = spawn(BIN, ["serve"], { env: { ...process.env, MEMR_ACTIVATION_URL: memrio.url, MEMR_ISSUER_KEY: ISSUER.pub, MEMR_HOME: home, MEMR_DATABASE_URL: APP, MEMR_AUTH: "none", MEMR_LISTEN: `127.0.0.1:${port}`, MEMR_VIEWER_DIR: dist }, stdio: "ignore" });
   base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i++) { try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
   version = (await (await fetch(`${base}/api/config`)).json()).version;
@@ -40,7 +71,7 @@ before(async () => {
   await api("events", { title: `${tag} Started a job`, start: "2018-03", lane: "career", importance: 8, source: "from-test" });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
 });
-after(async () => { await browser?.close(); server?.kill(); });
+after(async () => { await browser?.close(); server?.kill(); memrio?.srv.close(); });
 afterEach(async () => { await Promise.all(contexts.splice(0).map((c) => c.close().catch(() => {}))); });
 
 async function open(device, query = "timeline=0") {
@@ -148,6 +179,30 @@ test("memrd · Settings · About: the updates section, and the automatic-upgrade
   assert.equal(await box.isChecked(), true, "kept across a reload");
   await box.uncheck();
   await dlg.getByText("Off:", { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
+});
+
+test("memrd · Settings · memr.io: connect shows the code, the license arrives, and disconnecting forgets it", { skip }, async () => {
+  const page = await open(DESKTOP);
+  const dlg = page.locator("#settings-dialog");
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=memrio]").click();
+  await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
+  await dlg.getByText("works fully without a connection", { exact: false }).waitFor({ timeout: 4000 });
+  await dlg.locator("button.memrio-connect").click();
+  // the code is shown while the (stub) memr.io approves, then the page follows to the connected state
+  await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 15000 });
+  await dlg.getByText("Tunnel: on", { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(memrio.seen.filter((u) => u === "/api/installs/start"), ["/api/installs/start"]);
+  // a reload keeps it (the license is on disk)
+  await page.reload();
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=memrio]").click();
+  await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 4000 });
+  page.once("dialog", (d) => d.accept());
+  await dlg.locator("button.memrio-disconnect").click();
+  await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
+  assert.ok(memrio.seen.includes("/api/installs/deactivate"));
   assert.deepEqual(page.errors, []);
 });
 
