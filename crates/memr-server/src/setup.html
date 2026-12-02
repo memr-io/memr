@@ -21,6 +21,7 @@
   small { opacity: .7; }
   #err { color: #c0392b; min-height: 1.2rem; margin-top: .5rem; }
   ul { padding-left: 1.2rem; margin: .3rem 0; opacity: .85; }
+  #code { text-transform: uppercase; font-family: ui-monospace, monospace; letter-spacing: .05em; }
   [hidden] { display: none; }
   code { font-size: .9em; }
 </style>
@@ -68,13 +69,19 @@
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
+  // the code in the log is upper case: show what is typed or pasted the same way (the service ignores case anyway)
+  $("code").addEventListener("input", (e) => {
+    const el = e.target, at = el.selectionStart;
+    el.value = el.value.toUpperCase();
+    el.setSelectionRange(at, at);
+  });
   $("f").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("err").textContent = "";
     if ($("pw").value !== $("pw2").value) { $("err").textContent = "The two passwords differ."; return; }
     try {
       const r = await fetch("/setup", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: $("code").value.trim(), password: $("pw").value }) });
+        body: JSON.stringify({ code: $("code").value.trim().toUpperCase(), password: $("pw").value }) });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) { $("err").textContent = (b.problems && b.problems[0]) || "Could not set up."; return; }
       const url = location.origin + "/mcp";
