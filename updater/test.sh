@@ -72,6 +72,7 @@ while [ "$#" -gt 0 ]; do [ "$1" = --certificate-identity ] && id=$2; shift; done
 [ "$id" = "https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v$ver" ] || { echo "wrong identity $id" >&2; exit 1; }
 echo "$ver" > "$SB/pulled_version"
 ref=${STUB_REF:-ghcr.io/memr-io/memrd}
+[ -z "${STUB_REF_TAG:-}" ] || ref=$ref:$ver   # cosign 3 names the tag it was asked about
 echo "[{\"critical\":{\"identity\":{\"docker-reference\":\"$ref\"},\"image\":{\"docker-manifest-digest\":\"sha256:$(printf 'a%.0s' $(seq 1 64))\"},\"type\":\"cosign container image signature\"}}]"
 STUB
   chmod +x "$SB/bin/docker" "$SB/bin/cosign"
@@ -125,6 +126,16 @@ check "no pin was written" [ -z "$(pin)" ]
 echo "# a signature for another image"
 mk; STUB_REF=ghcr.io/evil/memrd run 0.1.8
 check "failed" [ "$(last result)" = failed ]
+check "nothing was pulled" hasnt "$SB/calls" "docker pull"
+
+echo "# cosign 3 names repository:tag in what it verified: that is our image too"
+mk; STUB_REF_TAG=1 run 0.1.8
+check "done" [ "$(last result)" = done ]
+echo "# ...but another repository, or one that only starts with our name, is not"
+mk; STUB_REF_TAG=1 STUB_REF=ghcr.io/evil/memrd run 0.1.8
+check "failed" [ "$(last result)" = failed ]
+mk; STUB_REF=ghcr.io/memr-io/memrd-evil run 0.1.8
+check "failed (a longer name)" [ "$(last result)" = failed ]
 check "nothing was pulled" hasnt "$SB/calls" "docker pull"
 
 echo "# the image is not the version it was signed as"

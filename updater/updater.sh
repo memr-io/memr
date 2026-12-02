@@ -138,8 +138,12 @@ upgrade() {
     || { finish failed "$v" "The signature on $IMAGE:$v could not be verified. Nothing was changed."; return; }
   digest=$(printf '%s' "$out" | sed -n 's/.*"docker-manifest-digest":"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' | head -n1)
   [ -n "$digest" ] || { finish failed "$v" "The signature did not name an image digest. Nothing was changed."; return; }
-  printf '%s' "$out" | grep -q "\"docker-reference\":\"$IMAGE\"" \
-    || { finish failed "$v" "The signature is for a different image. Nothing was changed."; return; }
+  # cosign 2 names the repository, cosign 3 the reference it was asked about (repository:tag): either must be our image
+  ref=$(printf '%s' "$out" | sed -n 's/.*"docker-reference":"\([^"]*\)".*/\1/p' | head -n1)
+  case $ref in
+    "$IMAGE" | "$IMAGE:"*) ;;
+    *) finish failed "$v" "The signature is for a different image. Nothing was changed."; return ;;
+  esac
 
   log "pulling $IMAGE@$digest"
   status upgrading

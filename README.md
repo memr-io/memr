@@ -92,6 +92,10 @@ cosign verify ghcr.io/memr-io/memrd:0.1.6 \
 gh attestation verify oci://ghcr.io/memr-io/memrd:0.1.6 --repo memr-io/memr
 ```
 
+The signing format changed with cosign 3. Releases up to 0.1.8 carry the older signature only, which `cosign verify` of version 2 checks (cosign 3
+no longer finds it). Newer releases carry both the Sigstore bundle (what cosign 3 checks) and, for now, the older signature, so either
+version of cosign works on them. The updater itself runs cosign 3.
+
 To run exactly what you verified, use the digest instead of a tag in your compose file (`image: ghcr.io/memr-io/memrd@sha256:...`), or set
 `MEMR_VERSION=0.1.6` in `.env` to stay on one version until you choose to move. The base images and the database extensions the images
 are built from are pinned by digest and commit in the Dockerfiles.
