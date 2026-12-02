@@ -5,6 +5,10 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    # Node stays on the current long-term-support line (24): digest, minor and patch updates yes, a new major no.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /image
     schedule: { interval: weekly }

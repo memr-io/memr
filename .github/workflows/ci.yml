@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - run: npm ci
         working-directory: ui
       - name: Type-check and build
@@ -50,7 +50,7 @@ jobs:
         run: sh updater/test.sh
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - name: Install the app (its browser tests run against memrd at the end of db/test.sh)
         run: npm ci
         working-directory: ui
