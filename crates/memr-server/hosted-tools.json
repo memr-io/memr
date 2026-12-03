@@ -49,10 +49,11 @@
      "type": "boolean"
     },
     "status": {
-     "description": "For todos; default open (which also lists expired ones: open tasks whose event has passed)",
+     "description": "For todos; default open (which also lists in-progress ones, and expired ones: open tasks whose event has passed)",
      "type": "string",
      "enum": [
       "open",
+      "in_progress",
       "expired",
       "done",
       "archived",
@@ -372,7 +373,7 @@
  {
   "name": "update",
   "title": "Update an event or note",
-  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open, due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). delete hides the entry. A source is required for events and optional for notes.",
+  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). delete hides the entry. A source is required for events and optional for notes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -520,7 +521,8 @@
         "open",
         "done",
         "archived"
-       ]
+       ],
+       "description": "For a todo. To start one use claim_task (it makes it in_progress); open hands a claimed one back"
       },
       "due": {
        "anyOf": [
@@ -606,6 +608,46 @@
     "drop_links": {
      "description": "Only when the new detail is meant to drop links the old one had",
      "type": "boolean"
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "claim_task",
+  "title": "Claim a to-do",
+  "description": "Take an open to-do before you work on it, so no other assistant starts it too. It becomes in_progress, held by you (by). Safe to call at the same time as another assistant: exactly one wins. Returns claimed: true, or claimed: false with why: held_by and since (someone else has it: pick another from whats_next), blocked_by (something it waits on is not finished), or done/archived. A claim is a lease of 6 hours: while you work on a long to-do, call claim_task again now and then to renew it (it changes nothing else). A claim nobody renewed for 6 hours is stale (the assistant probably died) and claiming it takes it over, which the answer says (took_over_from). When you finish, update it with status done (and result); if you stop without finishing, update it with status open to hand it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "The to-do"
+    },
+    "by": {
+     "description": "Who is taking it: a stable name for this assistant, e.g. claude-1 (default: assistant). Use the same name each time you claim.",
+     "type": "string",
+     "maxLength": 60
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
     },
     "namespace": {
      "description": "A namespace id from whoami; default: the person's private namespace",
@@ -779,7 +821,7 @@
  {
   "name": "whats_next",
   "title": "What's next",
-  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is ready to start (open, nothing in the way), events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
+  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is in_progress (claimed by an assistant; stale: true when nobody renewed the claim for 6 hours, so it most likely died: claim_task takes a stale one over, and not before), what is ready to start (open, not taken, nothing in the way), events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
   "inputSchema": {
    "type": "object",
    "properties": {

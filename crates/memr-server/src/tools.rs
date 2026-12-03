@@ -148,8 +148,12 @@ fn task_row(r: &Value) -> Value {
     let mut o = obj(r);
     let blocked = o.remove("blocked_by");
     let parent = o.remove("parent");
+    let claimed = o.remove("claimed");
     for k in ["snippet", "tags", "updated", "importance"] {
         o.remove(k);
+    }
+    if let Some(c) = claimed.filter(truthy) {
+        o.insert("claimed".into(), c);
     }
     if blocked
         .as_ref()
@@ -328,7 +332,9 @@ impl Ctx<'_> {
         let ns = self.ns;
         let mut rows = self.q("select to_jsonb(e) from (select id, type, title, data, importance from public.entry where namespace_id = $1 and parent_id = $2 and kind = 'note' and deleted = false order by id) e", &[&ns, &id]).await?;
         let closed = |r: &Value| {
-            (r["type"] == "todo" && or(&r["data"]["status"], json!("open")) != "open") as u8
+            (r["type"] == "todo"
+                && !["open", "in_progress"]
+                    .contains(&txt(&or(&r["data"]["status"], json!("open"))))) as u8
         };
         rows.sort_by(|x, y| {
             closed(x)
@@ -538,6 +544,7 @@ pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
         "search" => search(cx, a).await,
         "link" => link(cx, a).await,
         "lanes" => lanes(cx, a).await,
+        "claim_task" => claim_task(cx, a).await,
         "open_project" => open_project(cx, a).await,
         "whats_next" => whats_next(cx, a).await,
         "set_picture" => set_picture(cx, a).await,
@@ -734,11 +741,11 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
                 b(a, "ready").unwrap_or(false),
                 b(a, "blocked").unwrap_or(false),
             );
-            // A to-do list shows open and expired together by default: an expired task still needs an answer.
+            // A to-do list shows open, in-progress and expired together by default: an expired task still needs an answer.
             let wanted: Option<Vec<String>> = if status == "all" {
                 None
             } else if status == "open" && !ready && !blocked {
-                Some(vec!["open".into(), "expired".into()])
+                Some(vec!["open".into(), "in_progress".into(), "expired".into()])
             } else {
                 Some(vec![status])
             };
@@ -761,6 +768,10 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
                     let mut o = obj(r);
                     let blocked_by = o.remove("blocked_by");
                     let parent = o.remove("parent");
+                    let claimed = o.remove("claimed");
+                    if let Some(c) = claimed.filter(truthy) {
+                        o.insert("claimed".into(), c);
+                    }
                     if blocked_by
                         .as_ref()
                         .and_then(Value::as_array)
@@ -1197,7 +1208,7 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     let todos = cx
         .notes_of(
             "todo",
-            Some(vec!["open".into()]),
+            Some(vec!["open".into(), "in_progress".into()]),
             Some(&pid),
             None,
             false,
@@ -1227,10 +1238,20 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     let mut out = json!({
         "project": project_o,
         "rules": if rules.is_empty() { json!("none yet") } else { json!(rules.iter().map(|r| json!({"id": r["id"], "from": r["from"], "rules": r["detail"]})).collect::<Vec<_>>()) },
-        "ready": todos.iter().filter(|t| !blocked(t)).map(task_row).collect::<Vec<_>>(),
-        "blocked": todos.iter().filter(blocked).map(task_row).collect::<Vec<_>>(),
+        "ready": todos.iter().filter(|t| t["status"] == "open" && !blocked(t)).map(task_row).collect::<Vec<_>>(),
+        "blocked": todos.iter().filter(|t| t["status"] == "open" && blocked(t)).map(task_row).collect::<Vec<_>>(),
         "log": tail_of(role("log")), "decisions": tail_of(role("decisions")),
     });
+    if todos.iter().any(|t| t["status"] == "in_progress") {
+        // Hosted puts it before ready; the key order of the answer is not part of the contract.
+        out["in_progress"] = json!(
+            todos
+                .iter()
+                .filter(|t| t["status"] == "in_progress")
+                .map(task_row)
+                .collect::<Vec<_>>()
+        );
+    }
     if !role("scratch").is_empty() {
         out["scratch"] = json!(tail_of(role("scratch")));
     }
@@ -1247,6 +1268,31 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
             txt(&proj["title"]),
             missing[0]
         ));
+    }
+    Ok(out)
+}
+
+async fn claim_task(cx: &mut Ctx<'_>, a: &Value) -> R {
+    if !cx.plan_allows("todo").await? {
+        return Err(NOT_ON_PLAN.into());
+    }
+    let id = s(a, "id").unwrap_or("");
+    let ns = cx.ns;
+    let (by, reason) = (s(a, "by"), s(a, "reason"));
+    let r = cx
+        .q(
+            "select to_jsonb(public.claim_todo($1, $2, $3, $4))",
+            &[&ns, &id, &by, &reason],
+        )
+        .await?;
+    let mut o = obj(r.first().ok_or_else(|| format!("not found: to-do {id}"))?);
+    let change = o.shift_remove("change");
+    let mut out = json!({"id": id});
+    for (k, v) in o {
+        out[k] = v;
+    }
+    if let Some(c) = change.filter(truthy) {
+        out["change"] = c;
     }
     Ok(out)
 }
@@ -1282,6 +1328,18 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         .notes_of(
             "todo",
             Some(vec!["expired".into()]),
+            None,
+            assignee,
+            false,
+            false,
+            100,
+            None,
+        )
+        .await?;
+    let taken = cx
+        .notes_of(
+            "todo",
+            Some(vec!["in_progress".into()]),
             None,
             assignee,
             false,
@@ -1338,6 +1396,21 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
     if !overdue.is_empty() {
         out["overdue"] = json!(first(&overdue));
     }
+    if !taken.is_empty() {
+        out["in_progress"] = json!(
+            taken
+                .iter()
+                .take(limit)
+                .map(|r| {
+                    let mut o = task_row(r);
+                    if r["claimed"]["stale"] == true {
+                        o["stale"] = json!(true);
+                    }
+                    o
+                })
+                .collect::<Vec<_>>()
+        );
+    }
     out["due_soon"] = json!(first(&soon));
     out["ready_now"] = json!(first(&ready));
     out["coming_up"] = json!(coming);
@@ -1348,7 +1421,7 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
             "for_the_person": "These tasks belong to events that have passed and were never marked done. They are kept, not deleted. Ask what to do with them: mark done, move the due date or the event, archive, or delete. Offer to go event by event.",
             "events": by_event(&expired)})
     };
-    out["totals"] = json!({"open": open.len(), "ready": ready.len(), "expired": expired.len()});
+    out["totals"] = json!({"open": open.len(), "in_progress": taken.len(), "ready": ready.len(), "expired": expired.len()});
     if open.len() >= 100 {
         out["note"] = json!("Showing the first 100 open to-dos; narrow with assignee.");
     }
@@ -2025,6 +2098,10 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         }
         if let Some(v) = c.get("status") {
             data.insert("status".into(), v.clone());
+            // Only claim_task makes a to-do in progress; any other status ends the claim.
+            data.shift_remove("claimed_by");
+            data.shift_remove("claimed_at");
+            data.shift_remove("claimed_seen");
         }
         if let Some(d) = c.get("due") {
             if d.is_null() {
