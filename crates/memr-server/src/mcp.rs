@@ -357,7 +357,27 @@ mod tests {
     fn instructions_are_hosted_words() {
         assert!(INSTRUCTIONS.starts_with("memr.io: a person's notes, to-dos and life events"));
         assert!(INSTRUCTIONS.contains("Event summaries are one short diary line"));
-        assert!(!INSTRUCTIONS.contains("`") && INSTRUCTIONS.lines().count() > 25);
+        assert!(!INSTRUCTIONS.contains("`") && INSTRUCTIONS.lines().count() > 20);
+    }
+
+    /// Clients cut the instructions off after 2,048 characters, so what an assistant must know to work on a
+    /// project has to sit in that first part, not in the detail after it.
+    #[test]
+    fn project_work_guidance_fits_in_the_part_clients_keep() {
+        let seen: String = INSTRUCTIONS.chars().take(2048).collect();
+        for word in [
+            "open_project",
+            "whats_next",
+            "claim_task",
+            "parent_id",
+            "blocked_by",
+            "Titles are the status",
+            "revert",
+            "namespace",
+        ] {
+            assert!(seen.contains(word), "{word} is past the first 2048 characters");
+        }
+        assert!(seen.contains("More detail:"), "the core grew past the cut: shorten it");
     }
 
     async fn setup() -> Option<(Pg, Uuid, Uuid)> {
