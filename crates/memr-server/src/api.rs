@@ -700,7 +700,8 @@ async fn tree(St(s): St<State>, h: HeaderMap, Path(root): Path<String>) -> Res {
         let rank = |n: &Value| {
             if n["kind"] != "todo" {
                 0
-            } else if n["status"] == "open" || n["status"] == "in_progress" || n["status"].is_null() {
+            } else if n["status"] == "open" || n["status"] == "in_progress" || n["status"].is_null()
+            {
                 1
             } else {
                 2

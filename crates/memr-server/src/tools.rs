@@ -333,7 +333,8 @@ impl Ctx<'_> {
         let mut rows = self.q("select to_jsonb(e) from (select id, type, title, data, importance from public.entry where namespace_id = $1 and parent_id = $2 and kind = 'note' and deleted = false order by id) e", &[&ns, &id]).await?;
         let closed = |r: &Value| {
             (r["type"] == "todo"
-                && !["open", "in_progress"].contains(&txt(&or(&r["data"]["status"], json!("open"))))) as u8
+                && !["open", "in_progress"]
+                    .contains(&txt(&or(&r["data"]["status"], json!("open"))))) as u8
         };
         rows.sort_by(|x, y| {
             closed(x)
@@ -1243,7 +1244,13 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     });
     if todos.iter().any(|t| t["status"] == "in_progress") {
         // Hosted puts it before ready; the key order of the answer is not part of the contract.
-        out["in_progress"] = json!(todos.iter().filter(|t| t["status"] == "in_progress").map(task_row).collect::<Vec<_>>());
+        out["in_progress"] = json!(
+            todos
+                .iter()
+                .filter(|t| t["status"] == "in_progress")
+                .map(task_row)
+                .collect::<Vec<_>>()
+        );
     }
     if !role("scratch").is_empty() {
         out["scratch"] = json!(tail_of(role("scratch")));
@@ -1264,7 +1271,6 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     Ok(out)
 }
-
 
 async fn claim_task(cx: &mut Ctx<'_>, a: &Value) -> R {
     if !cx.plan_allows("todo").await? {
@@ -1391,17 +1397,19 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         out["overdue"] = json!(first(&overdue));
     }
     if !taken.is_empty() {
-        out["in_progress"] = json!(taken
-            .iter()
-            .take(limit)
-            .map(|r| {
-                let mut o = task_row(r);
-                if r["claimed"]["stale"] == true {
-                    o["stale"] = json!(true);
-                }
-                o
-            })
-            .collect::<Vec<_>>());
+        out["in_progress"] = json!(
+            taken
+                .iter()
+                .take(limit)
+                .map(|r| {
+                    let mut o = task_row(r);
+                    if r["claimed"]["stale"] == true {
+                        o["stale"] = json!(true);
+                    }
+                    o
+                })
+                .collect::<Vec<_>>()
+        );
     }
     out["due_soon"] = json!(first(&soon));
     out["ready_now"] = json!(first(&ready));
