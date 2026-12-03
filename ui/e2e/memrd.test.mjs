@@ -124,6 +124,34 @@ test("memrd · any name can be an assignee, and it becomes a filter chip (none i
   assert.equal(found.find((n) => n.name === `${tag} For Pat`)?.assignee, "pat");
 });
 
+test("memrd · a claimed to-do shows who holds it, a stale claim says so, and Release hands it back", { skip }, async () => {
+  const send = async (method, path, body) => { const r = await fetch(`${base}/api/${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const out = await r.json(); assert.ok(r.ok, `${path}: ${JSON.stringify(out)}`); return out; };
+  const live = await send("POST", "entities", { kind: "todo", name: `${tag} Live claim` });
+  const dead = await send("POST", "entities", { kind: "todo", name: `${tag} Dead claim` });
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString().replace(/\.\d+Z$/, "Z");
+  await send("PATCH", `entities/${live.id}`, { meta: { status: "in_progress", claimed_by: "claude-1", claimed_at: ago(1) } });
+  await send("PATCH", `entities/${dead.id}`, { meta: { status: "in_progress", claimed_by: "claude-2", claimed_at: ago(9) } });
+  const found = await (await fetch(`${base}/api/notes?kind=todo&status=in_progress`)).json();
+  assert.equal(found.find((n) => n.id === live.id)?.claimed?.stale, false);
+  assert.equal(found.find((n) => n.id === dead.id)?.claimed?.stale, true, "9 hours without a renewal is stale");
+  const page = await open(DESKTOP);
+  page.on("dialog", (d) => void d.accept());
+  await page.locator("#tasks").getByText(`${tag} Live claim`).waitFor({ timeout: 8000 });
+  const group = await text(page, "#tasks");
+  assert.match(group, /in progress/i);
+  assert.match(group, /claude-1/);
+  assert.match(group, /claude-2/);
+  assert.match(group, /probably stopped/, "the dead claim is flagged");
+  await page.locator(`#tasks [data-release="${dead.id}"]`).click();
+  await page.locator(`#tasks [data-release="${dead.id}"]`).waitFor({ state: "detached", timeout: 8000 });
+  const after = await (await fetch(`${base}/api/notes?kind=todo`)).json();
+  const back = after.find((n) => n.id === dead.id);
+  assert.equal(back.status, "open");
+  assert.equal(back.meta.claimed_by, undefined, "the claim went with the release");
+  assert.equal(after.find((n) => n.id === live.id)?.status, "in_progress", "the live one was not touched");
+  assert.deepEqual(page.errors, []);
+});
+
 for (const device of [DESKTOP, PHONE]) {
   test(`memrd · ${device.name} · the Timeline opens the graph, starts at the first event and Tasks leads back`, { skip }, async () => {
     const page = await open(device);

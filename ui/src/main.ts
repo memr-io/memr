@@ -1,7 +1,7 @@
 import "./style.css";
 
 import { bounds } from "./dates.js";
-import { api, ApiError, NOTE_KINDS, type FindHit, type Backlink, type NoteRow, type TaskRow, type EntityDetail, type EntitySummary, type EventDetail, type EventSummary, type Manifest, type Change, type LiveState } from "./api.js";
+import { api, ApiError, NOTE_KINDS, withStatus, type FindHit, type Backlink, type NoteRow, type TaskRow, type EntityDetail, type EntitySummary, type EventDetail, type EventSummary, type Manifest, type Change, type LiveState } from "./api.js";
 import { caps, ext, type AppHandle } from "./host.js";
 import { Feed, type FeedKind } from "./feed.js";
 import { LifeGraph } from "./graph.js";
@@ -12,7 +12,7 @@ import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
 import { SHOWN_ROLES, type ShownRole } from "./projects.js";
-import { analyseTodos, deriveNotes, kindSwitchHtml, loadNotesData, renderNotes, whoTag, type NotesSpec } from "./notes-view.js";
+import { ago, analyseTodos, deriveNotes, kindSwitchHtml, loadNotesData, renderNotes, whoTag, type NotesSpec } from "./notes-view.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
 import { TimeoutError, withTimeout } from "./net.js";
@@ -668,10 +668,11 @@ function eventTasksHtml(e: EventDetail): string {
       <input type="checkbox" data-task-toggle="${escapeHtml(t.id)}" data-event-id="${escapeHtml(e.id)}" aria-label="Done"${done ? " checked" : ""}>
       <div class="note-body"><div class="note-line"><button type="button" class="note-title" data-entity="${escapeHtml(t.id)}">${escapeHtml(plain(t.name))}</button>
       ${t.status === "expired" ? '<span class="expired-tag" title="The event has passed and this was never finished">expired</span>' : ""}
+      ${t.status === "in_progress" && t.claimed ? `<span class="claim-tag${t.claimed.stale ? " stale" : ""}">${escapeHtml(t.claimed.by || "someone")} · ${escapeHtml(ago(t.claimed.at))}</span>` : ""}
       ${t.assignee ? whoTag(t.assignee, escapeHtml) : ""}
       ${t.due ? `<span class="due">due ${escapeHtml(t.due)}</span>` : ""}</div></div></li>`;
   };
-  return `<h3>Tasks${tasks.length ? ` <span class="count">${tasks.filter((t) => t.status === "open" || t.status === "expired").length} open</span>` : ""}</h3>
+  return `<h3>Tasks${tasks.length ? ` <span class="count">${tasks.filter((t) => t.status === "open" || t.status === "in_progress" || t.status === "expired").length} open</span>` : ""}</h3>
     ${expired.length ? `<div class="notice">${expired.length === 1 ? "1 task was" : `${expired.length} tasks were`} never finished and this event has passed. Mark each done, or archive or delete it from Tasks.</div>` : ""}
     ${tasks.length ? `<ul class="rows notes">${tasks.map(row).join("")}</ul>` : '<p class="meta">No tasks yet.</p>'}
     <form class="note-add event-task-add" data-event-task-add="${escapeHtml(e.id)}">
@@ -738,10 +739,10 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
   const events = visibleEvents(en.events);
   const isNote = !["person", "place", "org"].includes(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string };
-  const noteBar = !isNote ? "" : `${en.kind === "todo" ? `<button type="button" data-todo-toggle="${escapeHtml(en.id)}">${meta.status === "open" || !meta.status ? "Mark done" : "Reopen"}</button>` : ""}
+  const noteBar = !isNote ? "" : `${en.kind === "todo" ? `<button type="button" data-todo-toggle="${escapeHtml(en.id)}">${meta.status === "open" || !meta.status || meta.status === "in_progress" ? "Mark done" : "Reopen"}</button>${meta.status === "in_progress" ? ` <button type="button" class="secondary" data-release="${escapeHtml(en.id)}" data-stale="${(en as { claimed?: { stale?: boolean } }).claimed?.stale ? "1" : ""}">Release</button>` : ""}` : ""}
     <button type="button" class="secondary danger" data-delete-entity="${escapeHtml(en.id)}">Delete</button>`;
   const todoRef = (b: { id: string; name: string; status: string }) =>
-    `<li><button type="button" class="link${b.status === "open" ? "" : " struck"}" data-entity="${escapeHtml(b.id)}">${escapeHtml(plain(b.name))}</button>${b.status === "open" ? "" : ` <span class="hint">${escapeHtml(b.status)}</span>`}</li>`;
+    `<li><button type="button" class="link${b.status === "open" || b.status === "in_progress" ? "" : " struck"}" data-entity="${escapeHtml(b.id)}">${escapeHtml(plain(b.name))}</button>${b.status === "open" || b.status === "in_progress" ? "" : ` <span class="hint">${escapeHtml(b.status)}</span>`}</li>`;
   const stepList = (ids: string[]) => `<ol class="chain">${ids.sort((a, b) => (chain!.level.get(a)! - chain!.level.get(b)!) || chain!.name(a).localeCompare(chain!.name(b)))
     .map((cid) => `<li><span class="step">step ${chain!.level.get(cid)! + 1}</span><button type="button" class="note-title" data-entity="${escapeHtml(cid)}">${escapeHtml(plain(chain!.name(cid)))}</button></li>`).join("")}</ol>`;
   const chainHtml = () => {
@@ -759,7 +760,7 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
     ${en.blocks?.length ? `<h3>Blocking</h3><ul class="links">${en.blocks.map(todoRef).join("")}</ul>` : ""}`;
   const tagChips = (meta.tags ?? []).map((t) => `<span class="chip quiet">${escapeHtml(t)}</span>`).join(" ");
   const noteInfo = isNote
-    ? `<p class="meta">${[en.kind === "todo" ? (meta.status === "archived" ? "Archived" : meta.status === "done" ? "Done" : en.expired ? "Expired" : "Open") : "", (meta as { assignee?: string }).assignee ? `for ${cap((meta as { assignee?: string }).assignee!)}` : "", (en.due_effective ?? meta.due) ? `due ${en.due_effective ?? meta.due}` : ""].filter(Boolean).map(escapeHtml).join(" · ")} ${tagChips}</p>`
+    ? `<p class="meta">${[en.kind === "todo" ? (meta.status === "archived" ? "Archived" : meta.status === "done" ? "Done" : meta.status === "in_progress" ? `In progress${(meta as { claimed_by?: string }).claimed_by ? ` with ${(meta as { claimed_by?: string }).claimed_by}` : ""}${(meta as { claimed_at?: string }).claimed_at ? ` for ${ago((meta as { claimed_at?: string }).claimed_at!)}` : ""}` : en.expired ? "Expired" : "Open") : "", (meta as { assignee?: string }).assignee ? `for ${cap((meta as { assignee?: string }).assignee!)}` : "", (en.due_effective ?? meta.due) ? `due ${en.due_effective ?? meta.due}` : ""].filter(Boolean).map(escapeHtml).join(" · ")} ${tagChips}</p>`
     : tagChips ? `<p class="meta">${tagChips}</p>` : "";
   return `
     <p class="eyebrow"><span class="chip quiet">${escapeHtml(en.subkind ? `${en.kind} · ${en.subkind}` : en.kind)}</span>${(en as { private?: boolean }).private ? ' <span class="chip quiet">private</span>' : ""}</p>
@@ -830,9 +831,22 @@ async function addRole(role: ShownRole) {
 async function setTodoStatus(id: string, done: boolean, from: "list" | "entity") {
   try {
     const meta = notesRows.get(id)?.meta ?? ((currentEntity?.id === id ? currentEntity.meta : (await api.entity(id)).meta) as Record<string, unknown>);
-    await api.editEntity(id, { meta: { ...meta, status: done ? "done" : "open" } });
+    await api.editEntity(id, { meta: withStatus(meta, done ? "done" : "open") });
     status(done ? "Done" : "Reopened");
     if (from === "list") await reloadMain(); else await showEntity(id);
+  } catch (err) {
+    status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
+  }
+}
+
+/** Hand an in-progress to-do back (status open). A live claim asks first: the assistant may well be working on it. */
+async function releaseTodo(id: string, stale: boolean) {
+  if (!stale && !confirm("An assistant took this recently and may still be working on it. Release it anyway?")) return;
+  try {
+    const meta = notesRows.get(id)?.meta ?? ((currentEntity?.id === id ? currentEntity.meta : (await api.entity(id)).meta) as Record<string, unknown>);
+    await api.editEntity(id, { meta: withStatus(meta, "open") });
+    status("Released");
+    if (currentEntity?.id === id) await showEntity(id); else await reloadMain();
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
   }
@@ -842,7 +856,7 @@ async function setTodoStatus(id: string, done: boolean, from: "list" | "entity")
 async function setEventTask(id: string, eventId: string, done: boolean) {
   try {
     const meta = (await api.entity(id)).meta as Record<string, unknown>;
-    await api.editEntity(id, { meta: { ...meta, status: done ? "done" : "open" } });
+    await api.editEntity(id, { meta: withStatus(meta, done ? "done" : "open") });
     status(done ? "Done" : "Reopened");
     await showEvent(eventId, false);
   } catch (err) {
@@ -855,7 +869,7 @@ async function decideExpired(id: string, act: "done" | "archive" | "delete") {
   if (act === "delete") { await deleteEntity(id); return; }
   try {
     const meta = notesRows.get(id)?.meta ?? ((await api.entity(id)).meta as Record<string, unknown>);
-    await api.editEntity(id, { meta: { ...meta, status: act === "done" ? "done" : "archived" } });
+    await api.editEntity(id, { meta: withStatus(meta, act === "done" ? "done" : "archived") });
     status(act === "done" ? "Done" : "Archived");
     await reloadMain();
   } catch (err) {
@@ -1328,7 +1342,8 @@ function wire() {
     else if (d.notesKind) void notesGo({ kind: d.notesKind });
     else if (d.projectBack !== undefined) void go({ kind: "project", projectId: null }, { closePanel: false });
     else if (d.addRole) void addRole(d.addRole as ShownRole);
-    else if (d.todoToggle) void setTodoStatus(d.todoToggle, ((currentEntity?.meta as { status?: string } | undefined)?.status ?? "open") === "open", "entity");
+    else if (d.todoToggle) void setTodoStatus(d.todoToggle, ["open", "in_progress"].includes(((currentEntity?.meta as { status?: string } | undefined)?.status ?? "open")), "entity");
+    else if (d.release) void releaseTodo(d.release, d.stale === "1");
     else if (d.deleteEntity) void deleteEntity(d.deleteEntity);
     else if (d.expiredAct) void decideExpired(d.id!, d.expiredAct as "done" | "archive" | "delete");
   });

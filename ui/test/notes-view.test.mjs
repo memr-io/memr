@@ -131,3 +131,34 @@ test("a plan lookup that answers after the page went out is reported once, and n
   await sleep(50);
   assert.equal(late, 0);
 });
+
+// -- claims -----------------------------------------------------------------------------------
+
+test("an in-progress to-do sits in its own group, not among the ready ones, and still holds up what waits on it", () => {
+  const rows = [
+    row("a", "Taken", { status: "in_progress", claimed: { by: "claude-1", at: "2026-11-28T08:00:00Z" } }),
+    row("b", "Free"),
+    row("c", "Waits", { blocked_by: [{ id: "a", name: "Taken" }] }),
+  ];
+  const graph = { nodes: [{ id: "a", name: "Taken", status: "in_progress" }, { id: "b", name: "Free", status: "open" }, { id: "c", name: "Waits", status: "open" }], edges: [{ from: "c", to: "a" }] };
+  const v = derive(data({ rows, graph }));
+  assert.deepEqual(v.body.taken.map((r) => r.id), ["a"]);
+  assert.deepEqual(v.body.ready.map((r) => r.id), ["b"]);
+  assert.deepEqual(v.body.waiting.map((r) => r.id), ["c"]);
+  assert.equal(v.unlocks.get("a"), 1, "taken work still unlocks what waits on it");
+  const html = nv.renderNotes(v, spec(), { noteKinds: NOTE_KINDS });
+  assert.match(html, /In progress <span class="count">1/);
+  assert.match(html, /claude-1/);
+  assert.match(html, /data-release="a"/);
+});
+
+test("a claim nobody renewed is flagged stale, with how long it has been quiet", () => {
+  const now = Date.parse("2026-11-28T20:00:00Z");
+  const live = nv.claimHtml({ by: "claude-1", at: "2026-11-28T18:00:00Z", stale: false }, "t", now);
+  assert.match(live, /claude-1 · 2 h/);
+  assert.doesNotMatch(live, /claim-tag stale|probably stopped/);
+  const dead = nv.claimHtml({ by: "claude-2", at: "2026-11-28T08:00:00Z", seen: "2026-11-28T09:00:00Z", stale: true }, "t", now);
+  assert.match(dead, /claim-tag stale/);
+  assert.match(dead, /No sign of life for 11 h/);
+  assert.match(dead, /data-stale="1"/);
+});

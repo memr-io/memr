@@ -10,7 +10,7 @@ import { ApiError } from "./api.js";
 import { pictureHtml } from "./picture.js";
 import { caps } from "./host.js";
 import { withTimeout } from "./net.js";
-import type { EntityDetail, Limits, NoteRow, PageTree, TodoGraph, TreeNode } from "./api.js";
+import type { Claim, EntityDetail, Limits, NoteRow, PageTree, TodoGraph, TreeNode } from "./api.js";
 
 /** What a page needs to know about where it is. A subset of Nav plus the two facts about the build. */
 export interface NotesSpec {
@@ -86,10 +86,10 @@ export async function loadNotesData(api: NotesApi, spec: NotesSpec, onLateLimits
     ? api.entity(spec.projectId).catch((e) => { if (e instanceof ApiError && e.status === 404) return "gone" as const; throw e; })
     : Promise.resolve(null);
   const [rows, graph, limits, openTodos, scope, tree] = await Promise.all([
-    api.notes(spec.kind, isTodo ? (spec.todoView === "done" ? "done,archived" : "open,expired") : undefined),
+    api.notes(spec.kind, isTodo ? (spec.todoView === "done" ? "done,archived" : "open,in_progress,expired") : undefined),
     isTodo ? soft(api.todoGraph(), null as TodoGraph | null) : Promise.resolve(null),
     soft(limitsP, lastLimits, Math.min(1500, SOFT_MS)),
-    isProject && spec.hosted ? soft(api.notes("todo", "open"), [] as NoteRow[]) : Promise.resolve([] as NoteRow[]),
+    isProject && spec.hosted ? soft(api.notes("todo", "open,in_progress"), [] as NoteRow[]) : Promise.resolve([] as NoteRow[]),
     scopeP,
     // The project page's place in the hierarchy: the pages above it (for the trail) and everything nested below it.
     spec.projectId ? soft(api.tree(spec.projectId), null as PageTree | null) : Promise.resolve(null as PageTree | null),
@@ -110,7 +110,7 @@ export async function loadNotesData(api: NotesApi, spec: NotesSpec, onLateLimits
 
 /** Who waits on whom among the open to-dos: each one's step (0 can start now), and everything above or below it. */
 export function analyseTodos(g: TodoGraph) {
-  const open = new Set(g.nodes.filter((n) => n.status === "open").map((n) => n.id));
+  const open = new Set(g.nodes.filter((n) => n.status === "open" || n.status === "in_progress").map((n) => n.id));
   const needs = new Map<string, string[]>();
   const unlocks = new Map<string, string[]>();
   for (const e of g.edges) {
@@ -156,7 +156,7 @@ export type NotesBody =
   | { type: "tree"; nodes: TreeNode[] }
   | { type: "empty"; text: string }
   | { type: "plan"; steps: { n: number; rows: NoteRow[] }[] }
-  | { type: "open"; ready: NoteRow[]; waiting: NoteRow[] }
+  | { type: "open"; taken: NoteRow[]; ready: NoteRow[]; waiting: NoteRow[] }
   | { type: "projects"; nodes: ProjectNode[] }
   | { type: "list"; rows: NoteRow[] };
 
@@ -219,8 +219,10 @@ export function deriveNotes(data: NotesData, spec: NotesSpec, today: string, not
     // Ready work first (most unlocking first, then due date); waiting work follows in dependency order.
     body = {
       type: "open",
-      ready: visible.filter((r) => !r.blocked_by?.length).sort((a, b) => byDue(a, b) || unlocksOf(b) - unlocksOf(a) || byName(a, b)),
-      waiting: visible.filter((r) => r.blocked_by?.length).sort((a, b) => stepOf(a) - stepOf(b) || byDue(a, b) || byName(a, b)),
+      // Taken work comes first: someone is on it, nobody else should start it.
+      taken: visible.filter((r) => r.status === "in_progress").sort((a, b) => byName(a, b)),
+      ready: visible.filter((r) => r.status !== "in_progress" && !r.blocked_by?.length).sort((a, b) => byDue(a, b) || unlocksOf(b) - unlocksOf(a) || byName(a, b)),
+      waiting: visible.filter((r) => r.status !== "in_progress" && r.blocked_by?.length).sort((a, b) => stepOf(a) - stepOf(b) || byDue(a, b) || byName(a, b)),
     };
   } else if (isProject && spec.hosted) body = { type: "projects", nodes: nestProjects(visible.map((r) => ({ id: r.id, name: r.name, snippet: r.snippet, project: r.project })), openTodos.map((t) => t.project?.id)) };
   else body = { type: "list", rows: visible };
@@ -241,6 +243,21 @@ export interface RenderDeps {
   noteKinds: [string, string][];
 }
 
+/** "just now", "12 min", "3 h", "2 d": how long ago an ISO time was. */
+export function ago(iso: string, now = Date.now()): string {
+  const ms = now - Date.parse(iso);
+  if (!(ms >= 0)) return "just now";
+  const m = Math.floor(ms / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
+}
+
+/** Who holds an in-progress to-do and since when, and a way to hand it back. A claim nobody renewed for 6 hours is flagged: the assistant probably died. */
+export function claimHtml(c: Claim, id: string, now = Date.now()): string {
+  const quiet = ago(c.seen ?? c.at, now);
+  return `<div class="note-wait claim${c.stale ? " stale" : ""}"><span class="claim-line"><span class="claim-tag${c.stale ? " stale" : ""}" title="${escapeHtml(`Taken ${c.at}`)}">${escapeHtml(c.by || "someone")} · ${escapeHtml(ago(c.at, now))}</span>${c.stale ? `<span class="claim-warn">No sign of life for ${escapeHtml(quiet)}: it probably stopped.</span>` : ""}
+    <button type="button" class="decide-btn" data-release="${escapeHtml(id)}" data-stale="${c.stale ? "1" : ""}">Release</button></span></div>`;
+}
+
 const rowHtml = (r: NoteRow, v: NotesView, spec: NotesSpec): string => {
   const { isTodo, isProject, scope, today } = v;
   const whoOf = (x: NoteRow) => (x.assignee ?? "").toLowerCase();
@@ -254,6 +271,7 @@ const rowHtml = (r: NoteRow, v: NotesView, spec: NotesSpec): string => {
   const shown = blockers.slice(0, 2).map((b) => `<button type="button" class="note-ref" data-entity="${escapeHtml(b.id)}">${escapeHtml(plain(b.name))}</button>`).join("");
   const more = blockers.length > 2 ? `<span class="note-more">and ${blockers.length - 2} more</span>` : "";
   const project = r.project && !scope ? `<button type="button" class="note-project" data-${r.project.kind === "event" ? "event" : "entity"}="${escapeHtml(r.project.id)}">${escapeHtml(plain(r.project.name))}</button>` : "";
+  const claim = r.status === "in_progress" && r.claimed ? claimHtml(r.claimed, r.id) : "";
   const decide = r.status === "expired"
     ? `<div class="note-wait decide"><span class="note-wait-label">Event passed</span>
           <button type="button" class="decide-btn" data-expired-act="done" data-id="${escapeHtml(r.id)}">Done</button>
@@ -263,6 +281,7 @@ const rowHtml = (r: NoteRow, v: NotesView, spec: NotesSpec): string => {
       ${isTodo ? `<input type="checkbox" data-note-toggle="${escapeHtml(r.id)}" aria-label="Done"${done ? " checked" : ""}>` : ""}
       <div class="note-body">
         <div class="note-line"><button type="button" class="note-title" data-entity="${escapeHtml(r.id)}">${escapeHtml(plain(r.name))}</button>${project}${r.status === "expired" ? '<span class="expired-tag">expired</span>' : ""}${who}${due}${unlocks ? `<span class="unlocks" title="Waiting on this, directly or further down the chain">unlocks ${unlocks}</span>` : ""}</div>
+        ${claim}
         ${decide}
         ${blockers.length ? `<div class="note-wait"><span class="note-wait-label">Waiting on</span>${shown}${more}</div>` : ""}
         ${isProject && spec.hosted ? `<div class="note-sub">${v.openCount.get(r.id) ? `${v.openCount.get(r.id)} open to-do${v.openCount.get(r.id) === 1 ? "" : "s"}` : "No open to-dos"}</div>` : ""}
@@ -283,7 +302,8 @@ const bodyHtml = (v: NotesView, spec: NotesSpec): string => {
     content = `<p class="meta">Work through the steps in order. Everything within a step can happen at the same time.</p>
       ${b.steps.map(({ n, rows }) => `<h3 class="note-group">Step ${n + 1} <span class="hint">${n === 0 ? "can start now" : `after step ${n}`}</span></h3>${list(rows)}`).join("")}`;
   } else if (b.type === "open") {
-    content = `${b.ready.length ? `<h3 class="note-group">Ready to start <span class="count">${b.ready.length}</span></h3>${list(b.ready)}` : ""}
+    content = `${b.taken.length ? `<h3 class="note-group">In progress <span class="count">${b.taken.length}</span></h3>${list(b.taken)}` : ""}
+      ${b.ready.length ? `<h3 class="note-group">Ready to start <span class="count">${b.ready.length}</span></h3>${list(b.ready)}` : ""}
       ${b.waiting.length ? `<h3 class="note-group">Waiting on others <span class="count">${b.waiting.length}</span></h3>${list(b.waiting)}` : ""}`;
   } else if (b.type === "projects") content = projectListHtml(b.nodes);
   else content = list(b.rows);
@@ -374,7 +394,7 @@ function projectListHtml(nodes: ProjectNode[]): string {
 
 /** A project's Tree view: every page and to-do nested under it, at any depth, each page with a count of its open to-dos. */
 function treeHtml(children: TreeNode[], today: string, treeShowDone: boolean): string {
-  const isDone = (n: TreeNode) => n.kind === "todo" && n.status !== "open";
+  const isDone = (n: TreeNode) => n.kind === "todo" && n.status !== "open" && n.status !== "in_progress";
   const openIn = (n: TreeNode): number => n.children.reduce((sum, c) => sum + openIn(c), n.kind === "todo" && !isDone(n) ? 1 : 0);
   // A finished to-do hides unless asked for, but never while something open sits under it.
   const shows = (n: TreeNode): boolean => treeShowDone || !isDone(n) || n.children.some(shows);

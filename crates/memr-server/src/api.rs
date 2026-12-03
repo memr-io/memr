@@ -366,7 +366,7 @@ async fn tasks_of(pg: &mut Pg, u: Uuid, ns: Uuid, parent: &str) -> Result<Vec<Va
     let got = rows(pg, u, "select to_jsonb(t) from public.list_notes($1, 'todo', null, null, null, false, false, 100, $2) t", &[&ns, &parent]).await?;
     Ok(got
         .iter()
-        .map(|t| json!({"id": t["id"], "name": t["name"], "status": or(&t["status"], json!("open")), "due": or(&t["due"], Value::Null), "assignee": or(&t["assignee"], Value::Null)}))
+        .map(|t| json!({"id": t["id"], "name": t["name"], "status": or(&t["status"], json!("open")), "due": or(&t["due"], Value::Null), "assignee": or(&t["assignee"], Value::Null), "claimed": or(&t["claimed"], Value::Null)}))
         .collect())
 }
 
@@ -633,6 +633,7 @@ async fn notes(St(s): St<State>, h: HeaderMap, Query(q): Query<NotesQ>) -> Res {
         "status": if r["status"].is_null() { if q.kind == "todo" { json!("open") } else { Value::Null } } else { r["status"].clone() },
         "due": r["due"], "assignee": r["assignee"], "tags": r["tags"], "meta": meta_of(text(&r["id"])),
         "blocked_by": or(&r["blocked_by"], json!([])), "project": or(&r["parent"], Value::Null), "updated": r["updated"],
+        "claimed": or(&r["claimed"], Value::Null),
     })).collect::<Vec<_>>())))
 }
 
@@ -642,7 +643,7 @@ async fn todo_graph(St(s): St<State>, h: HeaderMap) -> Res {
     let links = rows(&mut pg, u, "select to_jsonb(l) from (select from_id, to_id from public.link where namespace_id = $1 and role = 'blocked_by' order by from_id) l", &[&ns]).await?;
     let nodes: Vec<Value> = todos.iter()
         .map(|t| json!({"id": t["id"], "name": t["title"], "status": or(&t["data"]["status"], json!("open")), "assignee": or(&t["data"]["assignee"], Value::Null), "due": or(&t["data"]["due"], Value::Null)}))
-        .filter(|n| n["status"] == "open" || n["status"] == "done")
+        .filter(|n| n["status"] == "open" || n["status"] == "in_progress" || n["status"] == "done")
         .collect();
     let known: Vec<&str> = nodes.iter().map(|n| text(&n["id"])).collect();
     let edges: Vec<Value> = links
@@ -699,7 +700,7 @@ async fn tree(St(s): St<State>, h: HeaderMap, Path(root): Path<String>) -> Res {
         let rank = |n: &Value| {
             if n["kind"] != "todo" {
                 0
-            } else if n["status"] == "open" || n["status"].is_null() {
+            } else if n["status"] == "open" || n["status"] == "in_progress" || n["status"].is_null() {
                 1
             } else {
                 2
@@ -742,7 +743,8 @@ async fn task_counts(St(s): St<State>, h: HeaderMap, Query(q): Query<CountsQ>) -
     if !ids.is_empty() {
         let got = rows(&mut pg, u, "select to_jsonb(e) from (select parent_id, data from public.entry where namespace_id = $1 and kind = 'note' and type = 'todo' and deleted = false and parent_id = any($2)) e", &[&ns, &ids]).await?;
         for r in got {
-            if or(&r["data"]["status"], json!("open")) != "open" {
+            let st = or(&r["data"]["status"], json!("open"));
+            if st != "open" && st != "in_progress" {
                 continue;
             }
             let c = out

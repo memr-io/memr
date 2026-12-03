@@ -49,7 +49,7 @@ export interface Backlink { id: string; kind: string; title: string }
 export interface TodoRef { id: string; name: string; status: string }
 type Wiki = { mentions: Record<string, { id: string; kind: string; title: string } | null>; backlinks: Backlink[] };
 /** A task inside an event: due with the event; "expired" once the event has passed and it is still open (hosted only). */
-export interface TaskRow { id: string; name: string; status: string; due: string | null; assignee?: string | null }
+export interface TaskRow { id: string; name: string; status: string; due: string | null; assignee?: string | null; claimed?: Claim | null }
 export type EventDetail = Omit<EventRecord, "links"> & { links: (Link & { name: string })[]; children: EventSummary[]; tasks?: TaskRow[]; effective?: { start: string | null; end: string | null; ongoing: boolean } } & Wiki;
 export type EntityDetail = EntityRecord & {
   events: EventSummary[]; blockers?: TodoRef[]; blocks?: TodoRef[];
@@ -109,6 +109,14 @@ export interface TreeNode {
 /** A page's place in the hierarchy: the pages above it (outermost first) and everything below it. */
 export interface PageTree { ancestors: { id: string; kind: string; name: string }[]; children: TreeNode[] }
 
+export interface Claim { by: string; at: string; seen?: string; stale?: boolean }
+
+/** A to-do's meta with a new status. Only an in-progress to-do carries a claim, so any other status drops it. */
+export function withStatus(meta: Record<string, unknown>, status: string): Record<string, unknown> {
+  const { claimed_by: _by, claimed_at: _at, claimed_seen: _seen, ...rest } = meta;
+  return status === "in_progress" ? { ...meta, status } : { ...rest, status };
+}
+
 export interface NoteRow {
   id: string;
   kind: string;
@@ -122,6 +130,8 @@ export interface NoteRow {
   meta: Record<string, unknown>;
   /** To-dos: the unfinished to-dos in the way (empty or missing when it can be started). */
   blocked_by?: { id: string; name: string }[];
+  /** An in-progress to-do: which assistant holds it, since when, and whether the claim lapsed (6 hours without a renewal). */
+  claimed?: Claim | null;
   /** To-dos: the project it belongs to, or the event it is a task of (kind "event"), if any. */
   project?: { id: string; name: string; kind?: string; start?: string | null; end?: string | null } | null;
   updated: string;

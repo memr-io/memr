@@ -2,7 +2,7 @@
 // person apply at once (the service records who made them and adds them to the
 // event's sources); there's no review step for your own changes.
 import { caps } from "./host.js";
-import { api, ApiError, type EntityDetail, type EntitySummary, type EventDetail, type EventInput } from "./api.js";
+import { api, ApiError, withStatus, type EntityDetail, type EntitySummary, type EventDetail, type EventInput } from "./api.js";
 import { laneOptions } from "./lanes.js";
 import { escapeHtml } from "./markdown.js";
 import { mountMdEditor } from "./mdeditor.js";
@@ -401,7 +401,7 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
   // To-dos can wait on other to-dos: offer the open ones, plus anything it already waits on.
   let blockerOptions: { id: string; name: string }[] = [];
   if (en.kind === "todo") {
-    const open = await api.notes("todo", "open").catch(() => []);
+    const open = await api.notes("todo", "open,in_progress").catch(() => []);
     const have = new Map((en.blockers ?? []).map((b) => [b.id, b.name]));
     blockerOptions = [...open.map((n) => ({ id: n.id, name: n.name })), ...[...have].filter(([id]) => !open.some((n) => n.id === id)).map(([id, name]) => ({ id, name }))]
       .filter((o) => o.id !== en.id).sort((a, b) => a.name.localeCompare(b.name));
@@ -409,7 +409,7 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
   // Hosted to-dos can belong to one project.
   const projectOptions = en.kind === "todo" ? await api.notes("project").catch(() => []) : [];
   // The names already used as assignees (nothing is built in): offered as suggestions, any other name is fine.
-  const assignees = en.kind === "todo" ? [...new Set((await api.notes("todo", "open,done,archived").catch(() => [])).map((r) => (r.assignee ?? "").toLowerCase()).filter(Boolean))].sort() : [];
+  const assignees = en.kind === "todo" ? [...new Set((await api.notes("todo", "open,in_progress,done,archived").catch(() => [])).map((r) => (r.assignee ?? "").toLowerCase()).filter(Boolean))].sort() : [];
   const projectNow = en.project?.id ?? "";
   if (projectNow && !projectOptions.some((p) => p.id === projectNow)) projectOptions.push({ id: projectNow, name: en.project!.name } as never);
   ctx.openPanel(`
@@ -420,7 +420,7 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
         <input name="subkind" value="${escapeHtml(en.subkind ?? "")}"></label>`}
       <label>Tags <span class="hint">comma separated; searched like words, so "wife, spouse" or "kids" make a person easy to find</span><input name="tags" value="${escapeHtml((meta.tags ?? []).join(", "))}"></label>
       ${en.kind === "todo" ? `<div class="pair">
-        <label>Status <select name="status">${options([["open", "Open"], ["done", "Done"], ["archived", "Archived"]], meta.status ?? "open")}</select></label>
+        <label>Status <select name="status">${options([["open", "Open"], ...(meta.status === "in_progress" ? [["in_progress", "In progress"]] : []), ["done", "Done"], ["archived", "Archived"]] as [string, string][], meta.status ?? "open")}</select></label>
         <label>Due <input type="date" name="due" value="${escapeHtml(meta.due ?? "")}"></label></div>
       <label>Assignee <span class="hint">who does it: a name, or an assistant such as claude</span><input name="assignee" list="assignee-list" value="${escapeHtml(meta.assignee ?? "")}" autocomplete="off"><datalist id="assignee-list">${assignees.map((a) => `<option value="${escapeHtml(a)}">`).join("")}</datalist></label>
       ${`<label>Project <select name="project"><option value="">None</option>${projectOptions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === projectNow ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select></label>`}
@@ -486,7 +486,9 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
       const tags = text("tags").split(",").map((t) => t.trim()).filter(Boolean);
       if (tags.length) next.tags = tags; else delete next.tags;
       if (en.kind === "todo") {
-        next.status = text("status") || "open";
+        // Only an assistant's claim makes a to-do in progress: keep it (and who holds it) untouched, or drop it with any other status.
+        Object.assign(next, withStatus(next, text("status") || "open"));
+        if (next.status !== "in_progress") for (const k of ["claimed_by", "claimed_at", "claimed_seen"]) delete next[k];
         if (text("due")) next.due = text("due"); else delete next.due;
         if (text("assignee")) next.assignee = text("assignee").toLowerCase(); else delete next.assignee;
         draft.blocked_by = [...field<HTMLSelectElement>("blocked_by").selectedOptions].map((o) => o.value).sort();
