@@ -375,9 +375,15 @@ mod tests {
             "revert",
             "namespace",
         ] {
-            assert!(seen.contains(word), "{word} is past the first 2048 characters");
+            assert!(
+                seen.contains(word),
+                "{word} is past the first 2048 characters"
+            );
         }
-        assert!(seen.contains("More detail:"), "the core grew past the cut: shorten it");
+        assert!(
+            seen.contains("More detail:"),
+            "the core grew past the cut: shorten it"
+        );
     }
 
     async fn setup() -> Option<(Pg, Uuid, Uuid)> {
