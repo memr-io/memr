@@ -216,6 +216,8 @@ export interface Api {
   addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, unknown>; subkind?: string; parent_id?: string }): Promise<{ id: string }>;
   removeEntity(entityId: string): Promise<{ id: string }>;
   editEntity(entityId: string, changes: Partial<EntityRecord>): Promise<EntityDetail>;
+  /** Take a to-do for yourself. Atomic, like an assistant's claim_task: `claimed: false` says who holds it or why not. */
+  claimTodo(entityId: string, by: string): Promise<{ claimed: boolean; reason?: string; held_by?: string; blocked_by?: unknown }>;
 }
 
 /** The client for memrd's `/api` (same origin, signed in by the session cookie). */
@@ -256,6 +258,7 @@ export function createApi(): Api {
     addEntity: (e) => post("entities", e),
     removeEntity: (entityId) => send("DELETE", `entities/${id(entityId)}`, {}),
     editEntity: (entityId, changes) => send("PATCH", `entities/${id(entityId)}`, changes),
+    claimTodo: (entityId, by) => post(`entities/${id(entityId)}/claim`, { by }),
   };
 }
 

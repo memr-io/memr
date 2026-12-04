@@ -739,7 +739,7 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
   const events = visibleEvents(en.events);
   const isNote = !["person", "place", "org"].includes(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string };
-  const noteBar = !isNote ? "" : `${en.kind === "todo" ? `<button type="button" data-todo-toggle="${escapeHtml(en.id)}">${meta.status === "open" || !meta.status || meta.status === "in_progress" ? "Mark done" : "Reopen"}</button>${meta.status === "in_progress" ? ` <button type="button" class="secondary" data-release="${escapeHtml(en.id)}" data-stale="${(en as { claimed?: { stale?: boolean } }).claimed?.stale ? "1" : ""}">Release</button>` : ""}` : ""}
+  const noteBar = !isNote ? "" : `${en.kind === "todo" ? `<button type="button" data-todo-toggle="${escapeHtml(en.id)}">${meta.status === "open" || !meta.status || meta.status === "in_progress" ? "Mark done" : "Reopen"}</button>${meta.status === "open" || !meta.status ? ` <button type="button" class="secondary" data-claim="${escapeHtml(en.id)}">Claim</button>` : ""}${meta.status === "in_progress" ? ` <button type="button" class="secondary" data-release="${escapeHtml(en.id)}" data-stale="${(en as { claimed?: { stale?: boolean } }).claimed?.stale ? "1" : ""}">Release</button>` : ""}` : ""}
     <button type="button" class="secondary danger" data-delete-entity="${escapeHtml(en.id)}">Delete</button>`;
   const todoRef = (b: { id: string; name: string; status: string }) =>
     `<li><button type="button" class="link${b.status === "open" || b.status === "in_progress" ? "" : " struck"}" data-entity="${escapeHtml(b.id)}">${escapeHtml(plain(b.name))}</button>${b.status === "open" || b.status === "in_progress" ? "" : ` <span class="hint">${escapeHtml(b.status)}</span>`}</li>`;
@@ -846,7 +846,23 @@ async function releaseTodo(id: string, stale: boolean) {
     const meta = notesRows.get(id)?.meta ?? ((currentEntity?.id === id ? currentEntity.meta : (await api.entity(id)).meta) as Record<string, unknown>);
     await api.editEntity(id, { meta: withStatus(meta, "open") });
     status("Released");
-    if (currentEntity?.id === id) await showEntity(id); else await reloadMain();
+    await reloadMain();
+    if (currentEntity?.id === id) await showEntity(id);
+  } catch (err) {
+    status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
+  }
+}
+
+/** The person takes a to-do for themselves, the same atomic claim an assistant makes: if an assistant got there first, say so. */
+async function claimTodo(id: string) {
+  try {
+    const r = await api.claimTodo(id, "me");
+    if (r.claimed) status("Claimed: it shows as in progress with you");
+    else if (r.reason === "in_progress") status(`Already taken by ${r.held_by ?? "someone else"}`, true);
+    else if (r.reason === "blocked") status("Blocked: finish what it waits on first", true);
+    else status(`Not claimed: it is ${r.reason ?? "unavailable"}`, true);
+    await reloadMain();
+    if (currentEntity?.id === id) await showEntity(id);
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
   }
@@ -1343,6 +1359,7 @@ function wire() {
     else if (d.projectBack !== undefined) void go({ kind: "project", projectId: null }, { closePanel: false });
     else if (d.addRole) void addRole(d.addRole as ShownRole);
     else if (d.todoToggle) void setTodoStatus(d.todoToggle, ["open", "in_progress"].includes(((currentEntity?.meta as { status?: string } | undefined)?.status ?? "open")), "entity");
+    else if (d.claim) void claimTodo(d.claim);
     else if (d.release) void releaseTodo(d.release, d.stale === "1");
     else if (d.deleteEntity) void deleteEntity(d.deleteEntity);
     else if (d.expiredAct) void decideExpired(d.id!, d.expiredAct as "done" | "archive" | "delete");

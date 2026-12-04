@@ -152,6 +152,23 @@ test("memrd · a claimed to-do shows who holds it, a stale claim says so, and Re
   assert.deepEqual(page.errors, []);
 });
 
+test("memrd · Claim in a to-do's panel takes it atomically; a second claimer is told who holds it", { skip }, async () => {
+  const send = async (method, path, body) => { const r = await fetch(`${base}/api/${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { ok: r.ok, out: await r.json() }; };
+  const todo = (await send("POST", "entities", { kind: "todo", name: `${tag} To claim` })).out;
+  const page = await open(DESKTOP);
+  await page.locator("#tasks").getByText(`${tag} To claim`).first().click();
+  await page.locator(`[data-claim="${todo.id}"]`).click();
+  await page.locator(`[data-release="${todo.id}"]`).first().waitFor({ timeout: 8000 });
+  const mine = (await (await fetch(`${base}/api/notes?kind=todo&status=in_progress`)).json()).find((n) => n.id === todo.id);
+  assert.equal(mine?.status, "in_progress");
+  assert.equal(mine?.claimed?.by, "me");
+  const second = (await send("POST", `entities/${todo.id}/claim`, { by: "claude-9" })).out;
+  assert.equal(second.claimed, false);
+  assert.equal(second.reason, "in_progress");
+  assert.equal(second.held_by, "me");
+  assert.deepEqual(page.errors, []);
+});
+
 for (const device of [DESKTOP, PHONE]) {
   test(`memrd · ${device.name} · the Timeline opens the graph, starts at the first event and Tasks leads back`, { skip }, async () => {
     const page = await open(device);
