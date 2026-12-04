@@ -69,6 +69,7 @@ pub fn build(db: Db, services: Services, web: crate::WebOptions) -> (Router, Mcp
         .route("/api/pictures/{*path}", get(picture_file))
         .layer(axum::extract::DefaultBodyLimit::max(10 << 20))
         .merge(crate::web::routes(web))
+        .layer(axum::middleware::from_fn(crate::api::namespace_param))
         .with_state(state);
     (router, handle)
 }
@@ -200,7 +201,7 @@ async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
         }
         Err(e) => return fail(format!("the database is unavailable: {e}")),
     };
-    let p = match s.svc.tenancy.resolve(&mut pg, who).await {
+    let p = match s.svc.tenancy.resolve(&mut pg, who, None).await {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -212,6 +213,11 @@ async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
         writes: ent.writes,
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
+        resolver: Some(mcp::Resolver {
+            tenancy: s.svc.tenancy.as_ref(),
+            entitlements: s.svc.entitlements.as_ref(),
+            who,
+        }),
     };
     mcp::handle(&mut cx, req).await
 }
@@ -243,7 +249,12 @@ mod tests {
     struct Nobody;
     #[async_trait]
     impl Tenancy for Nobody {
-        async fn resolve(&self, _: &mut Pg, _: &Identity) -> Result<Principal, String> {
+        async fn resolve(
+            &self,
+            _: &mut Pg,
+            _: &Identity,
+            _: Option<uuid::Uuid>,
+        ) -> Result<Principal, String> {
             Err("no one".into())
         }
     }

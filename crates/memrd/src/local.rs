@@ -343,12 +343,25 @@ pub struct OwnerTenancy;
 
 #[async_trait]
 impl Tenancy for OwnerTenancy {
-    async fn resolve(&self, pg: &mut Pg, _: &Identity) -> Result<Principal, String> {
+    async fn resolve(
+        &self,
+        pg: &mut Pg,
+        _: &Identity,
+        namespace: Option<uuid::Uuid>,
+    ) -> Result<Principal, String> {
         match pg.owner().await {
-            Ok(Some((user, ns))) => Ok(Principal { user, ns }),
+            Ok(Some((user, ns))) => match namespace {
+                // One person, one namespace: naming any other is the same "not found" a non-member gets.
+                Some(x) if x != ns => Err(format!("not found: namespace {x}")),
+                _ => Ok(Principal { user, ns }),
+            },
             Ok(None) => Err("not set up yet: run `memrd init`".into()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn one_namespace(&self) -> bool {
+        true
     }
 }
 
