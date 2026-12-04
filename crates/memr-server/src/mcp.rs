@@ -1136,6 +1136,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, t) = call_tool(
