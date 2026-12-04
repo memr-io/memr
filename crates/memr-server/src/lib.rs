@@ -103,9 +103,25 @@ pub struct SetupDone {
 
 #[async_trait]
 pub trait Tenancy: Send + Sync {
-    /// The user and namespace for this identity; an `Err` is shown to the caller, so say what is wrong
-    /// ("not set up yet: run `memrd init`").
-    async fn resolve(&self, pg: &mut Pg, who: &Identity) -> Result<Principal, String>;
+    /// The user and namespace this identity acts in. `namespace` is the one the call names, or `None` for the identity's
+    /// default. An `Err` is shown to the caller, so say what is wrong ("not set up yet: run `memrd init`", or
+    /// "not found: namespace X" for one the identity may not use).
+    async fn resolve(
+        &self,
+        pg: &mut Pg,
+        who: &Identity,
+        namespace: Option<Uuid>,
+    ) -> Result<Principal, String>;
+
+    /// Every namespace this identity may name: what `whoami` lists. Defaults to the default one alone.
+    async fn offered(&self, pg: &mut Pg, who: &Identity) -> Result<Vec<Uuid>, String> {
+        Ok(vec![self.resolve(pg, who, None).await?.ns])
+    }
+
+    /// True for a deployment with exactly one namespace: `/api` routes then ignore a namespace they are asked for.
+    fn one_namespace(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]

@@ -207,6 +207,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: Some(&Fake),
+            resolver: None,
         };
         let added = call(&mut cx, "add", json!({"kind": "note", "name": format!("Doctor visit {tag}"), "detail": "annual checkup"})).await;
         let id = added["id"].as_str().unwrap().to_string();

@@ -89,6 +89,35 @@ async fn picture_url(
     Ok(Json(json!({"url": url})))
 }
 
+/// The header that names the namespace a `/api` call acts in (`?namespace=` is turned into it by [`namespace_param`]).
+pub(crate) const NAMESPACE_HEADER: &str = "x-memr-namespace";
+
+fn requested(h: &HeaderMap) -> Result<Option<Uuid>, ApiErr> {
+    let Some(v) = h.get(NAMESPACE_HEADER) else {
+        return Ok(None);
+    };
+    v.to_str()
+        .ok()
+        .and_then(|s| s.parse::<Uuid>().ok())
+        .map(Some)
+        .ok_or_else(|| ApiErr::one(StatusCode::BAD_REQUEST, "namespace must be a namespace id"))
+}
+
+/// Lets a call name its namespace as a `namespace` query parameter as well as in the header (the header wins).
+pub(crate) async fn namespace_param(
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !req.headers().contains_key(NAMESPACE_HEADER)
+        && let Some(q) = req.uri().query()
+        && let Some(v) = q.split('&').find_map(|kv| kv.strip_prefix("namespace="))
+        && let Ok(v) = axum::http::HeaderValue::from_str(v)
+    {
+        req.headers_mut().insert(NAMESPACE_HEADER, v);
+    }
+    next.run(req).await
+}
+
 /// Authenticate, open the database, and find out whose data this is.
 pub(crate) async fn who<'a>(
     s: &'a Shared,
@@ -105,12 +134,25 @@ pub(crate) async fn who<'a>(
         s.db.lock()
             .await
             .map_err(|e| ApiErr::one(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    // A deployment with one namespace ignores the one asked for; otherwise a namespace that is not the caller's is 404.
+    let wanted = if s.svc.tenancy.one_namespace() {
+        None
+    } else {
+        requested(h)?
+    };
     let p = s
         .svc
         .tenancy
-        .resolve(&mut pg, &identity)
+        .resolve(&mut pg, &identity, wanted)
         .await
-        .map_err(|e| ApiErr::one(StatusCode::SERVICE_UNAVAILABLE, e))?;
+        .map_err(|e| {
+            let status = if e.starts_with("not found:") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            ApiErr::one(status, e)
+        })?;
     Ok((pg, p.user, p.ns))
 }
 

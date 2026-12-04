@@ -25,6 +25,38 @@ pub struct Ctx<'a> {
     pub writes: bool,
     pub pictures: Option<&'a dyn crate::pictures::Pictures>,
     pub embedder: Option<&'a dyn crate::embedding::Embeds>,
+    /// How a call that names another namespace is resolved. `None`: the context's one namespace is all there is.
+    pub resolver: Option<Resolver<'a>>,
+}
+
+/// What a call needs to move to the namespace it names: who is asking, which namespaces they may use, and what the
+/// plan allows in each.
+#[derive(Clone, Copy)]
+pub struct Resolver<'a> {
+    pub tenancy: &'a dyn crate::Tenancy,
+    pub entitlements: &'a dyn crate::Entitlements,
+    pub who: &'a crate::Identity,
+}
+
+impl Ctx<'_> {
+    /// Act in the namespace a call names (`raw` is how the call spelled it). On failure nothing changes.
+    async fn enter(&mut self, raw: &str) -> Result<(), String> {
+        let not_found = || format!("not found: namespace {raw}");
+        let (Some(r), Ok(id)) = (self.resolver, raw.parse::<Uuid>()) else {
+            return Err(not_found());
+        };
+        if id == self.ns {
+            return Ok(());
+        }
+        let p = r
+            .tenancy
+            .resolve(self.pg, r.who, Some(id))
+            .await
+            .map_err(|e| e.replace(&id.to_string(), raw))?;
+        let ent = r.entitlements.entitlement(&p).await;
+        (self.user, self.ns, self.writes) = (p.user, p.ns, ent.writes);
+        Ok(())
+    }
 }
 
 /// The tool list, word for word as hosted lists it (names, descriptions, input schemas). `hosted-tools.json` is the
@@ -151,6 +183,18 @@ async fn paid_namespaces(cx: &mut Ctx<'_>) -> bool {
 async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
     let user = cx.user;
     let mut namespaces = cx.pg.my_namespaces(user).await.map_err(err)?;
+    // only what this deployment's Tenancy offers
+    if let Some(r) = cx.resolver {
+        let offered = r.tenancy.offered(cx.pg, r.who).await?;
+        if let Some(list) = namespaces.as_array_mut() {
+            list.retain(|g| {
+                g["id"]
+                    .as_str()
+                    .and_then(|s| s.parse::<Uuid>().ok())
+                    .is_some_and(|id| offered.contains(&id))
+            });
+        }
+    }
     for g in namespaces.as_array_mut().into_iter().flatten() {
         if let Some(id) = g["id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) {
             g["limits"] = cx.pg.namespace_limits(user, id).await.map_err(err)?;
@@ -177,9 +221,14 @@ async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
 /// The three interview scripts (hosted `registerGuide`): any namespace whose plan allows every kind gets one.
 async fn guide(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
     // A namespace that is not the person's has no limits: the same "no plan" answer hosted gives.
-    let limits = match s(a, "namespace").map(str::parse::<Uuid>) {
-        Some(Ok(x)) if x != cx.ns => Value::Null,
-        _ => cx.pg.namespace_limits(cx.user, cx.ns).await.map_err(err)?,
+    let entered = match s(a, "namespace") {
+        Some(x) => cx.enter(x).await.is_ok(),
+        None => true,
+    };
+    let limits = if entered {
+        cx.pg.namespace_limits(cx.user, cx.ns).await.map_err(err)?
+    } else {
+        Value::Null
     };
     let plan = limits["plan"].as_str().unwrap_or("none").to_string();
     let full = limits["allowed_kinds"]
@@ -258,13 +307,20 @@ fn ok_text(v: &Value) -> String {
     compact(v).to_string()
 }
 
+/// One tool call. A namespace it names applies to that call only: the context is back where it was afterwards.
 async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
-    // One person, one namespace: naming any other is the same "not found" a non-member gets on hosted.
+    let home = (cx.user, cx.ns, cx.writes);
+    let r = call_in(cx, name, a).await;
+    (cx.user, cx.ns, cx.writes) = home;
+    r
+}
+
+async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
+    // The call acts in the namespace it names (the guides handle theirs); a non-member gets "not found".
     if let Some(x) = s(a, "namespace")
         && !matches!(name, "start_project" | "plan_event" | "start_timeline")
-        && x.parse::<Uuid>().ok() != Some(cx.ns)
     {
-        return Err(format!("not found: namespace {x}"));
+        cx.enter(x).await?;
     }
     if matches!(name, "add" | "update" | "revert") && !cx.writes {
         return Err("read-only: this install's license has lapsed. Renew at memr.io; nothing has been hidden or deleted.".into());
@@ -426,6 +482,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let title = format!(
             "Zebra checkup {}",
@@ -493,6 +550,7 @@ mod tests {
             writes: true,
             pictures: Some(&store),
             embedder: None,
+            resolver: None,
         };
         // a 1x1 PNG
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -551,6 +609,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let (e, r) = call_tool(
             &mut bare,
@@ -579,6 +638,7 @@ mod tests {
             writes: false,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let (err, msg) = call_tool(&mut cx, "add", json!({"kind": "note", "name": "No"})).await;
         assert!(err && msg.as_str().unwrap().contains("read-only"));
@@ -598,6 +658,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, _) = call_tool(&mut cx, "lanes", json!({})).await;
@@ -784,6 +845,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (_, proj) = call_tool(
@@ -1074,6 +1136,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, t) = call_tool(
@@ -1205,6 +1268,7 @@ mod tests {
             writes: true,
             pictures: None,
             embedder: None,
+            resolver: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         // a project with a rules note: its rules come back with each write inside it
@@ -1376,5 +1440,146 @@ mod tests {
         )
         .await;
         assert!(!e && v["note"] == "nothing changed", "{v}");
+    }
+
+    /// Membership decides: the default is the person's own namespace; naming another works only for a member.
+    struct ByMembership(Uuid, Uuid);
+    #[async_trait::async_trait]
+    impl crate::Tenancy for ByMembership {
+        async fn resolve(
+            &self,
+            pg: &mut Pg,
+            _: &crate::Identity,
+            namespace: Option<Uuid>,
+        ) -> Result<crate::Principal, String> {
+            let (user, home) = (self.0, self.1);
+            let ns = namespace.unwrap_or(home);
+            let member = pg
+                .json_rows_service(
+                    "select to_jsonb(1) from public.namespace_members where namespace_id = $1 and user_id = $2",
+                    &[&ns, &user],
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            if member.is_empty() {
+                return Err(format!("not found: namespace {ns}"));
+            }
+            Ok(crate::Principal { user, ns })
+        }
+        async fn offered(&self, pg: &mut Pg, _: &crate::Identity) -> Result<Vec<Uuid>, String> {
+            let rows = pg
+                .json_rows_service(
+                    "select to_jsonb(namespace_id) from public.namespace_members where user_id = $1",
+                    &[&self.0],
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(rows
+                .iter()
+                .filter_map(|v| v.as_str()?.parse().ok())
+                .collect())
+        }
+    }
+
+    struct Writable;
+    #[async_trait::async_trait]
+    impl crate::Entitlements for Writable {
+        async fn entitlement(&self, _: &crate::Principal) -> crate::Entitlement {
+            crate::Entitlement {
+                plan: "personal".into(),
+                writes: true,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_naming_a_namespace_acts_there_and_a_non_member_is_refused() {
+        let Some((mut pg, user, home)) = setup().await else {
+            return;
+        };
+        let tag = Uuid::new_v4().simple().to_string();
+        let (other, stranger_ns) = (Uuid::new_v4(), Uuid::new_v4());
+        // one install, one person: the second namespace has a member, the third has none (as if someone else's)
+        for (id, name, member) in [(other, "Second", true), (stranger_ns, "Theirs", false)] {
+            pg.exec_service(
+                "insert into public.namespaces (id, name, kind, owner_user_id, plan, billing_owner, created_by) values ($1, $2, 'shared', $3, 'personal', $3, $3)",
+                &[&id, &name, &user],
+            )
+            .await
+            .unwrap();
+            if member {
+                pg.exec_service(
+                    "insert into public.namespace_members (namespace_id, user_id, role) values ($1, $2, 'owner')",
+                    &[&id, &user],
+                )
+                .await
+                .unwrap();
+            } else {
+                pg.exec_service(
+                    "delete from public.namespace_members where namespace_id = $1",
+                    &[&id],
+                )
+                .await
+                .unwrap();
+            }
+        }
+        let tenancy = ByMembership(user, home);
+        let who = crate::Identity::default();
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns: home,
+            writes: true,
+            pictures: None,
+            embedder: None,
+            resolver: Some(Resolver {
+                tenancy: &tenancy,
+                entitlements: &Writable,
+                who: &who,
+            }),
+        };
+        let title = format!("Elsewhere {}", &tag[..8]);
+        let (err, added) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": title, "namespace": other}),
+        )
+        .await;
+        assert!(!err, "{added}");
+        // the call after it, naming nothing, is back in the default namespace
+        let (_, here) = call_tool(&mut cx, "search", json!({"query": title})).await;
+        assert_eq!(here["results"].as_array().map(Vec::len), Some(0), "{here}");
+        let (_, there) = call_tool(
+            &mut cx,
+            "search",
+            json!({"query": title, "namespace": other}),
+        )
+        .await;
+        assert_eq!(there["results"][0]["id"], added["id"], "{there}");
+        // not a member: the answer a non-member always gets, in the caller's own spelling of the id
+        let shouted = stranger_ns.to_string().to_uppercase();
+        for name in ["search", "lanes"] {
+            let (err, msg) = call_tool(&mut cx, name, json!({"namespace": shouted})).await;
+            assert!(err, "{name}: {msg}");
+            assert_eq!(msg, format!("not found: namespace {shouted}"));
+        }
+        let (err, _) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": "No", "namespace": stranger_ns}),
+        )
+        .await;
+        assert!(err);
+        // whoami lists what Tenancy offers
+        let (_, who_am_i) = call_tool(&mut cx, "whoami", json!({})).await;
+        let ids: Vec<&str> = who_am_i["namespaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|g| g["id"].as_str())
+            .collect();
+        assert!(ids.contains(&other.to_string().as_str()), "{ids:?}");
+        assert!(ids.contains(&home.to_string().as_str()), "{ids:?}");
+        assert!(!ids.contains(&stranger_ns.to_string().as_str()), "{ids:?}");
     }
 }
