@@ -2,9 +2,10 @@
 # Build a fresh throwaway Postgres from the hosted migrations (unchanged) and run the self-hosted tests against it.
 #   db/test.sh           rebuild the database, then cargo test
 #   db/test.sh --keep    reuse the running one (faster while iterating; its data accumulates)
-# The database is a container named memr-selfhost-spike on localhost:54399. It is never your real Supabase stack.
+# The database is a container named memr-selfhost-spike on localhost:54399 (MEMR_DB_CONTAINER and MEMR_DB_PORT override both, to run beside another copy). It is never your real Supabase stack.
 set -euo pipefail
 cd "$(dirname "$0")"
+export MEMR_DB_CONTAINER=${MEMR_DB_CONTAINER:-memr-selfhost-spike} MEMR_DB_PORT=${MEMR_DB_PORT:-54399}; PORT=$MEMR_DB_PORT
 if [ "${1:-}" = "--keep" ]; then
   shift; ./spike.sh up >/dev/null
   # Migrations are not idempotent: only build the schema if this database does not have it yet.
@@ -16,13 +17,13 @@ else
 fi
 ./spike.sh psql -q -f - < check-image.sql 2>&1 | grep -v '^$'
 cd ..
-MEMR_TEST_PG="host=127.0.0.1 port=54399 user=postgres password=spike dbname=postgres" \
-MEMR_TEST_PG_APP="host=127.0.0.1 port=54399 user=memr_app password=spike-app dbname=postgres" cargo test "$@" 2>&1 | grep -E "^(test |running|error|warning: unused)|test result|panicked|FAILED" 
+MEMR_TEST_PG="host=127.0.0.1 port=$PORT user=postgres password=spike dbname=postgres" \
+MEMR_TEST_PG_APP="host=127.0.0.1 port=$PORT user=memr_app password=spike-app dbname=postgres" cargo test "$@" 2>&1 | grep -E "^(test |running|error|warning: unused)|test result|panicked|FAILED" 
 # The app in a browser against the real service and this database (skipped where the app's dependencies are not installed:
 # `npm ci` in ui, and a Chrome; CHROME_PATH names another binary).
 if [ -d ui/node_modules/playwright-core ]; then
   echo "== ui e2e against memrd"
-  (cd ui && MEMR_TEST_PG="host=127.0.0.1 port=54399 user=postgres password=spike dbname=postgres" \
-    MEMR_TEST_PG_APP="host=127.0.0.1 port=54399 user=memr_app password=spike-app dbname=postgres" \
+  (cd ui && MEMR_TEST_PG="host=127.0.0.1 port=$PORT user=postgres password=spike dbname=postgres" \
+    MEMR_TEST_PG_APP="host=127.0.0.1 port=$PORT user=memr_app password=spike-app dbname=postgres" \
     node --test --test-reporter=tap e2e/memrd.test.mjs 2>&1 | grep -E "^(not ok|ok)|^# (pass|fail|skipped)|error:")
 fi

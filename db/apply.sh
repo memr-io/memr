@@ -6,7 +6,7 @@
 #
 # Never touches anything but the container you name. Refuses supabase_* containers (your real dev stack).
 set -uo pipefail
-C=${1:-memr-selfhost-spike}
+C=${1:-${MEMR_DB_CONTAINER:-memr-selfhost-spike}}
 case "$C" in supabase_*) echo "refusing to touch $C (a real Supabase stack)"; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 psql() { docker exec -i "$C" psql -U postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
