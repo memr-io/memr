@@ -180,6 +180,15 @@ async fn paid_namespaces(cx: &mut Ctx<'_>) -> bool {
     false
 }
 
+/// The `email` claim of a verified token, if it has a non-empty one.
+fn claim_email(claims: &Value) -> Option<String> {
+    claims
+        .get("email")
+        .and_then(Value::as_str)
+        .filter(|e| !e.is_empty())
+        .map(str::to_string)
+}
+
 async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
     let user = cx.user;
     let mut namespaces = cx.pg.my_namespaces(user).await.map_err(err)?;
@@ -202,7 +211,12 @@ async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
     }
     let paid = paid_namespaces(cx).await;
     let first_run = cx.pg.entry_count(user).await.map_err(err)? == 0;
-    let email = cx.pg.owner_email().await.map_err(err)?;
+    // The person's address: from the verified token claims when the call has them (the standard `email` claim; absent
+    // there means absent in the answer), otherwise from the install's own lookup.
+    let email = match cx.pg.claims() {
+        Some(claims) => claim_email(claims).map(Value::from),
+        None => Some(json!(cx.pg.owner_email().await.map_err(err)?)),
+    };
     let mut out = serde_json::Map::new();
     if !paid {
         out.insert("no_plan".into(), json!(true));
@@ -212,7 +226,12 @@ async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
         out.insert("next_step".into(), json!("Nothing is saved yet. Offer to start their first project: call start_project and follow it."));
     }
     out.insert("product".into(), json!({"name": "memr.io", "pronounced": "mem'ry'oh (MEM'ree'oh): three syllables, like 'memory' with the middle 'o' dropped, said as one word"}));
-    out.insert("user".into(), json!({"id": user, "email": email}));
+    let mut person = serde_json::Map::new();
+    person.insert("id".into(), json!(user));
+    if let Some(email) = email {
+        person.insert("email".into(), email);
+    }
+    out.insert("user".into(), Value::Object(person));
     out.insert("connector_client_id".into(), Value::Null);
     out.insert("namespaces".into(), namespaces);
     Ok(json!({PRETTY: Value::Object(out)}))
@@ -468,6 +487,52 @@ mod tests {
             is_err,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+
+    #[test]
+    fn email_claim_is_read_when_present_and_non_empty() {
+        assert_eq!(
+            claim_email(&json!({"sub": "x", "email": "a@b.test"})).as_deref(),
+            Some("a@b.test")
+        );
+        assert_eq!(claim_email(&json!({"sub": "x"})), None);
+        assert_eq!(claim_email(&json!({"email": ""})), None);
+        assert_eq!(claim_email(&json!({"email": 5})), None);
+    }
+
+    #[tokio::test]
+    async fn whoami_email_comes_from_claims_else_the_install_lookup() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+            embedder: None,
+            resolver: None,
+        };
+        // claims with an email: that email is the answer, not the install's (the lookup is not consulted)
+        cx.pg.set_claims(Some(
+            json!({"sub": user, "role": "authenticated", "email": "claims@example.test"}),
+        ));
+        let (err, who) = call_tool(&mut cx, "whoami", json!({})).await;
+        assert!(!err, "{who}");
+        assert_eq!(who["user"]["email"], "claims@example.test");
+        assert_eq!(who["user"]["id"], json!(user));
+        // claims without one: no email in the answer, and no lookup that a schema without it would fail
+        cx.pg
+            .set_claims(Some(json!({"sub": user, "role": "authenticated"})));
+        let (err, who) = call_tool(&mut cx, "whoami", json!({})).await;
+        assert!(!err, "{who}");
+        assert!(who["user"].get("email").is_none(), "{who}");
+        // self-hosted: no claims, the install's own lookup answers, as before
+        cx.pg.set_claims(None);
+        let (err, who) = call_tool(&mut cx, "whoami", json!({})).await;
+        assert!(!err, "{who}");
+        assert_eq!(who["user"]["email"], "owner@selfhost.test");
     }
 
     #[tokio::test]
