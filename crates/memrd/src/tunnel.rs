@@ -262,14 +262,10 @@ fn fit(a: Value, body: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
-    use http_body_util::BodyExt;
     use memr_proto::license::{self, Claims};
-    use memr_relay::{InstallRecord, Installs, Options, Relay};
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    use tower::ServiceExt;
+    use memr_proto::tunnel::ServerFrame;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::WebSocketStream;
 
     #[test]
     fn backoff_grows_stays_under_the_cap_and_resets() {
@@ -295,30 +291,21 @@ mod tests {
         assert!(wait_after_bye("superseded") >= Duration::from_secs(300));
     }
 
-    struct Records(Mutex<HashMap<String, InstallRecord>>);
-    #[async_trait::async_trait]
-    impl Installs for Records {
-        async fn find(&self, id: &str) -> Option<InstallRecord> {
-            self.0.lock().unwrap().get(id).cloned()
-        }
-        async fn active_for(&self, account: &str) -> Option<InstallRecord> {
-            self.0
-                .lock()
-                .unwrap()
-                .values()
-                .find(|r| r.account == account && !r.revoked)
-                .cloned()
-        }
+    #[test]
+    fn an_answer_too_big_for_a_frame_is_an_error_not_a_dropped_tunnel() {
+        let ask = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call"});
+        let small = json!({"jsonrpc": "2.0", "id": 4, "result": {"ok": true}});
+        assert_eq!(fit(small.clone(), &ask), small);
+        let huge = json!({"jsonrpc": "2.0", "id": 4, "result": "x".repeat(MAX_FRAME_BYTES)});
+        let a = fit(huge, &ask);
+        assert_eq!(a["id"], 4);
+        assert!(a["error"]["message"].as_str().unwrap().contains("1 MiB"));
+        assert!(serde_json::to_string(&a).unwrap().len() < MAX_FRAME_BYTES);
     }
-    struct Env {
-        relay: Arc<Relay>,
-        url: String,
-        issuer: SigningKey,
-        install: SigningKey,
-        dir: PathBuf,
-        handle: McpHandle,
-        records: Arc<Records>,
-    }
+
+    // ---- the client against a stand-in for the other end of the wire format --------------------------------------
+
+    type Peer = WebSocketStream<tokio::net::TcpStream>;
 
     fn handle() -> McpHandle {
         // ping, initialize and notifications are answered without the database, so a URL that goes nowhere will do
@@ -342,49 +329,26 @@ mod tests {
         .1
     }
 
-    async fn env(tweak: impl FnOnce(&mut InstallRecord)) -> Env {
-        let issuer = SigningKey::from_bytes(&[7; 32]);
-        let install = SigningKey::from_bytes(&[9; 32]);
-        let mut rec = InstallRecord {
-            id: "inst_1".into(),
-            account: "acct_1".into(),
-            key: install.verifying_key(),
-            revoked: false,
-            tunnel: true,
-        };
-        tweak(&mut rec);
-        let records = Arc::new(Records(Mutex::new(HashMap::from([(
-            "inst_1".to_string(),
-            rec,
-        )]))));
-        let relay = Relay::new(
-            vec![issuer.verifying_key()],
-            records.clone(),
-            Options {
-                request_timeout: Duration::from_secs(5),
-                internal_secret: Some("s3cret".into()),
-                ..Options::default()
-            },
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("ws://{}/v1/tunnel", listener.local_addr().unwrap());
-        let app = relay.router();
-        tokio::spawn(async move { axum::serve(listener, app).await });
+    struct Fixture {
+        listener: TcpListener,
+        issuer: SigningKey,
+        install: SigningKey,
+        dir: PathBuf,
+    }
+
+    async fn fixture() -> Fixture {
         let dir = std::env::temp_dir().join(format!("memrd-tunnel-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        Env {
-            relay,
-            url,
-            issuer,
-            install,
+        Fixture {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            issuer: SigningKey::from_bytes(&[7; 32]),
+            install: SigningKey::from_bytes(&[9; 32]),
             dir,
-            handle: handle(),
-            records,
         }
     }
 
-    impl Env {
-        fn claims(&self, tunnel: bool, exp_in: i64) -> Claims {
+    impl Fixture {
+        fn claims(&self, exp_in: i64) -> Claims {
             let now = crate::activation::now();
             Claims {
                 sub: "acct_1".into(),
@@ -393,258 +357,206 @@ mod tests {
                 plan: "personal".into(),
                 users: 1,
                 namespaces: 1,
-                tunnel,
+                tunnel: true,
                 iat: now,
                 exp: now + exp_in,
             }
         }
 
-        fn config(&self, key: SigningKey) -> Config {
-            Config {
-                url: self.url.clone(),
-                dir: self.dir.clone(),
-                key,
-                issuers: vec![self.issuer.verifying_key()],
-            }
-        }
-
-        /// One session with this license, in the background; the result is what ended it.
-        fn connect(
-            &self,
-            claims: Claims,
-            key: SigningKey,
-        ) -> tokio::task::JoinHandle<Result<Ended>> {
+        /// The client, in the background, against whatever accepts on this fixture's port.
+        fn client(&self) -> tokio::task::JoinHandle<Result<Ended>> {
+            let claims = self.claims(3600);
             let token = license::sign(&claims, &self.issuer);
-            let (cfg, handle) = (self.config(key), self.handle.clone());
+            let cfg = Config {
+                url: format!("ws://{}/", self.listener.local_addr().unwrap()),
+                dir: self.dir.clone(),
+                key: self.install.clone(),
+                issuers: vec![self.issuer.verifying_key()],
+            };
+            let handle = handle();
             tokio::spawn(async move { session(&cfg, &token, &claims, &handle).await })
         }
 
-        async fn wait_online(&self) {
-            for _ in 0..200 {
-                if self.relay.is_online("inst_1") {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            panic!("the tunnel never came up");
+        async fn accept(&self) -> Peer {
+            let (tcp, _) = self.listener.accept().await.unwrap();
+            tokio_tungstenite::accept_async(tcp).await.unwrap()
         }
 
-        /// What the hosted function sends: the shared secret, and the account it has already authenticated.
-        async fn post(&self, secret: &str, body: Value) -> (StatusCode, Value) {
-            self.post_for(secret, "acct_1", body).await
-        }
-
-        async fn post_for(&self, secret: &str, account: &str, body: Value) -> (StatusCode, Value) {
-            let req = Request::post("/internal/forward")
-                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
-                .header(memr_relay::ACCOUNT_HEADER, account)
-                .body(Body::from(body.to_string()))
-                .unwrap();
-            let res = self.relay.router().oneshot(req).await.unwrap();
-            let status = res.status();
-            let bytes = res.into_body().collect().await.unwrap().to_bytes();
-            (
-                status,
-                serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-            )
-        }
-    }
-
-    fn ping(id: u64) -> Value {
-        json!({"jsonrpc": "2.0", "id": id, "method": "ping"})
-    }
-
-    #[tokio::test]
-    async fn a_request_through_the_relay_is_answered_by_the_install() {
-        let e = env(|_| {}).await;
-        let task = e.connect(e.claims(true, 3600), e.install.clone());
-        e.wait_online().await;
-
-        let (status, answer) = e.post("s3cret", ping(5)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(answer, json!({"jsonrpc": "2.0", "id": 5, "result": {}}));
-
-        // a notification has nothing to say: accepted, no body
-        let (status, _) = e
-            .post(
-                "s3cret",
-                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        /// Takes the client through the handshake, checking what it sends: the hello names this install and carries a
+        /// license that verifies, and the proof is a signature by the install's key over the challenge.
+        async fn handshake(&self, ws: &mut Peer) {
+            let Some(ClientFrame::Hello {
+                proto,
+                install,
+                license: token,
+            }) = recv(ws).await
+            else {
+                panic!("expected a hello");
+            };
+            assert_eq!(proto, PROTO_VERSION);
+            assert_eq!(install, "inst_1");
+            let claims = license::verify(&token, &self.issuer.verifying_key()).unwrap();
+            assert_eq!(claims.install, "inst_1");
+            send(
+                ws,
+                &ServerFrame::Challenge {
+                    nonce: "n-123".into(),
+                },
             )
             .await;
-        assert_eq!(status, StatusCode::ACCEPTED);
+            let Some(ClientFrame::Proof { sig }) = recv(ws).await else {
+                panic!("expected a proof");
+            };
+            assert!(license::verify_challenge(
+                "n-123",
+                &sig,
+                &self.install.verifying_key()
+            ));
+            send(ws, &ServerFrame::Ready { license: None }).await;
+        }
+    }
 
-        // several at once, each matched to its own caller
-        let mut all = Vec::new();
+    async fn send(ws: &mut Peer, f: &ServerFrame) {
+        ws.send(Message::text(serde_json::to_string(f).unwrap()))
+            .await
+            .unwrap();
+    }
+
+    async fn recv(ws: &mut Peer) -> Option<ClientFrame> {
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .expect("the client should have sent something")?
+                .ok()?;
+            if let Message::Text(t) = m {
+                return serde_json::from_str(t.as_str()).ok();
+            }
+        }
+    }
+
+    async fn ended(client: tokio::task::JoinHandle<Result<Ended>>) -> Ended {
+        tokio::time::timeout(Duration::from_secs(5), client)
+            .await
+            .expect("the client should have stopped")
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_client_proves_the_install_key_and_answers_requests_with_the_mcp_code() {
+        let f = fixture().await;
+        let client = f.client();
+        let mut ws = f.accept().await;
+        f.handshake(&mut ws).await;
+
+        let ask = |id: u64, body: Value| ServerFrame::Request { id, body };
+        send(
+            &mut ws,
+            &ask(7, json!({"jsonrpc": "2.0", "id": 5, "method": "ping"})),
+        )
+        .await;
+        let Some(ClientFrame::Response { id, body }) = recv(&mut ws).await else {
+            panic!("expected a response");
+        };
+        assert_eq!(
+            (id, body),
+            (7, json!({"jsonrpc": "2.0", "id": 5, "result": {}}))
+        );
+
+        // a notification has nothing to say: the response carries no body
+        send(
+            &mut ws,
+            &ask(
+                8,
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            ),
+        )
+        .await;
+        let Some(ClientFrame::Response { id, body }) = recv(&mut ws).await else {
+            panic!("expected a response");
+        };
+        assert_eq!((id, body), (8, Value::Null));
+
+        // several at once come back each under its own id
         for i in 10..20u64 {
-            let relay = e.relay.clone();
-            all.push(tokio::spawn(async move {
-                (i, relay.forward("inst_1", ping(i)).await)
-            }));
+            send(
+                &mut ws,
+                &ask(i, json!({"jsonrpc": "2.0", "id": i, "method": "ping"})),
+            )
+            .await;
         }
-        for t in all {
-            let (i, a) = t.await.unwrap();
-            assert_eq!(a.unwrap()["id"], i);
+        let mut seen = Vec::new();
+        for _ in 10..20 {
+            let Some(ClientFrame::Response { id, body }) = recv(&mut ws).await else {
+                panic!("expected a response");
+            };
+            assert_eq!(body["id"], id);
+            seen.push(id);
         }
-        task.abort();
+        seen.sort_unstable();
+        assert_eq!(seen, (10..20).collect::<Vec<_>>());
+        client.abort();
     }
 
     #[tokio::test]
-    async fn only_the_hosted_function_may_forward_and_only_to_its_own_account() {
-        let e = env(|_| {}).await;
-        let _task = e.connect(e.claims(true, 3600), e.install.clone());
-        e.wait_online().await;
-        // no secret, the wrong secret, or an empty one
-        let (status, _) = e.post("wrong", ping(1)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        let (status, _) = e.post("", ping(1)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        // another account has no install: it is told so, and nothing reaches this one
-        let (status, answer) = e.post_for("s3cret", "acct_2", ping(2)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(answer["error"]["code"], -32001);
-        assert!(
-            answer["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("no active")
-        );
-        // and a relay with no secret set does not mount the route at all
-        let bare = Relay::new(vec![], e.records.clone(), Options::default());
-        let req = Request::post("/internal/forward")
-            .body(Body::empty())
-            .unwrap();
-        assert_eq!(
-            bare.router().oneshot(req).await.unwrap().status(),
-            StatusCode::NOT_FOUND
-        );
+    async fn the_client_answers_a_ping_with_the_same_number() {
+        let f = fixture().await;
+        let client = f.client();
+        let mut ws = f.accept().await;
+        f.handshake(&mut ws).await;
+        send(&mut ws, &ServerFrame::Ping { n: 41 }).await;
+        assert_eq!(recv(&mut ws).await, Some(ClientFrame::Pong { n: 41 }));
+        client.abort();
     }
 
     #[tokio::test]
-    async fn an_offline_install_gets_a_clear_error_not_a_hang() {
-        let e = env(|_| {}).await;
-        let (status, answer) = e.post("s3cret", ping(3)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(answer["id"], 3);
-        assert_eq!(answer["error"]["code"], -32001);
-        assert!(
-            answer["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("offline")
-        );
-    }
-
-    #[tokio::test]
-    async fn a_newer_tunnel_supersedes_the_older_one() {
-        let e = env(|_| {}).await;
-        let first = e.connect(e.claims(true, 3600), e.install.clone());
-        e.wait_online().await;
-        let second = e.connect(e.claims(true, 3600), e.install.clone());
-        let ended = tokio::time::timeout(Duration::from_secs(5), first)
-            .await
-            .expect("the first tunnel should be closed")
-            .unwrap()
-            .unwrap();
-        assert_eq!(ended, Ended::Bye("superseded".into()));
-        // and the new one carries traffic
-        let a = e.relay.forward("inst_1", ping(1)).await.unwrap();
-        assert_eq!(a["id"], 1);
-        second.abort();
-    }
-
-    async fn refused(e: &Env, claims: Claims, key: SigningKey) -> Ended {
-        tokio::time::timeout(Duration::from_secs(5), e.connect(claims, key))
-            .await
-            .expect("the relay should answer")
-            .unwrap()
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn the_relay_refuses_what_it_should() {
-        let bye = |r: &str| Ended::Bye(r.into());
-
-        let e = env(|_| {}).await;
-        // expired (the relay gives no grace), and a license without the tunnel
-        assert_eq!(
-            refused(&e, e.claims(true, -10), e.install.clone()).await,
-            bye("license_expired")
-        );
-        assert_eq!(
-            refused(&e, e.claims(false, 3600), e.install.clone()).await,
-            bye("no_tunnel_entitlement")
-        );
-        // signed by someone else
-        let mut forged = e.claims(true, 3600);
-        forged.sub = "acct_2".into();
-        assert_eq!(
-            refused(&e, forged, e.install.clone()).await,
-            bye("license_invalid")
-        );
-        // the license is right but the connecting machine does not hold the install key
-        assert_eq!(
-            refused(&e, e.claims(true, 3600), SigningKey::from_bytes(&[1; 32])).await,
-            bye("bad_proof")
-        );
-        assert!(!e.relay.is_online("inst_1"));
-
-        // revoked at memr.io: refused at once, whatever the license says
-        let e = env(|r| r.revoked = true).await;
-        assert_eq!(
-            refused(&e, e.claims(true, 3600), e.install.clone()).await,
-            bye("install_revoked")
-        );
-        // the plan no longer carries the tunnel
-        let e = env(|r| r.tunnel = false).await;
-        assert_eq!(
-            refused(&e, e.claims(true, 3600), e.install.clone()).await,
-            bye("no_tunnel_entitlement")
-        );
-        // an install the relay never heard of
-        let e = env(|_| {}).await;
-        e.records.0.lock().unwrap().clear();
-        assert_eq!(
-            refused(&e, e.claims(true, 3600), e.install.clone()).await,
-            bye("install_unknown")
-        );
-    }
-
-    #[test]
-    fn an_answer_too_big_for_a_frame_is_an_error_not_a_dropped_tunnel() {
-        let ask = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call"});
-        let small = json!({"jsonrpc": "2.0", "id": 4, "result": {"ok": true}});
-        assert_eq!(fit(small.clone(), &ask), small);
-        let huge = json!({"jsonrpc": "2.0", "id": 4, "result": "x".repeat(MAX_FRAME_BYTES)});
-        let a = fit(huge, &ask);
-        assert_eq!(a["id"], 4);
-        assert!(a["error"]["message"].as_str().unwrap().contains("1 MiB"));
-        assert!(serde_json::to_string(&a).unwrap().len() < MAX_FRAME_BYTES);
-    }
-
-    #[tokio::test]
-    async fn the_tunnel_stays_up_through_pings() {
-        let mut e = env(|_| {}).await;
-        // a relay that pings every 100 ms drops a client that does not pong; this one must stay online
-        let issuer = e.issuer.clone();
-        let relay = Relay::new(
-            vec![issuer.verifying_key()],
-            e.records.clone(),
-            Options {
-                ping_every: Duration::from_millis(100),
-                ..Options::default()
+    async fn a_bye_ends_the_session_with_its_reason_in_the_handshake_and_after() {
+        // in the middle of the handshake
+        let f = fixture().await;
+        let client = f.client();
+        let mut ws = f.accept().await;
+        assert!(matches!(
+            recv(&mut ws).await,
+            Some(ClientFrame::Hello { .. })
+        ));
+        send(
+            &mut ws,
+            &ServerFrame::Bye {
+                reason: "license_expired".into(),
             },
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        e.url = format!("ws://{}/v1/tunnel", listener.local_addr().unwrap());
-        let app = relay.router();
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        e.relay = relay;
-        let task = e.connect(e.claims(true, 3600), e.install.clone());
-        e.wait_online().await;
-        tokio::time::sleep(Duration::from_millis(700)).await; // seven pings
-        assert!(e.relay.is_online("inst_1"));
-        assert_eq!(e.relay.forward("inst_1", ping(2)).await.unwrap()["id"], 2);
-        task.abort();
+        )
+        .await;
+        assert_eq!(ended(client).await, Ended::Bye("license_expired".into()));
+
+        // once established
+        let f = fixture().await;
+        let client = f.client();
+        let mut ws = f.accept().await;
+        f.handshake(&mut ws).await;
+        send(
+            &mut ws,
+            &ServerFrame::Bye {
+                reason: "superseded".into(),
+            },
+        )
+        .await;
+        assert_eq!(ended(client).await, Ended::Bye("superseded".into()));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_is_a_drop_to_retry_not_a_refusal() {
+        let f = fixture().await;
+        let client = f.client();
+        let mut ws = f.accept().await;
+        f.handshake(&mut ws).await;
+        drop(ws);
+        // a connection that just goes away is either a clean end or a protocol error; neither is a refusal, and `run` backs
+        // off and retries on both
+        let result = tokio::time::timeout(Duration::from_secs(5), client)
+            .await
+            .expect("the client should have stopped")
+            .unwrap();
+        assert!(matches!(result, Ok(Ended::Dropped) | Err(_)), "{result:?}");
     }
 
     #[test]
