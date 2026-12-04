@@ -846,7 +846,8 @@ async function releaseTodo(id: string, stale: boolean) {
     const meta = notesRows.get(id)?.meta ?? ((currentEntity?.id === id ? currentEntity.meta : (await api.entity(id)).meta) as Record<string, unknown>);
     await api.editEntity(id, { meta: withStatus(meta, "open") });
     status("Released");
-    if (currentEntity?.id === id) await showEntity(id); else await reloadMain();
+    await reloadMain();
+    if (currentEntity?.id === id) await showEntity(id);
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
   }
@@ -860,7 +861,8 @@ async function claimTodo(id: string) {
     else if (r.reason === "in_progress") status(`Already taken by ${r.held_by ?? "someone else"}`, true);
     else if (r.reason === "blocked") status("Blocked: finish what it waits on first", true);
     else status(`Not claimed: it is ${r.reason ?? "unavailable"}`, true);
-    if (currentEntity?.id === id) await showEntity(id); else await reloadMain();
+    await reloadMain();
+    if (currentEntity?.id === id) await showEntity(id);
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
   }
