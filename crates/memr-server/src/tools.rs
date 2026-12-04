@@ -844,8 +844,10 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
         let from = s(a, "from").map(|f| bounds(f).0);
         let to = s(a, "to").map(|t| bounds(t).1);
         let min = n(a, "min_importance").map(|m| m as i32);
-        let hits = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, null) r",
-            &[&ns, &q, &kind, &lane, &from, &to, &min, &(limit as i32)]).await?;
+        // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
+        let qv = crate::embedding::query_vector(cx.embedder, q);
+        let hits = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, $9::text) r",
+            &[&ns, &q, &kind, &lane, &from, &to, &min, &(limit as i32), &qv]).await?;
         let results: Vec<Value> = hits
             .iter()
             .map(|h| {

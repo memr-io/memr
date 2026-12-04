@@ -211,6 +211,7 @@ async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
         ns: p.ns,
         writes: ent.writes,
         pictures: s.svc.pictures.as_deref(),
+        embedder: s.svc.embedder.as_deref(),
     };
     mcp::handle(&mut cx, req).await
 }
@@ -267,6 +268,7 @@ mod tests {
                 entitlements: Box::new(Anything),
                 capabilities: selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
         )
     }

@@ -12,6 +12,7 @@ pub mod api;
 mod api_write;
 mod connection;
 mod db;
+pub mod embedding;
 pub mod mcp;
 pub mod pictures;
 mod routes;
@@ -121,6 +122,9 @@ pub struct Services {
     pub capabilities: Value,
     /// Where picture files live; none means pictures cannot be stored (the tools say so).
     pub pictures: Option<Box<dyn pictures::Pictures>>,
+    /// Turns text into a search vector (and, for the worker, an entry's vector). None, or an answer of `Err`, means search
+    /// is keyword-only.
+    pub embedder: Option<Arc<dyn embedding::Embeds>>,
 }
 
 /// `/api/config` for a self-hosted install: one person, no billing, no namespace switcher, no admin area. (Replaces the
