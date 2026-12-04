@@ -186,7 +186,7 @@ impl Ctx<'_> {
     pub(crate) async fn q(
         &mut self,
         sql: &str,
-        params: &[&(dyn memr_pg::ToSql + Sync)],
+        params: &[&dyn memr_pg::Arg],
     ) -> Result<Vec<Value>, String> {
         self.pg
             .json_rows(self.user, sql, params)

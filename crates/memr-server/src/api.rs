@@ -15,7 +15,7 @@ use axum::routing::get;
 use memr_core::date::{bounds, parse_date, precision};
 use memr_core::spans::{SpanRow, effective_spans, spans_of};
 use memr_core::text::{level_for, search_window};
-use memr_pg::{Pg, ToSql};
+use memr_pg::{Arg, Pg};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -134,6 +134,7 @@ pub(crate) async fn who<'a>(
         s.db.lock()
             .await
             .map_err(|e| ApiErr::one(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    pg.set_claims(identity.claims.clone());
     // A deployment with one namespace ignores the one asked for; otherwise a namespace that is not the caller's is 404.
     let wanted = if s.svc.tenancy.one_namespace() {
         None
@@ -156,7 +157,7 @@ pub(crate) async fn who<'a>(
     Ok((pg, p.user, p.ns))
 }
 
-type P<'a> = &'a [&'a (dyn ToSql + Sync)];
+type P<'a> = &'a [&'a dyn Arg];
 
 async fn rows(pg: &mut Pg, user: Uuid, sql: &str, params: P<'_>) -> Result<Vec<Value>, ApiErr> {
     Ok(pg.json_rows(user, sql, params).await?)

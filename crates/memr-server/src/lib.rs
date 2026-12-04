@@ -39,6 +39,9 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Default)]
 pub struct Identity {
     pub user: Option<Uuid>,
+    /// The verified claims behind `user`, when the auth scheme has them (a hosted JWT's payload). The database then sees
+    /// them as the call's claims (`request.jwt.claims`); with none it sees the default for `user`.
+    pub claims: Option<Value>,
 }
 
 /// The user and the namespace a request acts in.
