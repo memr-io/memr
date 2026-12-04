@@ -2047,29 +2047,26 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         ));
     }
     if let Some(d) = &detail {
-        if b(a, "drop_links") != Some(true) {
-            let kept = viewer_links(&json!(d));
-            let lost: Vec<String> = viewer_links(&cur["body"])
-                .into_iter()
-                .filter(|i| !kept.contains(i))
-                .collect();
-            if !lost.is_empty() {
-                return Err(problems_err(vec![format!(
-                    "the new detail drops links to {}. Edit the existing detail (get) and keep its links; if they really should go, pass drop_links: true and say why in reason",
-                    lost.join(", ")
-                )]));
-            }
+        let kept = viewer_links(&json!(d));
+        let lost: Vec<String> = viewer_links(&cur["body"])
+            .into_iter()
+            .filter(|i| !kept.contains(i))
+            .collect();
+        if b(a, "drop_links") != Some(true) && !lost.is_empty() {
+            return Err(problems_err(vec![format!(
+                "the new detail drops links to {}. Edit the existing detail (get) and keep its links; if they really should go, pass drop_links: true and say why in reason",
+                lost.join(", ")
+            )]));
         }
         row["body"] = json!(d);
     }
     if let Some(src) = s(a, "source").filter(|x| !x.is_empty()) {
         row["source"] = json!(add_source(txt(&cur["source"]), src.trim()));
     }
-    if let Some(v) = c.get("importance") {
-        row["importance"] = v.clone();
-    }
-    if let Some(v) = c.get("confidence") {
-        row["confidence"] = v.clone();
+    for k in ["importance", "confidence", "sensitive", "private"] {
+        if let Some(v) = c.get(k) {
+            row[k] = v.clone();
+        }
     }
     if let Some(v) = c.get("visibility") {
         row["visibility"] = if v == "shared" {
@@ -2077,12 +2074,6 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         } else {
             v.clone()
         };
-    }
-    if let Some(v) = c.get("sensitive") {
-        row["sensitive"] = v.clone();
-    }
-    if let Some(v) = c.get("private") {
-        row["private"] = v.clone();
     }
     let mut data = obj(&cur["data"]);
     let mut problems: Vec<String> = vec![];
@@ -2136,10 +2127,9 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
             if truthy(p)
                 && cur["type"] == "todo"
                 && !truthy(data.get("due").unwrap_or(&Value::Null))
+                && let Some(ask) = cx.needs_due_question(p.as_str(), Some(id)).await?
             {
-                if let Some(ask) = cx.needs_due_question(p.as_str(), Some(id)).await? {
-                    problems.push(ask);
-                }
+                problems.push(ask);
             }
             row["parent_id"] = p.clone();
         }

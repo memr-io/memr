@@ -1063,6 +1063,137 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_keeps_links_copies_fields_and_asks_for_a_due_day() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+            embedder: None,
+        };
+        let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+        let (e, t) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "todo", "name": format!("Probe {tag}"), "detail": "see [Acme](#entity=org:acme)"}),
+        )
+        .await;
+        assert!(!e, "{t}");
+
+        // a new detail that loses a link is refused, and nothing is saved
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"detail": "no links now"}}),
+        )
+        .await;
+        assert!(
+            e && v
+                .as_str()
+                .unwrap()
+                .starts_with("Not saved: the new detail drops links to org:acme."),
+            "{v}"
+        );
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert_eq!(g["detail"], "see [Acme](#entity=org:acme)");
+
+        // drop_links lets it through
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"detail": "no links now"}, "drop_links": true, "reason": "test"}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert_eq!(g["detail"], "no links now");
+
+        // importance, confidence, sensitive, private and visibility are each copied onto the saved row
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"importance": 5, "confidence": "confirmed", "sensitive": true}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert_eq!(
+            (
+                g["importance"].clone(),
+                g["confidence"].clone(),
+                g["sensitive"].clone()
+            ),
+            (json!(5), json!("confirmed"), json!(true)),
+            "{g}"
+        );
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"sensitive": false, "private": true, "visibility": "shared"}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert_eq!(
+            (g["sensitive"].clone(), g["visibility"].clone()),
+            (json!(false), json!("family")), // "shared" is stored as family
+            "{g}"
+        );
+
+        // moving a to-do with no due day under a multi-day event asks which day, and saves nothing
+        let (e, ev) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "event", "title": "Trip", "lane": "travel", "confidence": "confirmed", "source": "s", "start": "2010", "end": "2011"}),
+        )
+        .await;
+        assert!(!e, "{ev}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"parent_id": ev["id"]}}),
+        )
+        .await;
+        assert!(
+            e && v.as_str().unwrap().starts_with(
+                "Not saved: \"Trip\" spans 2010 to 2011. Ask the person which day this task is due"
+            ),
+            "{v}"
+        );
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert!(g["meta"]["due"].is_null(), "{g}");
+
+        // with a due day the same move is saved; a to-do that already has one is never asked
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t["id"], "changes": {"parent_id": ev["id"], "due": "2010"}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+        let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+        assert_eq!(g["meta"]["due"], "2010", "{g}");
+        let (e, t2) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "todo", "name": format!("Probe two {tag}"), "due": "2010"}),
+        )
+        .await;
+        assert!(!e, "{t2}");
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": t2["id"], "changes": {"parent_id": ev["id"]}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+    }
+
+    #[tokio::test]
     async fn add_and_update_follow_hosted() {
         let Some((mut pg, user, ns)) = setup().await else {
             return;
