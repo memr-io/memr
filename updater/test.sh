@@ -34,21 +34,32 @@ case "$1" in
   info) [ -z "${STUB_NO_DOCKER:-}" ]; exit $? ;;
   pull) [ -z "${STUB_PULL_FAIL:-}" ]; exit $? ;;
   tag) exit 0 ;;
+  rm) exit 0 ;;
+  run) [ -z "${STUB_HANDOVER_FAIL:-}" ]; exit $? ;;
   inspect)
     fmt=$3; obj=$4
     case "$fmt" in
       *com.docker.compose.project*) echo "${STUB_PROJECT:-memr}" ;;
-      *Labels*) case "$obj" in cid-*) cat "$SB/running" ;; *) echo "${STUB_IMAGE_LABEL:-$(cat "$SB/pulled_version")}" ;; esac ;;
+      *Labels*) case "$obj" in
+          cid-db) cat "$SB/dbrunning" 2>/dev/null ;;
+          cid-*) cat "$SB/running" ;;
+          *) echo "${STUB_IMAGE_LABEL:-$(cat "$SB/pulled_version")}" ;;
+        esac ;;
+      *Mounts*) echo "${STUB_HOST_DIR-/srv/memr}" ;;
+      *Env*) case "$obj" in cid-db) echo "PG_MAJOR=${STUB_PG_OLD:-17}" ;; *) echo "PG_MAJOR=${STUB_PG_NEW:-17}" ;; esac ;;
       *.Image*) echo sha256:oldimage ;;
       *Health*)
-        v=$(cat "$SB/running")
-        case " ${STUB_BAD:-} " in *" $v "*) echo "${STUB_BAD_STATE:-unhealthy}" ;; *) echo healthy ;; esac ;;
+        case "$obj" in
+          cid-db) v=$(cat "$SB/dbrunning"); bad=${STUB_DB_BAD:-} ;;
+          *) v=$(cat "$SB/running"); bad=${STUB_BAD:-} ;;
+        esac
+        case " $bad " in *" $v "*) echo "${STUB_BAD_STATE:-unhealthy}" ;; *) echo healthy ;; esac ;;
     esac ;;
   compose)
     shift
     while [ "$#" -gt 0 ]; do case "$1" in -p|--project-directory|-f) shift 2 ;; *) break ;; esac; done
     case "$1" in
-      ps) echo "cid-$(cat "$SB/running")" ;;
+      ps) case "$*" in *" db"*) [ -f "$SB/dbrunning" ] && echo cid-db ;; *) echo "cid-$(cat "$SB/running")" ;; esac ;;
       run)
         case "$*" in
           *backup*) [ -z "${STUB_BACKUP_FAIL:-}" ]; exit $? ;;
@@ -56,8 +67,11 @@ case "$1" in
         esac ;;
       up)
         [ -n "${STUB_UP_FAIL:-}" ] && exit 1
-        pin=$(grep '^MEMR_APP_VERSION=' "$MEMR_PROJECT_DIR/.env" | tail -n1 | cut -d= -f2-)
-        [ -n "$pin" ] && echo "$pin" > "$SB/running"
+        case "$*" in
+          *" db"*) [ -n "${STUB_DB_NOMOVE:-}" ] || { pin=$(grep '^MEMR_VERSION=' "$MEMR_PROJECT_DIR/.env" | tail -n1 | cut -d= -f2-); [ -n "$pin" ] && echo "$pin" > "$SB/dbrunning"; } ;;
+          *) pin=$(grep '^MEMR_APP_VERSION=' "$MEMR_PROJECT_DIR/.env" | tail -n1 | cut -d= -f2-)
+             [ -n "$pin" ] && echo "$pin" > "$SB/running" ;;
+        esac
         exit 0 ;;
     esac ;;
 esac
@@ -74,7 +88,7 @@ id=
 while [ "$#" -gt 0 ]; do [ "$1" = --certificate-identity ] && id=$2; shift; done
 [ "$id" = "https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v$ver" ] || { echo "wrong identity $id" >&2; exit 1; }
 echo "$ver" > "$SB/pulled_version"
-ref=${STUB_REF:-ghcr.io/memr-io/memrd}
+ref=${STUB_REF:-${img%:*}}
 [ -z "${STUB_REF_TAG:-}" ] || ref=$ref:$ver   # cosign 3 names the tag it was asked about
 echo "[{\"critical\":{\"identity\":{\"docker-reference\":\"$ref\"},\"image\":{\"docker-manifest-digest\":\"sha256:$(printf 'a%.0s' $(seq 1 64))\"},\"type\":\"cosign container image signature\"}}]"
 STUB
@@ -85,7 +99,7 @@ STUB
 run() {
   printf '%s\n' "$1" > "$SB/updates/request"
   SB=$SB PATH="$SB/bin:$PATH" MEMR_UPDATES_DIR="$SB/updates" MEMR_PROJECT_DIR="$SB/project" \
-    MEMR_UPDATER_ONCE=1 MEMR_HEALTH_TIMEOUT=3 MEMR_HEALTH_STEP=1 MEMR_UPDATER_VERSION=test \
+    MEMR_UPDATER_ONCE=1 MEMR_HEALTH_TIMEOUT=3 MEMR_HEALTH_STEP=1 MEMR_UPDATER_VERSION=${UPV:-unknown} \
     $SH "$HERE/updater.sh" > "$SB/out" 2>&1
 }
 last() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("last") or {}).get(sys.argv[2],""))' "$SB/updates/status.json" "$1"; }
@@ -113,7 +127,7 @@ check "order: pull before backup" before "$SB/calls" 'docker pull' 'run --rm -T 
 check "order: backup before the schema step" before "$SB/calls" 'run --rm -T backup' 'run --rm -T --no-deps init'
 check "order: schema step before the swap" before "$SB/calls" 'run --rm -T --no-deps init' 'up -d --no-deps memr'
 check "only memr is recreated (db is never named)" hasnt "$SB/calls" "up -d.* db"
-check "status.json says which updater wrote it" has "$SB/updates/status.json" '"updater":"test"'
+check "status.json says which updater wrote it" has "$SB/updates/status.json" '"updater":"unknown"'
 
 echo "# the project is found from the updater's own label"
 mk; STUB_PROJECT=other run 0.1.8
@@ -204,6 +218,76 @@ SB=$SB PATH="$SB/bin:$PATH" MEMR_UPDATES_DIR="$SB/updates" MEMR_PROJECT_DIR="$SB
 check "idle" [ "$(state)" = idle ]
 mk; STUB_NO_DOCKER=1 SB=$SB PATH="$SB/bin:$PATH" MEMR_UPDATES_DIR="$SB/updates" MEMR_PROJECT_DIR="$SB/project" MEMR_UPDATER_ONCE=1 $SH "$HERE/updater.sh" >/dev/null 2>&1
 check "no Docker: unavailable, with the reason" [ "$(state)" = unavailable ] && has "$SB/updates/status.json" "Docker socket"
+
+dbv() { cat "$SB/dbrunning"; }
+envv() { grep "^$1=" "$SB/project/.env" | cut -d= -f2-; }
+full() { mk; echo 0.1.7 > "$SB/dbrunning"; }   # the database container exists and runs 0.1.7
+
+echo "# a release brings the database image and the updater along"
+full; UPV=0.1.7 run 0.1.8
+check "result is done" [ "$(last result)" = done ]
+check "the service runs 0.1.8" [ "$(running)" = 0.1.8 ]
+check "the database container runs 0.1.8" [ "$(dbv)" = 0.1.8 ]
+check "MEMR_VERSION is recorded in .env" [ "$(envv MEMR_VERSION)" = 0.1.8 ]
+check "the database image is verified like the service's" has "$SB/calls" "cosign verify ghcr.io/memr-io/memr-postgres:0.1.8"
+check "the updater image is verified like the service's" has "$SB/calls" "cosign verify ghcr.io/memr-io/memr-updater:0.1.8"
+check "the database image is pulled by the signed digest" has "$SB/calls" "docker pull ghcr.io/memr-io/memr-postgres@sha256:aaaa"
+check "the old database image is kept under its version" has "$SB/calls" "docker tag sha256:oldimage ghcr.io/memr-io/memr-postgres:0.1.7"
+check "everything is verified before the backup" before "$SB/calls" 'cosign verify ghcr.io/memr-io/memr-updater' 'run --rm -T backup'
+check "the service swaps before the database is recreated" before "$SB/calls" 'up -d --no-deps memr' 'up -d --no-deps db'
+check "a helper from the new updater image replaces the updater" has "$SB/calls" "ghcr.io/memr-io/memr-updater:0.1.8 -c"
+check "the helper has the updater's mounts and no more rights" has "$SB/calls" "--volumes-from .*--cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true"
+check "the helper gives compose the host's project path, not its own" has "$SB/calls" " /srv/memr $SB/project compose.yaml"
+check "the helper starts after the database is done" before "$SB/calls" 'up -d --no-deps db' 'docker run -d'
+check "while the helper replaces it the updater says upgrading, not idle" [ "$(state)" = upgrading ]
+check "status.json names the database version" has "$SB/updates/status.json" '"db":"0.1.8"'
+
+echo "# the service is current but the database and updater are behind: a request for the running version catches them up"
+full; echo 0.1.8 > "$SB/running"; UPV=0.1.7 run 0.1.8
+check "result is done" [ "$(last result)" = done ]
+check "the database container runs 0.1.8" [ "$(dbv)" = 0.1.8 ]
+check "the service is not touched" hasnt "$SB/calls" "up -d --no-deps memr"
+check "the schema step is not run again" hasnt "$SB/calls" "init"
+check "the service image is not fetched again" hasnt "$SB/calls" "cosign verify ghcr.io/memr-io/memrd"
+check "still backed up first" before "$SB/calls" 'run --rm -T backup' 'up -d --no-deps db'
+check "the updater hands over" has "$SB/calls" "docker run -d"
+
+echo "# a request for the running version when nothing is behind"
+full; echo 0.1.8 > "$SB/running"; echo 0.1.8 > "$SB/dbrunning"; UPV=0.1.8 run 0.1.8
+check "it says so and changes nothing" [ "$(last result)" = failed ] && hasnt "$SB/calls" "up -d"
+
+echo "# the updater only is behind"
+full; echo 0.1.8 > "$SB/running"; echo 0.1.8 > "$SB/dbrunning"; UPV=0.1.7 run 0.1.8
+check "done" [ "$(last result)" = done ]
+check "the database container is left alone" hasnt "$SB/calls" "up -d --no-deps db"
+check "the updater hands over" has "$SB/calls" "docker run -d"
+
+echo "# the new database image does not come up healthy"
+full; UPV=0.1.7 STUB_DB_BAD=0.1.8 run 0.1.8
+check "the result is failed, naming the database" [ "$(last result)" = failed ] && has "$SB/updates/status.json" "database image"
+check "the old database image is running again" [ "$(dbv)" = 0.1.7 ]
+check "MEMR_VERSION is as it was" [ "$(envv MEMR_VERSION)" = latest ]
+check "the service stays on the new version" [ "$(running)" = 0.1.8 ]
+check "no hand-over after a failed database step" hasnt "$SB/calls" "docker run -d"
+
+echo "# a different PostgreSQL major version is refused before anything changes"
+full; UPV=0.1.7 STUB_PG_NEW=18 run 0.1.8
+check "failed, with the reason" [ "$(last result)" = failed ] && has "$SB/updates/status.json" "PostgreSQL 18"
+check "the service did not move" [ "$(running)" = 0.1.7 ]
+check "no backup was needed, nothing was recreated" hasnt "$SB/calls" "up -d"
+
+echo "# the database image's signature does not verify"
+full; UPV=0.1.7 STUB_COSIGN_FAIL=1 run 0.1.8
+check "failed, nothing changed" [ "$(last result)" = failed ] && [ "$(running)" = 0.1.7 ] && [ "$(dbv)" = 0.1.7 ]
+
+echo "# the updater cannot tell where its project is on the host"
+full; UPV=0.1.7 STUB_HOST_DIR= run 0.1.8
+check "failed, with what to run, and no half-started helper" [ "$(last result)" = failed ] && hasnt "$SB/calls" "docker run -d"
+
+echo "# the updater cannot start its helper"
+full; UPV=0.1.7 STUB_HANDOVER_FAIL=1 run 0.1.8
+check "failed, with what to run" [ "$(last result)" = failed ] && has "$SB/updates/status.json" "docker compose up -d updater"
+check "the service and the database are on 0.1.8 all the same" [ "$(running)" = 0.1.8 ] && [ "$(dbv)" = 0.1.8 ]
 
 echo
 echo "$n checks, $fails failed"
