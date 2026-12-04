@@ -15,6 +15,10 @@ use uuid::Uuid;
 
 pub use tokio_postgres::types::ToSql;
 
+mod args;
+use args::Unnamed;
+pub use args::{Arg, Typed};
+
 mod schema;
 pub use schema::bundled_migrations;
 
@@ -60,6 +64,8 @@ pub type Result<T> = std::result::Result<T, PgError>;
 
 pub struct Pg {
     client: Client,
+    /// The claims the next calls act with (see [`set_claims`](Pg::set_claims)); none means the default, `sub` and `role`.
+    claims: Option<Value>,
 }
 
 /// What `add` did.
@@ -72,13 +78,45 @@ pub struct Added {
 
 impl Pg {
     pub async fn connect(url: &str) -> Result<Self> {
-        let (client, conn) = tokio_postgres::connect(url, NoTls).await?;
+        Self::connect_with(url, NoTls).await
+    }
+
+    /// [`connect`](Self::connect) over the transport `tls` provides (any `tokio-postgres` TLS connector). The data layer
+    /// itself links no TLS library: whoever needs an encrypted connection brings the connector.
+    pub async fn connect_with<T>(url: &str, tls: T) -> Result<Self>
+    where
+        T: tokio_postgres::tls::MakeTlsConnect<tokio_postgres::Socket> + Send + 'static,
+        T::Stream: Send + 'static,
+    {
+        let (client, conn) = tokio_postgres::connect(url, tls).await?;
         tokio::spawn(async move {
             if let Err(e) = conn.await {
                 eprintln!("database connection ended: {e}");
             }
         });
-        Ok(Self { client })
+        Ok(Self::from_client(client))
+    }
+
+    /// A data layer over a connection the caller opened (its connection task is the caller's to run).
+    pub fn from_client(client: Client) -> Self {
+        Self {
+            client,
+            claims: None,
+        }
+    }
+
+    /// Act as the person these claims describe in the calls that follow: they become `request.jwt.claims` in every
+    /// transaction made for that person, exactly as given (so `auth.jwt()` sees what the verified token carried). The
+    /// claims must name the same user the call is for (`sub`); a call for anyone else fails instead of acting. `None`
+    /// goes back to the default, `{sub, role: authenticated}`. A caller that lends one `Pg` to several people sets the
+    /// claims for each and clears them after (the server's connection pool does).
+    pub fn set_claims(&mut self, claims: Option<Value>) {
+        self.claims = claims;
+    }
+
+    /// The claims set for the calls that follow, if any.
+    pub fn claims(&self) -> Option<&Value> {
+        self.claims.as_ref()
     }
 
     /// True once the connection has ended (the database restarted, the network dropped): reconnect.
@@ -94,10 +132,25 @@ impl Pg {
 
     /// A transaction acting as `user`, as PostgREST would run their request.
     async fn tx_as(&mut self, user: Uuid) -> Result<Transaction<'_>> {
+        let claims = match &self.claims {
+            None => json!({"sub": user, "role": "authenticated"}).to_string(),
+            Some(c)
+                if c.get("sub")
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    == Some(user) =>
+            {
+                c.to_string()
+            }
+            Some(_) => {
+                return Err(PgError::Internal(
+                    "the claims name another user than the call".into(),
+                ));
+            }
+        };
         let tx = self.client.transaction().await?;
         tx.batch_execute("set local role authenticated").await?;
-        let claims = json!({"sub": user, "role": "authenticated"}).to_string();
-        tx.execute(
+        tx.u_exec(
             "select set_config('request.jwt.claims', $1, true)",
             &[&claims],
         )
@@ -125,17 +178,17 @@ impl Pg {
     ) -> Result<(Uuid, Uuid, bool)> {
         let tx = self.client.transaction().await?;
         // Serialize first-run setup: two racing calls must not each create "the" owner.
-        tx.execute("select pg_advisory_xact_lock(7734001)", &[])
+        tx.u_exec("select pg_advisory_xact_lock(7734001)", &[])
             .await?;
         let existing = tx
-            .query_opt("select id from auth.users order by created_at limit 1", &[])
+            .u_opt("select id from auth.users order by created_at limit 1", &[])
             .await?;
         let created = existing.is_none();
         let user: Uuid = match existing {
             Some(r) => r.get(0),
             None => {
                 let id = Uuid::new_v4();
-                tx.execute(
+                tx.u_exec(
                     "insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now())",
                     &[&id, &email],
                 )
@@ -143,10 +196,10 @@ impl Pg {
                 id
             }
         };
-        tx.execute("select private.set_user_plan($1, $2)", &[&user, &plan])
+        tx.u_exec("select private.set_user_plan($1, $2)", &[&user, &plan])
             .await?;
         let ns: Uuid = tx
-            .query_one(
+            .u_one(
                 "select id from public.namespaces where kind = 'private' and billing_owner = $1",
                 &[&user],
             )
@@ -154,12 +207,12 @@ impl Pg {
             .get(0);
         if created && starter_lanes {
             // A new install starts with four lanes; the sign-up trigger seeded eight (see db/selfhost.sql, section 5).
-            tx.execute(
+            tx.u_exec(
                 "delete from public.lane l using public.namespaces n where l.namespace_id = n.id and n.kind = 'private' and n.billing_owner = $1 and l.builtin and l.key in ('home', 'education', 'band', 'other')",
                 &[&user],
             )
             .await?;
-            tx.execute(
+            tx.u_exec(
                 "update public.lane l set position = v.pos from (values ('life', 0), ('career', 1), ('relationship', 2), ('travel', 3)) v(key, pos), public.namespaces n where l.namespace_id = n.id and n.kind = 'private' and n.billing_owner = $1 and l.key = v.key",
                 &[&user],
             )
@@ -174,7 +227,7 @@ impl Pg {
     pub async fn owner(&mut self) -> Result<Option<(Uuid, Uuid)>> {
         let row = self
             .client
-            .query_opt("select user_id, namespace_id from selfhost.owner()", &[])
+            .u_opt("select user_id, namespace_id from selfhost.owner()", &[])
             .await?;
         Ok(row.map(|r| (r.get(0), r.get(1))))
     }
@@ -183,7 +236,7 @@ impl Pg {
     pub async fn entry_count(&mut self, user: Uuid) -> Result<i64> {
         let tx = self.tx_as(user).await?;
         let n: i64 = tx
-            .query_one("select count(*) from public.entry where not deleted", &[])
+            .u_one("select count(*) from public.entry where not deleted", &[])
             .await?
             .get(0);
         tx.commit().await?;
@@ -194,7 +247,7 @@ impl Pg {
     pub async fn owner_email(&mut self) -> Result<Option<String>> {
         let row = self
             .client
-            .query_one("select selfhost.owner_email()", &[])
+            .u_one("select selfhost.owner_email()", &[])
             .await?;
         Ok(row.get(0))
     }
@@ -213,10 +266,10 @@ impl Pg {
         &mut self,
         user: Uuid,
         sql: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Arg],
     ) -> Result<Vec<Value>> {
         let tx = self.tx_as(user).await?;
-        let rows = tx.query(sql, params).await?;
+        let rows = tx.u_rows(sql, params).await?;
         tx.commit().await?;
         Ok(rows.iter().map(|r| r.get::<_, Value>(0)).collect())
     }
@@ -226,15 +279,15 @@ impl Pg {
     pub async fn json_rows_service(
         &mut self,
         sql: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Arg],
     ) -> Result<Vec<Value>> {
-        let rows = self.client.query(sql, params).await?;
+        let rows = self.client.u_rows(sql, params).await?;
         Ok(rows.iter().map(|r| r.get::<_, Value>(0)).collect())
     }
 
     /// Run a statement as the connection's own role; returns the rows it changed.
-    pub async fn exec_service(&mut self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<u64> {
-        Ok(self.client.execute(sql, params).await?)
+    pub async fn exec_service(&mut self, sql: &str, params: &[&dyn Arg]) -> Result<u64> {
+        Ok(self.client.u_exec(sql, params).await?)
     }
 
     // --- the hosted functions ----------------------------------------------------------------------------------
@@ -253,7 +306,7 @@ impl Pg {
         // A JSON null means "leave the links as they are": hosted passes SQL NULL there.
         let links: Option<&Value> = (!links.is_null()).then_some(links);
         let n: Option<i64> = tx
-            .query_one(
+            .u_one(
                 "select public.save_entry($1, $2, $3, $4, $5)",
                 &[&ns, row, &links, &roles, &reason],
             )
@@ -277,7 +330,7 @@ impl Pg {
     ) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Value = tx
-            .query_one(
+            .u_one(
                 "select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from public.search_entries(
                    array[$1]::uuid[], $2::text, $3::text, $4::text, null, null, null, null, $5::int, null) r",
                 &[&ns, &query, &kind, &lane, &limit],
@@ -298,7 +351,7 @@ impl Pg {
     ) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Value = tx
-            .query_one(
+            .u_one(
                 "select public.recent_changes(array[$1]::uuid[], $2::int, $3::text, $4::text::timestamptz)",
                 &[&ns, &limit, &actor, &since],
             )
@@ -317,7 +370,7 @@ impl Pg {
     ) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Value = tx
-            .query_one(
+            .u_one(
                 "select public.revert_change($1, $2, $3)",
                 &[&ns, &change, &force],
             )
@@ -331,7 +384,7 @@ impl Pg {
     pub async fn claim_todo(&mut self, user: Uuid, ns: Uuid, id: &str, by: &str) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Value = tx
-            .query_one(
+            .u_one(
                 "select to_jsonb(public.claim_todo($1, $2, $3, null))",
                 &[&ns, &id, &by],
             )
@@ -344,7 +397,7 @@ impl Pg {
     pub async fn namespace_limits(&mut self, user: Uuid, ns: Uuid) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Option<Value> = tx
-            .query_one("select public.namespace_limits($1)", &[&ns])
+            .u_one("select public.namespace_limits($1)", &[&ns])
             .await?
             .get(0);
         tx.commit().await?;
@@ -354,7 +407,7 @@ impl Pg {
     pub async fn my_namespaces(&mut self, user: Uuid) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Value = tx
-            .query_one("select coalesce(jsonb_agg(to_jsonb(n) order by n.name), '[]'::jsonb) from public.my_namespaces n", &[])
+            .u_one("select coalesce(jsonb_agg(to_jsonb(n) order by n.name), '[]'::jsonb) from public.my_namespaces n", &[])
             .await?
             .get(0);
         tx.commit().await?;
@@ -365,7 +418,7 @@ impl Pg {
     pub async fn get_entry(&mut self, user: Uuid, ns: Uuid, id: &str) -> Result<Option<Value>> {
         let tx = self.tx_as(user).await?;
         let row = tx
-            .query_opt("select to_jsonb(e) from public.entry e where e.namespace_id = $1 and e.id = $2 and not e.deleted", &[&ns, &id])
+            .u_opt("select to_jsonb(e) from public.entry e where e.namespace_id = $1 and e.id = $2 and not e.deleted", &[&ns, &id])
             .await?;
         tx.commit().await?;
         Ok(row.map(|r| r.get(0)))
@@ -375,7 +428,7 @@ impl Pg {
     async fn id_taken(&mut self, user: Uuid, ns: Uuid, id: &str) -> Result<bool> {
         let tx = self.tx_as(user).await?;
         let found = tx
-            .query_opt(
+            .u_opt(
                 "select 1 from public.entry where namespace_id = $1 and id = $2",
                 &[&ns, &id],
             )

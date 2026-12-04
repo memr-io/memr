@@ -1453,6 +1453,7 @@ dependencies = [
 name = "memr-pg"
 version = "0.1.16"
 dependencies = [
+ "futures-util",
  "memr-core",
  "serde_json",
  "thiserror 2.0.21",

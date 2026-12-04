@@ -183,7 +183,7 @@ async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
 /// Server-sent events: `change` whenever the newest change number moves. Polls the database every two seconds.
 async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
     let who = match crate::api::who(&s, &headers).await {
-        Ok((_, u, ns)) => (u, ns),
+        Ok((pg, u, ns)) => (u, ns, pg.claims().cloned()),
         Err(e) => return e.into_response(),
     };
     let events = stream::unfold(
@@ -193,11 +193,13 @@ async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
             let now = match s.db.lock().await {
-                Ok(mut pg) => pg
-                    .recent_changes(who.0, who.1, 1, None, None)
-                    .await
-                    .ok()
-                    .and_then(|v| v[0]["change"].as_i64()),
+                Ok(mut pg) => {
+                    pg.set_claims(who.2.clone());
+                    pg.recent_changes(who.0, who.1, 1, None, None)
+                        .await
+                        .ok()
+                        .and_then(|v| v[0]["change"].as_i64())
+                }
                 Err(_) => None,
             };
             let event = match (last, now) {

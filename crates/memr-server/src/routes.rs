@@ -201,6 +201,7 @@ async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
         }
         Err(e) => return fail(format!("the database is unavailable: {e}")),
     };
+    pg.set_claims(who.claims.clone());
     let p = match s.svc.tenancy.resolve(&mut pg, who, None).await {
         Ok(p) => p,
         Err(e) => return fail(e),
