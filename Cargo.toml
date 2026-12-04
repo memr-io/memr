@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/memr-core", "crates/memr-embed", "crates/memr-pg", "crates/memr-proto", "crates/memr-relay", "crates/memr-server", "crates/memrd"]
+members = ["crates/memr-core", "crates/memr-embed", "crates/memr-pg", "crates/memr-proto", "crates/memr-server", "crates/memrd"]
 
 [workspace.package]
 edition = "2024"
