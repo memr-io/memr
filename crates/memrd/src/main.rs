@@ -6,6 +6,7 @@
 
 mod activation;
 mod local;
+mod tunnel;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -419,7 +420,23 @@ async fn main() -> Result<()> {
                 updates: Some(updates),
                 connection,
             };
-            let app = memr_server::router_with(Db::new(url), services, web);
+            let (app, mcp) = memr_server::build(Db::new(url), services, web);
+            // With a license that carries the tunnel, keep a connection to the relay so Claude can reach this install
+            // from anywhere. (MEMR_RELAY_URL: another relay, for testing; MEMR_TUNNEL=off: never dial out.)
+            if std::env::var("MEMR_TUNNEL").map_or(true, |v| v != "off")
+                && let Ok(key) = install_key(&dir, false)
+            {
+                tokio::spawn(tunnel::run(
+                    tunnel::Config {
+                        url: std::env::var("MEMR_RELAY_URL")
+                            .unwrap_or_else(|_| tunnel::DEFAULT_URL.to_string()),
+                        dir: dir.clone(),
+                        key,
+                        issuers: activation::issuer_keys(),
+                    },
+                    mcp,
+                ));
+            }
             let listener = tokio::net::TcpListener::bind(listen)
                 .await
                 .with_context(|| format!("listening on {listen}"))?;
