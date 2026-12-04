@@ -62,3 +62,32 @@ test("a registry that cannot be reached is reported, before and after a first an
   assert.match(later.problem, /Couldn't reach/);
   assert.match(describeUpdates(view({ latest: null, checked_at: null }), 1010).headline, /Looking/);
 });
+
+test("the database image or the updater behind the service: says which, and offers the button", () => {
+  const behind = view({ stack_behind: true, versions: { service: "0.1.15", updater: "0.1.13", database: "0.1.13" } }, {});
+  behind.current = "0.1.15"; behind.latest = "0.1.15";
+  const d = describeUpdates(behind, 1010);
+  assert.match(d.headline, /up to date \(0\.1\.15\), but the updater \(0\.1\.13\) and the database image \(0\.1\.13\) still run an older version/);
+  assert.equal(d.canUpgrade, true);
+  assert.match(d.versions, /Service 0\.1\.15, database image 0\.1\.13, updater 0\.1\.13/);
+  const one = view({ stack_behind: true, versions: { service: "0.1.15", updater: "0.1.13", database: "0.1.15" } });
+  one.current = "0.1.15"; one.latest = "0.1.15";
+  assert.match(describeUpdates(one, 1010).headline, /the updater \(0\.1\.13\) still runs an older/);
+  // the last catch-up that failed is reported, for the version the service runs
+  const failed = view({ stack_behind: true, versions: { service: "0.1.15", updater: "0.1.13", database: "0.1.15" } },
+    { last: { result: "failed", version: "0.1.15", message: "could not hand over", at: 1005 } });
+  failed.current = "0.1.15"; failed.latest = "0.1.15";
+  assert.match(describeUpdates(failed, 1010).failure, /did not work: could not hand over/);
+  // everything on one version: nothing to offer
+  const ok = view({ stack_behind: false });
+  assert.equal(describeUpdates(ok, 1010).canUpgrade, false);
+});
+
+test("an old updater that could not catch the install up: say how to do it once by hand", () => {
+  const v = view({ stack_behind: true, versions: { service: "0.1.16", updater: "0.1.13", database: "0.1.13" } },
+    { last: { result: "failed", version: "0.1.16", message: "Version 0.1.16 is not newer than the running 0.1.16.", at: 1005 } });
+  v.current = "0.1.16"; v.latest = "0.1.16";
+  assert.match(describeUpdates(v, 1010).byHand, /MEMR_VERSION=0\.1\.16/);
+  v.upgrader.last = null;
+  assert.equal(describeUpdates(v, 1010).byHand, "");
+});

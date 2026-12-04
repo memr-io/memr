@@ -94,6 +94,12 @@ pub(crate) struct UpdaterStatus {
     /// What it is doing now: `idle` or `upgrading`.
     #[serde(default)]
     pub state: String,
+    /// The version this updater is (empty or `unknown`: a build without one).
+    #[serde(default)]
+    pub updater: String,
+    /// The version the database container runs (empty: not known).
+    #[serde(default)]
+    pub db: String,
     /// Why it cannot work (`unavailable`): no Docker socket, no compose file.
     #[serde(default)]
     pub problem: Option<String>,
@@ -121,6 +127,12 @@ impl UpdaterStatus {
     }
     fn busy(&self, now: u64) -> bool {
         self.state == "upgrading" && now.saturating_sub(self.ts) <= UPGRADE_FRESH
+    }
+    /// The database image or the updater itself runs a version other than `current` (a release is the service, the database
+    /// image and the updater, all the same version). Unknown versions are not "behind".
+    fn behind(&self, current: &str) -> bool {
+        let differs = |v: &str| !v.is_empty() && v != "unknown" && v != current;
+        differs(&self.updater) || differs(&self.db)
     }
     /// The last upgrade to `version` did not work.
     fn failed(&self, version: &str) -> bool {
@@ -248,6 +260,16 @@ impl Updates {
         i.latest.clone().filter(|l| is_newer(l, &self.current))
     }
 
+    /// The version to ask the updater for: the newest release when there is one, else this build's own version when the
+    /// database image or the updater is behind it (the updater brings them along; it needs the service to be current).
+    fn wanted(&self) -> Option<String> {
+        self.newer().or_else(|| {
+            self.updater()
+                .filter(|s| s.behind(&self.current))
+                .map(|_| self.current.clone())
+        })
+    }
+
     /// Hand the updater a request for `version`.
     fn request(&self, version: &str) -> Result<(), String> {
         if release(version).is_none() {
@@ -265,7 +287,7 @@ impl Updates {
         if !self.auto() {
             return None;
         }
-        let version = self.newer()?;
+        let version = self.wanted()?;
         let st = self.updater()?;
         if !st.ready(at) || self.pending() || st.failed(&version) {
             return None;
@@ -289,6 +311,13 @@ impl Updates {
             "current": self.current,
             "latest": latest,
             "update_available": update,
+            // the database image or the updater runs an older version than this service: "Upgrade now" brings them along
+            "stack_behind": st.as_ref().is_some_and(|s| s.behind(&self.current)),
+            "versions": {
+                "service": self.current,
+                "updater": st.as_ref().map(|s| s.updater.clone()).filter(|v| !v.is_empty()),
+                "database": st.as_ref().map(|s| s.db.clone()).filter(|v| !v.is_empty()),
+            },
             "checked_at": i.checked_at,
             "check_error": i.error,
             "auto": self.auto(),
@@ -402,9 +431,12 @@ async fn settings(
 /// The "Upgrade now" button: asks the updater for the newest release.
 async fn upgrade(St(s): St<State>, h: HeaderMap) -> Result<(StatusCode, Json<Value>), ApiErr> {
     let u = guard(&s, &h).await?;
-    let version = u
-        .newer()
-        .ok_or_else(|| ApiErr::one(StatusCode::CONFLICT, "There is no newer version."))?;
+    let version = u.wanted().ok_or_else(|| {
+        ApiErr::one(
+            StatusCode::CONFLICT,
+            "There is no newer version, and the database image and the updater are up to date.",
+        )
+    })?;
     let at = now();
     let st = u.updater();
     if !st.as_ref().is_some_and(|s| s.ready(at)) {
@@ -543,6 +575,64 @@ mod tests {
         // a newer release is a new try
         knows(&u, "0.1.9");
         assert_eq!(u.auto_upgrade(1001), Some("0.1.9".into()));
+    }
+
+    /// A heartbeat that also reports the versions of the updater and the database image.
+    fn beat_versions(handoff: &Path, ts: u64, updater: &str, db: &str, last: Option<(&str, &str)>) {
+        let last = last.map_or(
+            Value::Null,
+            |(r, v)| json!({"result": r, "version": v, "message": "", "at": ts}),
+        );
+        std::fs::write(
+            handoff.join("status.json"),
+            json!({"ts": ts, "state": "idle", "updater": updater, "db": db, "last": last})
+                .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_updater_or_database_behind_the_service_asks_for_the_running_version() {
+        let (home, handoff) = dirs("behind");
+        let u = Updates::new(&home, Some(&handoff), "0.1.15");
+        u.set_auto(true).unwrap();
+        knows(&u, "0.1.15");
+        // everything on the same version, or versions not known: nothing to do
+        beat_versions(&handoff, 1000, "0.1.15", "0.1.15", None);
+        assert_eq!(u.auto_upgrade(1001), None);
+        beat_versions(&handoff, 1000, "unknown", "", None);
+        assert_eq!(u.auto_upgrade(1001), None);
+        assert_eq!(u.view(1001)["stack_behind"], false);
+        // the updater (or the database image) is older: ask for the running version, once
+        beat_versions(&handoff, 1000, "0.1.13", "0.1.13", None);
+        assert_eq!(u.view(1001)["stack_behind"], true);
+        assert_eq!(u.view(1001)["versions"]["updater"], "0.1.13");
+        assert_eq!(u.auto_upgrade(1001), Some("0.1.15".into()));
+        assert_eq!(u.auto_upgrade(1002), None, "a request is already waiting");
+        // a try that failed is not repeated by itself
+        std::fs::remove_file(handoff.join("request")).unwrap();
+        beat_versions(
+            &handoff,
+            1010,
+            "0.1.13",
+            "0.1.15",
+            Some(("failed", "0.1.15")),
+        );
+        assert_eq!(u.auto_upgrade(1011), None);
+        // and a newer release goes first
+        knows(&u, "0.1.16");
+        assert_eq!(u.auto_upgrade(1011), Some("0.1.16".into()));
+    }
+
+    #[test]
+    fn upgrade_now_also_catches_the_updater_up() {
+        let (home, handoff) = dirs("catchup");
+        let u = Updates::new(&home, Some(&handoff), "0.1.15");
+        knows(&u, "0.1.15");
+        beat_versions(&handoff, 1000, "0.1.13", "0.1.15", None);
+        assert_eq!(u.wanted().as_deref(), Some("0.1.15"));
+        beat_versions(&handoff, 1000, "0.1.15", "0.1.15", None);
+        assert_eq!(u.wanted(), None);
     }
 
     #[test]

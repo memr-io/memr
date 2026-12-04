@@ -182,7 +182,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       </div>
       <h3>How it works</h3>
       <p class="hint">About twice a day the service asks the public image registry (ghcr.io) which versions exist. That is a plain download of a list of version numbers: nothing about you or this install is sent, and the registry sees the address of this machine like any download. Your data lives in the database volume and is not touched by looking.</p>
-      <p class="hint">Installing is done by a separate updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces only the memr service, and goes back to the old version if the new one does not start. Without the updater, nothing is installed unless you run the commands yourself.</p></div>`;
+      <p class="hint">Installing is done by a separate updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces the memr service, then the database image (the data is not touched) and the updater itself, and goes back to the old version if the new one does not start. Without the updater, nothing is installed unless you run the commands yourself.</p></div>`;
     const q = <T extends HTMLElement>(sel: string) => pane.querySelector<T>(sel)!;
     const headline = q("p.upd-headline"), detail = q("p.upd-detail"), problem = q("p.upd-problem");
     const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");
@@ -194,7 +194,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     const paint = (v: UpdatesView) => {
       const d = describeUpdates(v, Math.floor(Date.now() / 1000));
       headline.textContent = d.headline;
-      detail.textContent = [d.checked, d.failure].filter(Boolean).join(" ");
+      detail.textContent = [d.checked, d.versions, d.failure, d.byHand].filter(Boolean).join(" ");
       problem.textContent = d.problem; problem.hidden = !d.problem;
       nowBtn.hidden = !d.canUpgrade;
       checkBtn.disabled = d.busy;

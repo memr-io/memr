@@ -11,7 +11,15 @@
 #   4. records the version in .env (MEMR_APP_VERSION), runs `init` (applies the database schema of the new version), and
 #      recreates only the `memr` service on the new image. The `db` container and its data volume are never touched;
 #   5. waits for the container's health check (/healthz). If it does not come up healthy, the old image is started again.
-# It writes /updates/status.json (a heartbeat every few seconds, and the result of the last upgrade) for the service to show.
+# The same request also brings the rest of the install along (a release is the service, the database image and this updater, all
+# the same version): after the service is healthy on the new version the script
+#   6. verified and pulled the database image and the updater image the same way (before anything was changed), then records
+#      MEMR_VERSION in .env and recreates only `db` (the data volume stays; a different PostgreSQL major version is refused:
+#      that needs a dump and restore by hand), going back to the old image if it does not report healthy;
+#   7. starts a short-lived helper container from the new updater image that recreates the `updater` service (this container
+#      cannot replace itself). The helper has the same mounts and no more rights than this one.
+# A request for the version already running is how an install whose service is current but whose database or updater is behind
+# catches up. It writes /updates/status.json (a heartbeat every few seconds, and the result of the last upgrade) for the service to show.
 #
 # Needs: the Docker socket, /updates (shared with the service), /project (the directory of the compose file and .env), and
 # docker, docker compose and cosign on the PATH. The service itself has none of these.
@@ -29,6 +37,11 @@ HEALTH_TIMEOUT=${MEMR_HEALTH_TIMEOUT:-120}
 ONCE=${MEMR_UPDATER_ONCE:-}
 SELF=${MEMR_UPDATER_VERSION:-unknown}
 IMAGE="$REGISTRY/memrd"
+DBIMAGE="$REGISTRY/memr-postgres"
+UPIMAGE="$REGISTRY/memr-updater"
+DBV=
+HANDING=   # when the helper was started, until this container is replaced (it reports "upgrading" meanwhile, and takes no requests)
+HANDVER=
 # cosign keeps a cache of Sigstore's trust root under $HOME/.sigstore, and this container's filesystem is read-only: with
 # nowhere to write it fails ("mkdir /root/.sigstore: read-only file system") and nothing can ever be verified. /tmp is a tmpfs.
 TUF_ROOT=${TUF_ROOT:-/tmp/tuf}
@@ -51,7 +64,7 @@ LAST=null
 status() {
   p=null
   [ -n "${2:-}" ] && p="\"$(clean "$2")\""
-  printf '{"ts":%s,"state":"%s","updater":"%s","problem":%s,"last":%s}\n' "$(now)" "$1" "$(clean "$SELF")" "$p" "$LAST" | atomic "$STATE/status.json"
+  printf '{"ts":%s,"state":"%s","updater":"%s","db":"%s","problem":%s,"last":%s}\n' "$(now)" "$1" "$(clean "$SELF")" "$(clean "$DBV")" "$p" "$LAST" | atomic "$STATE/status.json"
 }
 
 # finish <done|failed|rolled_back> <version> <message>
@@ -59,7 +72,7 @@ finish() {
   LAST=$(printf '{"result":"%s","version":"%s","message":"%s","at":%s}' "$1" "$(clean "$2")" "$(clean "$3")" "$(now)")
   printf '%s\n' "$LAST" | atomic "$STATE/last.json"
   log "$1 $2: $3"
-  status idle
+  if [ -n "$HANDING" ]; then status upgrading; else status idle; fi
 }
 
 # The compose project this container belongs to (its own label), so it finds the service however the project was named.
@@ -88,7 +101,7 @@ ver_gt() {
 
 valid_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 
-container() { dc ps -q memr 2>/dev/null | head -n1; }
+container() { dc ps -q "${1:-memr}" 2>/dev/null | head -n1; }
 
 label_version() { docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$1" 2>/dev/null; }
 
@@ -108,11 +121,11 @@ unset_env() {
   rm -f "$tmp"
 }
 
-# wait_running <version>: the memr container is on an image of that version, and healthy.
+# wait_running <version> [service]: the service's container (memr by default) is on an image of that version, and healthy.
 wait_running() {
   t=0
   while [ "$t" -lt "$HEALTH_TIMEOUT" ]; do
-    id=$(container)
+    id=$(container "${2:-memr}")
     if [ -n "$id" ]; then
       h=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null)
       if [ "$h" = healthy ] && [ "$(label_version "$id")" = "$1" ]; then return 0; fi
@@ -125,6 +138,96 @@ wait_running() {
   return 1
 }
 
+# The version the database container runs (empty when it cannot be told).
+db_version() { id=$(container db); [ -n "$id" ] && label_version "$id"; }
+
+# behind <version>: does the database image or this updater run something other than <version>? (A build without a version,
+# or a database that cannot be found, is not "behind": there is nothing to compare.)
+behind() {
+  [ "$SELF" != unknown ] && [ "$SELF" != "$1" ] && return 0
+  d=$(db_version)
+  [ -n "$d" ] && [ "$d" != "$1" ] && return 0
+  return 1
+}
+
+# fetch <image> <version>: check the Sigstore signature, pull by the digest it covers, tag that image <image>:<version>.
+# On failure it sets WHY and returns 1; nothing running has been touched.
+fetch() {
+  img=$1; fv=$2
+  log "verifying the signature on $img:$fv"
+  out=$(cosign verify "$img:$fv" \
+    --certificate-identity "https://github.com/$SIGNER/.github/workflows/release.yml@refs/tags/v$fv" \
+    --certificate-oidc-issuer "$ISSUER" 2>/dev/null) \
+    || { WHY="The signature on $img:$fv could not be verified."; return 1; }
+  digest=$(printf '%s' "$out" | sed -n 's/.*"docker-manifest-digest":"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' | head -n1)
+  [ -n "$digest" ] || { WHY="The signature did not name an image digest."; return 1; }
+  # cosign 2 names the repository, cosign 3 the reference it was asked about (repository:tag): either must be our image
+  ref=$(printf '%s' "$out" | sed -n 's/.*"docker-reference":"\([^"]*\)".*/\1/p' | head -n1)
+  case $ref in
+    "$img" | "$img:"*) ;;
+    *) WHY="The signature is for a different image."; return 1 ;;
+  esac
+  log "pulling $img@$digest"
+  status upgrading
+  docker pull "$img@$digest" >/dev/null 2>&1 || { WHY="Could not pull $img."; return 1; }
+  [ "$(label_version "$img@$digest")" = "$fv" ] || { WHY="The image $img is not version $fv."; return 1; }
+  docker tag "$img@$digest" "$img:$fv" || { WHY="Could not tag $img:$fv."; return 1; }
+  return 0
+}
+
+pg_major() { docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^PG_MAJOR=//p' | head -n1; }
+
+# set_pin KEY OLD: put a variable back as it was (OLD empty: remove it)
+restore_env() { if [ -n "$2" ]; then set_env "$1" "$2"; else unset_env "$1"; fi; }
+
+# bring_along <version> <db: 0|1> <updater: 0|1>: the database image, then the updater. Returns 0 and sets MSG, or 1 and sets MSG
+# with what is true now (the service already runs <version>).
+bring_along() {
+  v=$1; mdb=$2; mup=$3
+  prev_ver=$(grep "^MEMR_VERSION=" "$ENVFILE" 2>/dev/null | tail -n1 | cut -d= -f2-)
+  set_env MEMR_VERSION "$v" || { MSG="Could not write .env."; return 1; }
+  if [ "$mdb" = 1 ]; then
+    dbcid=$(container db); dbcur=$(label_version "$dbcid")
+    docker tag "$(docker inspect --format '{{.Image}}' "$dbcid" 2>/dev/null)" "$DBIMAGE:$dbcur" 2>/dev/null
+    log "recreating the database container on $v"
+    status upgrading
+    dc up -d --no-deps db >/dev/null 2>&1
+    if ! wait_running "$v" db; then
+      log "the database image $v did not come up healthy, going back to $dbcur"
+      restore_env MEMR_VERSION "$prev_ver"
+      [ -n "$dbcur" ] && set_env MEMR_VERSION "$dbcur"
+      status upgrading
+      dc up -d --no-deps db >/dev/null 2>&1
+      wait_running "$dbcur" db || { MSG="The database image $v did not start healthy, and neither did $dbcur after going back. Check: docker compose logs db"; return 1; }
+      restore_env MEMR_VERSION "$prev_ver"
+      MSG="The service runs $v, but the database image $v did not start healthy, so $dbcur is running again (the data was not touched)."
+      return 1
+    fi
+    # the service keeps its connection pool; make sure it is well again
+    wait_running "$v" || { MSG="The service did not come back healthy after the database was recreated. Check: docker compose logs memr"; return 1; }
+  fi
+  if [ "$mup" = 1 ]; then
+    hand_over "$v" || { MSG="The service and the database run $v, but this updater could not hand over to its $v image. Run: docker compose up -d updater"; return 1; }
+  fi
+  MSG=
+  return 0
+}
+
+# This container cannot replace itself, so a helper (the new updater image, same mounts, no more rights) recreates the
+# `updater` service a few seconds from now, after this one has written its result.
+hand_over() {
+  # `./:/project` in the compose file means the host directory the person runs compose in; from inside a container the helper
+  # must give compose that host path (this container's own mount tells it), or the new updater would mount a path that is not there.
+  hostdir=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$PROJECT\"}}{{.Source}}{{end}}{{end}}" "$(hostname)" 2>/dev/null)
+  [ -n "$hostdir" ] || return 1
+  docker rm -f memr-updater-handover >/dev/null 2>&1
+  docker run -d --rm --name memr-updater-handover --volumes-from "$(hostname)" \
+    --read-only --tmpfs /tmp --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true \
+    -e MEMR_COMPOSE_FILE="$COMPOSE_FILE_NAME" -e MEMR_REGISTRY="$REGISTRY" \
+    --entrypoint sh "$UPIMAGE:$1" -c 'sleep 5; exec docker compose -p "$0" --project-directory "$1" --env-file "$2/.env" -f "$2/$3" up -d --no-deps updater' \
+    "$(project_name)" "$hostdir" "$PROJECT" "$COMPOSE_FILE_NAME" >/dev/null 2>&1
+}
+
 upgrade() {
   v=$1
   if ! valid_version "$v"; then finish failed "$v" "That is not a release version."; return; fi
@@ -132,68 +235,85 @@ upgrade() {
   [ -n "$cid" ] || { finish failed "$v" "The memr service is not running, so there is nothing to upgrade."; return; }
   cur=$(label_version "$cid")
   valid_version "$cur" || { finish failed "$v" "Cannot tell which version is running."; return; }
-  ver_gt "$v" "$cur" || { finish failed "$v" "Version $v is not newer than the running $cur."; return; }
+  if [ "$v" = "$cur" ]; then
+    behind "$v" || { finish failed "$v" "Everything already runs $v."; return; }
+    swap=0   # the service is current; only the database image and this updater catch up
+  else
+    ver_gt "$v" "$cur" || { finish failed "$v" "Version $v is not newer than the running $cur."; return; }
+    swap=1
+  fi
+  mdb=0; mup=0
+  d=$(db_version)
+  [ -n "$d" ] && [ "$d" != "$v" ] && mdb=1
+  [ "$SELF" != unknown ] && [ "$SELF" != "$v" ] && mup=1
   status upgrading
 
-  log "verifying the signature on $IMAGE:$v"
-  out=$(cosign verify "$IMAGE:$v" \
-    --certificate-identity "https://github.com/$SIGNER/.github/workflows/release.yml@refs/tags/v$v" \
-    --certificate-oidc-issuer "$ISSUER" 2>/dev/null) \
-    || { finish failed "$v" "The signature on $IMAGE:$v could not be verified. Nothing was changed."; return; }
-  digest=$(printf '%s' "$out" | sed -n 's/.*"docker-manifest-digest":"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' | head -n1)
-  [ -n "$digest" ] || { finish failed "$v" "The signature did not name an image digest. Nothing was changed."; return; }
-  # cosign 2 names the repository, cosign 3 the reference it was asked about (repository:tag): either must be our image
-  ref=$(printf '%s' "$out" | sed -n 's/.*"docker-reference":"\([^"]*\)".*/\1/p' | head -n1)
-  case $ref in
-    "$IMAGE" | "$IMAGE:"*) ;;
-    *) finish failed "$v" "The signature is for a different image. Nothing was changed."; return ;;
-  esac
+  # everything is verified and pulled before anything is changed
+  if [ "$swap" = 1 ]; then
+    fetch "$IMAGE" "$v" || { finish failed "$v" "$WHY Nothing was changed."; return; }
+  fi
+  if [ "$mdb" = 1 ]; then
+    fetch "$DBIMAGE" "$v" || { finish failed "$v" "$WHY Nothing was changed."; return; }
+    oldmajor=$(pg_major "$(container db)"); newmajor=$(pg_major "$DBIMAGE:$v")
+    if [ -n "$oldmajor" ] && [ "$oldmajor" != "$newmajor" ]; then
+      finish failed "$v" "Version $v uses PostgreSQL $newmajor and the data is PostgreSQL $oldmajor. That needs a dump and restore by hand. Nothing was changed."; return
+    fi
+  fi
+  if [ "$mup" = 1 ]; then
+    fetch "$UPIMAGE" "$v" || { finish failed "$v" "$WHY Nothing was changed."; return; }
+  fi
 
-  log "pulling $IMAGE@$digest"
-  status upgrading
-  docker pull "$IMAGE@$digest" >/dev/null 2>&1 \
-    || { finish failed "$v" "Could not pull the image. Nothing was changed."; return; }
-  [ "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$IMAGE@$digest" 2>/dev/null)" = "$v" ] \
-    || { finish failed "$v" "The image is not version $v. Nothing was changed."; return; }
-  # keep what runs now under its own version tag, so going back never needs the network
-  old_image=$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)
-  docker tag "$old_image" "$IMAGE:$cur" || { finish failed "$v" "Could not keep the running image. Nothing was changed."; return; }
-  docker tag "$IMAGE@$digest" "$IMAGE:$v" || { finish failed "$v" "Could not tag the new image. Nothing was changed."; return; }
+  if [ "$swap" = 1 ]; then
+    # keep what runs now under its own version tag, so going back never needs the network
+    old_image=$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)
+    docker tag "$old_image" "$IMAGE:$cur" || { finish failed "$v" "Could not keep the running image. Nothing was changed."; return; }
+  fi
 
   log "backing the database up"
   status upgrading
   dc run --rm -T backup >/dev/null 2>&1 \
     || { finish failed "$v" "The database backup failed, so nothing was changed."; return; }
 
-  prev_pin=$(grep "^MEMR_APP_VERSION=" "$ENVFILE" 2>/dev/null | tail -n1 | cut -d= -f2-)
-  set_env MEMR_APP_VERSION "$v" || { finish failed "$v" "Could not write .env. Nothing was changed."; return; }
+  if [ "$swap" = 1 ]; then
+    prev_pin=$(grep "^MEMR_APP_VERSION=" "$ENVFILE" 2>/dev/null | tail -n1 | cut -d= -f2-)
+    set_env MEMR_APP_VERSION "$v" || { finish failed "$v" "Could not write .env. Nothing was changed."; return; }
 
-  log "applying the new version's database schema"
-  status upgrading
-  if ! dc run --rm -T --no-deps init >/dev/null 2>&1; then
-    if [ -n "$prev_pin" ]; then set_env MEMR_APP_VERSION "$prev_pin"; else unset_env MEMR_APP_VERSION; fi
-    finish failed "$v" "Applying the database schema failed; the old version is still running. A backup was made first."
-    return
+    log "applying the new version's database schema"
+    status upgrading
+    if ! dc run --rm -T --no-deps init >/dev/null 2>&1; then
+      restore_env MEMR_APP_VERSION "$prev_pin"
+      finish failed "$v" "Applying the database schema failed; the old version is still running. A backup was made first."
+      return
+    fi
+
+    log "starting $v"
+    status upgrading
+    dc up -d --no-deps memr >/dev/null 2>&1
+    if ! wait_running "$v"; then
+      log "$v did not come up healthy, going back to $cur"
+      set_env MEMR_APP_VERSION "$cur"
+      status upgrading
+      dc up -d --no-deps memr >/dev/null 2>&1
+      if wait_running "$cur"; then
+        # the next manual `docker compose up` should follow what the person had: their pin, or the latest
+        restore_env MEMR_APP_VERSION "$prev_pin"
+        finish rolled_back "$v" "Version $v did not start healthy, so $cur is running again. The database was backed up first."
+      else
+        finish failed "$v" "Version $v did not start healthy, and neither did $cur after going back. Check: docker compose logs memr"
+      fi
+      return
+    fi
   fi
 
-  log "starting $v"
-  status upgrading
-  dc up -d --no-deps memr >/dev/null 2>&1
-  if wait_running "$v"; then
+  if [ "$mdb" = 1 ] || [ "$mup" = 1 ]; then
+    if ! bring_along "$v" "$mdb" "$mup"; then finish failed "$v" "$MSG"; return; fi
+  fi
+  DBV=$(db_version)
+  [ "$mup" = 1 ] && { HANDING=$(now); HANDVER=$v; }
+  if [ "$swap" = 1 ]; then
     finish done "$v" "Upgraded from $cur to $v."
-    return
-  fi
-
-  log "$v did not come up healthy, going back to $cur"
-  set_env MEMR_APP_VERSION "$cur"
-  status upgrading
-  dc up -d --no-deps memr >/dev/null 2>&1
-  if wait_running "$cur"; then
-    # the next manual `docker compose up` should follow what the person had: their pin, or the latest
-    if [ -n "$prev_pin" ]; then set_env MEMR_APP_VERSION "$prev_pin"; else unset_env MEMR_APP_VERSION; fi
-    finish rolled_back "$v" "Version $v did not start healthy, so $cur is running again. The database was backed up first."
   else
-    finish failed "$v" "Version $v did not start healthy, and neither did $cur after going back. Check: docker compose logs memr"
+    finish done "$v" "The database image and the updater now run $v too."
   fi
 }
 
@@ -205,12 +325,22 @@ ready() {
 }
 
 turn() {
+  # the helper is replacing this container: nothing new starts, and the service must not ask for anything meanwhile
+  if [ -n "$HANDING" ]; then
+    if [ $(( $(now) - HANDING )) -gt "${MEMR_HANDOVER_WAIT:-120}" ]; then
+      v=$HANDVER; HANDING=
+      finish failed "$v" "The service and the database run $v, but this updater was not replaced. Run: docker compose up -d updater"
+    else
+      status upgrading
+      return
+    fi
+  fi
   if [ -f "$STATE/request" ]; then
     v=$(head -n1 "$STATE/request" | tr -d '[:space:]')
     rm -f "$STATE/request"
     if ready; then upgrade "$v"; else finish failed "$v" "The updater could not reach Docker or the compose file. Nothing was changed."; fi
   fi
-  if ready; then status idle; fi
+  if [ -n "$HANDING" ]; then status upgrading; elif ready; then DBV=$(db_version); status idle; fi
 }
 
 mkdir -p "$STATE" 2>/dev/null

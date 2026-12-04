@@ -93,6 +93,19 @@ What an upgrade does, in order, and what stops it:
    Going back restores the old *service*, not the database: if a release changed the schema in a way the old version cannot use, restore
    the backup (see Backup and restore above).
 
+5. **The rest of the install follows.** A release is three images with one version: the service, the database (`memr-postgres`) and the
+   updater. With the service healthy, the updater checks and pulls the other two the same way (signature first, by digest; before step
+   2, so a bad signature changes nothing), writes `MEMR_VERSION` in `.env`, and recreates the `db` container (a few seconds; the data
+   volume is not touched). If the database does not come up healthy the old image is started again, and the result says so. A new
+   PostgreSQL *major* version is refused with nothing changed: that needs a dump and restore by hand. Last, a short-lived helper
+   container made from the new updater image recreates the `updater` service, because a container cannot replace itself; it has the
+   same mounts and no more rights than the updater, and exits when done.
+   An install whose service is current but whose updater or database image is older (one upgraded before this existed) shows it in
+   Settings → About ("the updater (0.1.13) still runs an older version") and **Upgrade now** (or the automatic setting) brings them up
+   to date without a new release; nothing needs editing by hand if the compose file is from 0.1.8 or later. The one exception is an
+   updater older than 0.1.16: it does not know this step, so once, set `MEMR_VERSION=<the version the service runs>` in `.env` and run
+   `docker compose up -d` (Settings → About says so). From then on the updater keeps the whole install current.
+
 Automatic upgrades do not retry a version that just failed; they wait for the next release (the button tries again). The updater
 upgrades only the service; its own image and the database image move when you run `docker compose pull && docker compose up -d`.
 With the updater, `.env` carries `MEMR_APP_VERSION`: to move the service by hand, delete that line first (or set it).

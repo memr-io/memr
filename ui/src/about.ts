@@ -9,6 +9,10 @@ export interface UpdatesView {
   current: string;
   latest: string | null;
   update_available: boolean;
+  /** The database image or the updater runs an older version than the service: "Upgrade now" brings them along. */
+  stack_behind?: boolean;
+  /** What each part of the install runs (null: not known, for example no updater). */
+  versions?: { service: string; updater: string | null; database: string | null };
   /** Unix seconds of the last successful look, if any. */
   checked_at: number | null;
   check_error: string | null;
@@ -63,10 +67,17 @@ const ago = (secs: number): string => {
 /** What the Updates section says and offers, from what the service reported (pure, so it can be tested). */
 export function describeUpdates(v: UpdatesView, nowSecs: number) {
   const up = v.upgrader;
-  const failed = up.last && up.last.version === (v.latest ?? "") && up.last.result !== "done" ? up.last : null;
+  const behind = !!v.stack_behind;
+  const target = v.update_available ? (v.latest ?? "") : v.current;
+  const failed = up.last && up.last.version === target && up.last.result !== "done" ? up.last : null;
+  const vs = v.versions;
+  const stale = vs
+    ? [vs.updater && vs.updater !== vs.service ? `the updater (${vs.updater})` : "", vs.database && vs.database !== vs.service ? `the database image (${vs.database})` : ""].filter(Boolean)
+    : [];
   let headline: string;
-  if (up.busy) headline = `Upgrading to ${v.latest ?? "the new version"}. This page reloads when it is done.`;
+  if (up.busy) headline = `Upgrading to ${v.update_available ? (v.latest ?? "the new version") : v.current}. This page reloads when it is done.`;
   else if (v.update_available) headline = `Version ${v.latest} is available (you have ${v.current}).`;
+  else if (behind) headline = `The service is up to date (${v.current}), but ${stale.join(" and ") || "part of the install"} still run${stale.length === 1 ? "s" : ""} an older version.`;
   else if (v.latest) headline = `You're up to date (${v.current}).`;
   else if (v.check_error) headline = v.check_error;
   else headline = "Looking for new versions…";
@@ -77,9 +88,13 @@ export function describeUpdates(v: UpdatesView, nowSecs: number) {
     failure: failed ? (failed.result === "rolled_back" ? `The last try went back: ${failed.message}` : `The last try did not work: ${failed.message}`) : "",
     /** The latest look failed (shown beside an earlier result). */
     problem: v.latest && v.check_error ? v.check_error : "",
-    canUpgrade: v.update_available && up.available && !up.busy,
+    canUpgrade: (v.update_available || behind) && up.available && !up.busy,
     /** A newer version, and nobody to install it: show the commands. */
     manual: v.update_available && !up.available && !up.busy,
+    /** The install is behind and an updater that predates this feature could not catch it up: do it once by hand. */
+    byHand: behind && failed ? `An updater from before 0.1.16 cannot update itself. Once, by hand: set MEMR_VERSION=${v.current} in .env (a line MEMR_VERSION=${v.current}), then run docker compose up -d. After that it keeps up on its own.` : "",
+    /** One line with what each part runs, when the updater reported it. */
+    versions: vs ? `Service ${vs.service}, database image ${vs.database ?? "unknown"}, updater ${vs.updater && vs.updater !== "unknown" ? vs.updater : "unknown"}.` : "",
     /** Why there is nobody to install it. */
     noUpdater: up.available
       ? ""
@@ -99,13 +114,13 @@ export function watchForUpdate(button: HTMLElement) {
       const v = await updatesView();
       button.querySelector(".update-dot")?.remove();
       button.removeAttribute("title");
-      if (v.update_available) {
+      if (v.update_available || v.stack_behind) {
         const dot = document.createElement("span");
         dot.className = "update-dot";
         dot.textContent = "●";
         dot.setAttribute("aria-label", "a new version is available");
         button.append(" ", dot);
-        button.title = `Version ${v.latest} is available`;
+        button.title = v.update_available ? `Version ${v.latest} is available` : "The updater or the database image is behind the service";
       }
     } catch { /* not signed in, or this deployment has no upgrades */ }
   };
