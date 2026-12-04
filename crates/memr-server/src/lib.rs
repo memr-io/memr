@@ -23,7 +23,7 @@ mod web;
 
 pub use connection::Connection;
 pub use db::{Db, DbGuard};
-pub use routes::{router, router_with};
+pub use routes::{McpHandle, build, router, router_with};
 pub use update::Updates;
 pub use web::{COOKIE as SESSION_COOKIE, WebOptions};
 

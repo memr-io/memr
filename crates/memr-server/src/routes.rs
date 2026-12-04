@@ -17,12 +17,48 @@ pub fn router(db: Db, services: Services) -> Router {
 
 /// [`router`], plus a browser's needs: sign-in, live updates and (if `viewer_dir` is set) the viewer's files.
 pub fn router_with(db: Db, services: Services, web: crate::WebOptions) -> Router {
+    build(db, services, web).0
+}
+
+/// What answers MCP messages that did not arrive over HTTP: the tunnel hands the relay's request frames to this, so a
+/// message from Claude through the relay is answered by the same code as one to `POST /mcp`. The tunnel is already
+/// authenticated by the relay and the install's key, so the caller is the install's one owner (`Identity::default()`).
+#[derive(Clone)]
+pub struct McpHandle(State);
+
+impl McpHandle {
+    /// A JSON-RPC message or batch in, the answer out (`Null` for a notification: nothing to say).
+    pub async fn call(&self, msg: &Value) -> Value {
+        let who = crate::Identity::default();
+        match msg {
+            Value::Array(batch) => {
+                let mut out = Vec::new();
+                for m in batch {
+                    let a = answer(&self.0, &who, m).await;
+                    if !a.is_null() {
+                        out.push(a);
+                    }
+                }
+                if out.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Array(out)
+                }
+            }
+            m => answer(&self.0, &who, m).await,
+        }
+    }
+}
+
+/// [`router_with`], and a handle that answers MCP messages without HTTP (for the tunnel).
+pub fn build(db: Db, services: Services, web: crate::WebOptions) -> (Router, McpHandle) {
     let state: State = Arc::new(Shared {
         db,
         svc: services,
         web: web.clone(),
     });
-    Router::new()
+    let handle = McpHandle(state.clone());
+    let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/config", get(config))
         .route("/mcp", post(mcp_post).get(mcp_get))
@@ -33,7 +69,8 @@ pub fn router_with(db: Db, services: Services, web: crate::WebOptions) -> Router
         .route("/api/pictures/{*path}", get(picture_file))
         .layer(axum::extract::DefaultBodyLimit::max(10 << 20))
         .merge(crate::web::routes(web))
-        .with_state(state)
+        .with_state(state);
+    (router, handle)
 }
 
 /// A picture file, by a signed link (the link is the credential: it expires, and names one file).
