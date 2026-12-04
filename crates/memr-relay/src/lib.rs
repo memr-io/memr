@@ -1,15 +1,17 @@
 //! The relay: the memr.io side of the tunnel.
 //!
-//! A self-hosted install dials out to `GET /v1/tunnel` (a WebSocket) and proves who it is; Claude's requests then arrive
-//! at `POST /h/mcp`, are checked, and are forwarded down the install's tunnel as request frames. Frames are
+//! A self-hosted install dials out to `GET /v1/tunnel` (a WebSocket) and proves who it is. There is no connector URL of
+//! its own: Claude talks to the one hosted `/mcp`, and when a tool call names the person's self-hosted namespace, the
+//! hosted function (which has already done the OAuth, the connector revoke checks and the rate limits) hands the message
+//! to `POST /internal/forward` here, which sends it down that account's tunnel as a request frame. Frames are
 //! `memr_proto::tunnel`, the same crate the daemon uses, so the two sides cannot drift.
 //!
 //! What this crate decides, and what a deployment supplies:
 //! * **Decided here:** the handshake (license signature and expiry, install ownership, the entitlement, proof of the
 //!   install key), one live tunnel per install (a newer one supersedes), keepalive, the frame cap, forwarding with a
 //!   timeout, and a clear JSON-RPC error when the install is offline.
-//! * **Supplied** ([`Installs`], [`Callers`]): the install records (hosted: `private.installs`) and who the person on the
-//!   `/h/mcp` request is (hosted: the existing OAuth, the connector revoke checks and the per-person rate limits).
+//! * **Supplied** ([`Installs`]): the install records (hosted: `private.installs`). The internal route answers only a
+//!   caller that holds the shared secret ([`Options::internal_secret`]); without one it is not mounted at all.
 //!
 //! Request and answer bodies are never logged or stored; only counts and bytes are metered ([`Meter`]).
 
@@ -63,13 +65,6 @@ pub trait Installs: Send + Sync {
     async fn metered(&self, _install: &str, _m: Meter) {}
 }
 
-/// Who is calling `/h/mcp`: the person's account id, or why not. Hosted: the existing OAuth and connector revoke
-/// checks and the rate limits. An `Err` is answered as given.
-#[async_trait]
-pub trait Callers: Send + Sync {
-    async fn authenticate(&self, headers: &HeaderMap) -> Result<String, (StatusCode, String)>;
-}
-
 #[derive(Clone, Debug)]
 pub struct Options {
     /// How long to wait for the install's answer to one request.
@@ -80,6 +75,8 @@ pub struct Options {
     pub handshake_step: Duration,
     /// Requests waiting for a tunnel that is busy.
     pub queue: usize,
+    /// The secret the hosted `mcp` function sends to `/internal/forward`. None: that route is not mounted.
+    pub internal_secret: Option<String>,
 }
 
 impl Default for Options {
@@ -89,6 +86,7 @@ impl Default for Options {
             ping_every: Duration::from_secs(25),
             handshake_step: Duration::from_secs(10),
             queue: 32,
+            internal_secret: None,
         }
     }
 }
@@ -114,7 +112,6 @@ struct Live {
 pub struct Relay {
     issuers: Vec<VerifyingKey>,
     installs: Arc<dyn Installs>,
-    callers: Arc<dyn Callers>,
     opts: Options,
     live: Mutex<HashMap<String, Live>>,
     generation: std::sync::atomic::AtomicU64,
@@ -131,25 +128,25 @@ impl Relay {
     pub fn new(
         issuers: Vec<VerifyingKey>,
         installs: Arc<dyn Installs>,
-        callers: Arc<dyn Callers>,
         opts: Options,
     ) -> Arc<Self> {
         Arc::new(Relay {
             issuers,
             installs,
-            callers,
             opts,
             live: Mutex::new(HashMap::new()),
             generation: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
-    /// `GET /v1/tunnel` (the install dials in) and `POST /h/mcp` (Claude's requests).
+    /// `GET /v1/tunnel` (the install dials in), and `POST /internal/forward` (the hosted function's requests) when an
+    /// internal secret is set.
     pub fn router(self: &Arc<Self>) -> Router {
-        Router::new()
-            .route("/v1/tunnel", get(tunnel_upgrade))
-            .route("/h/mcp", post(mcp_post))
-            .layer(DefaultBodyLimit::max(MAX_FRAME_BYTES))
+        let mut r = Router::new().route("/v1/tunnel", get(tunnel_upgrade));
+        if self.opts.internal_secret.is_some() {
+            r = r.route("/internal/forward", post(forward_post));
+        }
+        r.layer(DefaultBodyLimit::max(MAX_FRAME_BYTES))
             .with_state(self.clone())
     }
 
@@ -383,7 +380,7 @@ async fn run(r: &Relay, mut ws: WebSocket, mut jobs: mpsc::Receiver<Job>) -> Met
     meter
 }
 
-// ---- Claude's side: /h/mcp ---------------------------------------------------------------------------------------
+// ---- the hosted function's side: /internal/forward ----------------------------------------------------------------
 
 fn rpc_error(request: &Value, code: i64, message: &str) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -395,16 +392,30 @@ pub const OFFLINE: &str = "your memr is offline: it is not connected to memr.io 
 pub const TIMEOUT: &str =
     "your memr did not answer in time. It is connected but busy or stuck; try again.";
 
-async fn mcp_post(State(r): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) -> Response {
-    let account = match r.callers.authenticate(&headers).await {
-        Ok(a) => a,
-        Err((status, why)) => {
-            let mut h = HeaderMap::new();
-            if status == StatusCode::UNAUTHORIZED {
-                h.insert(header::WWW_AUTHENTICATE, "Bearer".parse().unwrap());
-            }
-            return (status, h, why).into_response();
-        }
+/// Equal without stopping at the first difference, so the time taken does not tell how much of a guess was right.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// The header that names the account the hosted function already authenticated.
+pub const ACCOUNT_HEADER: &str = "x-memr-account";
+
+async fn forward_post(State(r): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) -> Response {
+    let secret = r.opts.internal_secret.as_deref().unwrap_or_default();
+    let given = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    if secret.is_empty() || !same(given.as_bytes(), secret.as_bytes()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(account) = headers
+        .get(ACCOUNT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|a| !a.is_empty())
+    else {
+        return (StatusCode::BAD_REQUEST, "no account named").into_response();
     };
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return (
@@ -413,8 +424,8 @@ async fn mcp_post(State(r): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) 
         )
             .into_response();
     };
-    // an account has at most one active install: the connector URL needs no install id
-    let Some(rec) = r.installs.active_for(&account).await else {
+    // an account has at most one active install, so the account is enough to find it
+    let Some(rec) = r.installs.active_for(account).await else {
         return axum::Json(rpc_error(
             &msg,
             -32001,

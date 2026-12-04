@@ -266,7 +266,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use http_body_util::BodyExt;
     use memr_proto::license::{self, Claims};
-    use memr_relay::{Callers, InstallRecord, Installs, Options, Relay};
+    use memr_relay::{InstallRecord, Installs, Options, Relay};
     use std::collections::HashMap;
     use std::sync::Mutex;
     use tower::ServiceExt;
@@ -310,20 +310,6 @@ mod tests {
                 .cloned()
         }
     }
-    struct Bearer;
-    #[async_trait::async_trait]
-    impl Callers for Bearer {
-        async fn authenticate(
-            &self,
-            h: &axum::http::HeaderMap,
-        ) -> Result<String, (StatusCode, String)> {
-            match h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-                Some("Bearer ok") => Ok("acct_1".into()),
-                _ => Err((StatusCode::UNAUTHORIZED, "sign in".into())),
-            }
-        }
-    }
-
     struct Env {
         relay: Arc<Relay>,
         url: String,
@@ -373,9 +359,9 @@ mod tests {
         let relay = Relay::new(
             vec![issuer.verifying_key()],
             records.clone(),
-            Arc::new(Bearer),
             Options {
                 request_timeout: Duration::from_secs(5),
+                internal_secret: Some("s3cret".into()),
                 ..Options::default()
             },
         );
@@ -442,9 +428,15 @@ mod tests {
             panic!("the tunnel never came up");
         }
 
-        async fn post(&self, bearer: &str, body: Value) -> (StatusCode, Value) {
-            let req = Request::post("/h/mcp")
-                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        /// What the hosted function sends: the shared secret, and the account it has already authenticated.
+        async fn post(&self, secret: &str, body: Value) -> (StatusCode, Value) {
+            self.post_for(secret, "acct_1", body).await
+        }
+
+        async fn post_for(&self, secret: &str, account: &str, body: Value) -> (StatusCode, Value) {
+            let req = Request::post("/internal/forward")
+                .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+                .header(memr_relay::ACCOUNT_HEADER, account)
                 .body(Body::from(body.to_string()))
                 .unwrap();
             let res = self.relay.router().oneshot(req).await.unwrap();
@@ -467,14 +459,14 @@ mod tests {
         let task = e.connect(e.claims(true, 3600), e.install.clone());
         e.wait_online().await;
 
-        let (status, answer) = e.post("ok", ping(5)).await;
+        let (status, answer) = e.post("s3cret", ping(5)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(answer, json!({"jsonrpc": "2.0", "id": 5, "result": {}}));
 
         // a notification has nothing to say: accepted, no body
         let (status, _) = e
             .post(
-                "ok",
+                "s3cret",
                 json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
             )
             .await;
@@ -496,18 +488,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_relay_checks_the_person_before_forwarding() {
+    async fn only_the_hosted_function_may_forward_and_only_to_its_own_account() {
         let e = env(|_| {}).await;
         let _task = e.connect(e.claims(true, 3600), e.install.clone());
         e.wait_online().await;
+        // no secret, the wrong secret, or an empty one
         let (status, _) = e.post("wrong", ping(1)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = e.post("", ping(1)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // another account has no install: it is told so, and nothing reaches this one
+        let (status, answer) = e.post_for("s3cret", "acct_2", ping(2)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(answer["error"]["code"], -32001);
+        assert!(
+            answer["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no active")
+        );
+        // and a relay with no secret set does not mount the route at all
+        let bare = Relay::new(vec![], e.records.clone(), Options::default());
+        let req = Request::post("/internal/forward")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            bare.router().oneshot(req).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
     async fn an_offline_install_gets_a_clear_error_not_a_hang() {
         let e = env(|_| {}).await;
-        let (status, answer) = e.post("ok", ping(3)).await;
+        let (status, answer) = e.post("s3cret", ping(3)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(answer["id"], 3);
         assert_eq!(answer["error"]["code"], -32001);
@@ -614,7 +628,6 @@ mod tests {
         let relay = Relay::new(
             vec![issuer.verifying_key()],
             e.records.clone(),
-            Arc::new(Bearer),
             Options {
                 ping_every: Duration::from_millis(100),
                 ..Options::default()
