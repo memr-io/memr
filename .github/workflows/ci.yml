@@ -1,12 +1,18 @@
-# Tests on every push and pull request. No secrets, nothing deployed.
+# Tests every pull request (the merge with main) and every push to main. No secrets, nothing deployed.
 #   ui       type-checks, builds and unit-tests the browser app
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A newer push to the same branch or pull request replaces the run in progress; runs on main always finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
