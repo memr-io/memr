@@ -492,6 +492,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
         );
         let r = app
@@ -582,6 +583,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
         );
         let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
@@ -824,6 +826,7 @@ mod serve_tests {
                 entitlements: ent,
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
         )
     }
@@ -1149,6 +1152,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
             memr_server::WebOptions {
                 viewer_dir: Some(dir.clone()),
@@ -1387,6 +1391,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
             memr_server::WebOptions {
                 updates: Some(updates),
@@ -1508,6 +1513,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
             memr_server::WebOptions::default(),
         );
@@ -1544,6 +1550,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
             memr_server::WebOptions {
                 viewer_dir: Some(viewer),
@@ -1673,6 +1680,7 @@ mod serve_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
         );
         let init =
@@ -1964,6 +1972,7 @@ mod connection_tests {
                 entitlements: Box::new(LocalEntitlements),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: None,
+                embedder: None,
             },
             memr_server::WebOptions {
                 connection,

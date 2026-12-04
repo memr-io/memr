@@ -24,6 +24,7 @@ pub struct Ctx<'a> {
     pub ns: Uuid,
     pub writes: bool,
     pub pictures: Option<&'a dyn crate::pictures::Pictures>,
+    pub embedder: Option<&'a dyn crate::embedding::Embeds>,
 }
 
 /// The tool list, word for word as hosted lists it (names, descriptions, input schemas). `hosted-tools.json` is the
@@ -424,6 +425,7 @@ mod tests {
             ns,
             writes: true,
             pictures: None,
+            embedder: None,
         };
         let title = format!(
             "Zebra checkup {}",
@@ -490,6 +492,7 @@ mod tests {
             ns,
             writes: true,
             pictures: Some(&store),
+            embedder: None,
         };
         // a 1x1 PNG
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -547,6 +550,7 @@ mod tests {
             ns,
             writes: true,
             pictures: None,
+            embedder: None,
         };
         let (e, r) = call_tool(
             &mut bare,
@@ -574,6 +578,7 @@ mod tests {
             ns,
             writes: false,
             pictures: None,
+            embedder: None,
         };
         let (err, msg) = call_tool(&mut cx, "add", json!({"kind": "note", "name": "No"})).await;
         assert!(err && msg.as_str().unwrap().contains("read-only"));
@@ -592,6 +597,7 @@ mod tests {
             ns,
             writes: true,
             pictures: None,
+            embedder: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, _) = call_tool(&mut cx, "lanes", json!({})).await;
@@ -777,6 +783,7 @@ mod tests {
             ns,
             writes: true,
             pictures: None,
+            embedder: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (_, proj) = call_tool(
@@ -1066,6 +1073,7 @@ mod tests {
             ns,
             writes: true,
             pictures: None,
+            embedder: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         // a project with a rules note: its rules come back with each write inside it

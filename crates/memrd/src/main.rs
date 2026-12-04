@@ -5,6 +5,7 @@
 //! tunnel to the relay, so Claude can reach the install from anywhere.
 
 mod activation;
+mod embeddings;
 mod local;
 
 use anyhow::{Context, Result, bail};
@@ -386,6 +387,7 @@ async fn main() -> Result<()> {
                 }),
                 capabilities: memr_server::selfhost_capabilities(),
                 pictures: Some(Box::new(local::FilePictures::open(&dir, &base)?)),
+                embedder: embeddings::start(&dir, url.clone()),
             };
             // Looks for new releases every half day, and asks the updater container (if one runs) to install them.
             // (MEMR_UPDATE_REGISTRY: a registry mirror to look at instead of ghcr.io)

@@ -11,6 +11,7 @@ clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "3"
 getrandom = "0.4"
 memr-core = { path = "../memr-core" }
+memr-embed = { path = "../memr-embed" }
 memr-pg = { path = "../memr-pg" }
 memr-proto = { path = "../memr-proto" }
 memr-server = { path = "../memr-server" }

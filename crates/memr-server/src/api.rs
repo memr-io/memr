@@ -528,12 +528,13 @@ pub struct FindQ {
     limit: Option<i32>,
 }
 
-/// Keyword search (and meaning, once the embeddings worker exists), through the same SQL function the hosted app falls
+/// Keyword search, and meaning too when a model is loaded, through the same SQL function the hosted app falls
 /// back to.
 async fn find(St(s): St<State>, h: HeaderMap, Query(q): Query<FindQ>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     let limit = q.limit.unwrap_or(10).clamp(1, 100);
-    let got = rows(&mut pg, u, "select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, null, null, null, null, null, null, $3::int, null) r", &[&ns, &q.q, &limit]).await?;
+    let qv = crate::embedding::query_vector(s.svc.embedder.as_deref(), &q.q);
+    let got = rows(&mut pg, u, "select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, null, null, null, null, null, null, $3::int, $4::text) r", &[&ns, &q.q, &limit, &qv]).await?;
     Ok(Json(json!(got.iter().map(|h| json!({
         "id": h["id"], "kind": h["kind"], "title": h["title"], "summary": or(&h["summary"], json!("")), "lane": h["lane"],
         "importance": h["importance"], "start": h["start"], "end": h["end"], "ongoing": h["ongoing"], "sensitive": h["sensitive"],

@@ -221,6 +221,22 @@ impl Pg {
         Ok(rows.iter().map(|r| r.get::<_, Value>(0)).collect())
     }
 
+    /// Run `sql` as the connection's own role (not as a person) and get each row's first column back as JSON. For the
+    /// service's own work (the embedding worker), where no person is acting; it can reach only what the role may.
+    pub async fn json_rows_service(
+        &mut self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Value>> {
+        let rows = self.client.query(sql, params).await?;
+        Ok(rows.iter().map(|r| r.get::<_, Value>(0)).collect())
+    }
+
+    /// Run a statement as the connection's own role; returns the rows it changed.
+    pub async fn exec_service(&mut self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<u64> {
+        Ok(self.client.execute(sql, params).await?)
+    }
+
     // --- the hosted functions ----------------------------------------------------------------------------------
 
     pub async fn save_entry(

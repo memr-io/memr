@@ -49,6 +49,31 @@ do $$ begin
   end if;
 end $$;
 
+-- 4b. Search by meaning. Hosted drains the embedding queue with an Edge Function that runs as `service_role`; here memrd does
+--     it, and its login role is deliberately not service_role. These three functions are the only door: they hand out
+--     queued text, store a vector, and queue entries that have none. Nothing else of service_role is lent to memr_app.
+create or replace function selfhost.embedding_claim(p_limit int default null)
+  returns table (msg_id bigint, namespace_id uuid, entry_id text, model text, text_hash text, content text)
+  language sql security definer set search_path = '' as $$
+  select c.msg_id, c.namespace_id, c.entry_id, c.model, c.text_hash, c.content from public.embedding_claim(p_limit) c
+$$;
+create or replace function selfhost.embedding_store(p_msg_id bigint, p_namespace uuid, p_entry text, p_model text, p_hash text, p_vec text)
+  returns void language sql security definer set search_path = '' as $$
+  select public.embedding_store(p_msg_id, p_namespace, p_entry, p_model, p_hash, p_vec)
+$$;
+create or replace function selfhost.embedding_enqueue_missing()
+  returns int language sql security definer set search_path = '' as $$
+  select private.embedding_enqueue_missing(null)
+$$;
+revoke all on function selfhost.embedding_claim(int), selfhost.embedding_store(bigint, uuid, text, text, text, text),
+  selfhost.embedding_enqueue_missing() from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'memr_app') then
+    grant execute on function selfhost.embedding_claim(int), selfhost.embedding_store(bigint, uuid, text, text, text, text),
+      selfhost.embedding_enqueue_missing() to memr_app;
+  end if;
+end $$;
+
 -- 5. Lanes: a person may delete any lane that has no events, built-in or not (decided 2026-12-01; hosted keeps "hide it
 --    instead"). The hosted guard is copied with only the built-in refusal removed. A fresh install starts with four lanes
 --    (life, career, relationship, travel): `memrd init` removes the other four built-ins from the new namespace, and only then,

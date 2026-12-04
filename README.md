@@ -42,12 +42,26 @@ answered, so a site you happen to have open cannot read or change your data. Wit
 listen on anything but loopback unless you pass `--allow-open-bind`). Signing in through memr.io (OAuth) and reaching the install from
 anywhere through the tunnel are the activation and relay milestones, not built yet.
 
+## Search by meaning
+
+Search finds an entry by what it is about, not only by its words: "learning an instrument" finds *Started piano lessons*. It is the
+same search hosted memr.io has, and the same model (gte-small, 384 numbers per entry), so it ranks the same way.
+
+- **It runs here.** The model runs inside `memrd` (about 160 MB of memory once loaded, 20 to 30 ms a query). Your text goes to no
+  one: not to memr.io, not to a cloud model.
+- **One download.** The first start fetches the model (65 MB, three files from huggingface.co, each checked against a checksum
+  pinned in the code) into `/data/models/gte-small` (a volume, so it survives upgrades) and says so in the log. Until it is loaded,
+  and if it cannot be, search is keywords only, exactly as before. Entries written meanwhile are embedded afterwards.
+- **Offline installs.** Put `config.json`, `tokenizer.json` and `model.safetensors` there yourself (the names and checksums are `FILES`
+  in [crates/memr-embed/src/lib.rs](crates/memr-embed/src/lib.rs)); nothing is downloaded when they match.
+- **Turn it off.** `MEMR_EMBEDDINGS=off`: no download, no worker, keyword search only.
+
 ## Upgrades
 
 **Looking.** On start and then about every twelve hours the service asks the public image registry (`ghcr.io`) which version tags
 `memr-io/memrd` has: an anonymous token request and a tag list, so the registry sees this machine's address like any download, and
 nothing else leaves (no install key, version or data). A newer release shows as a dot on Settings and in Settings → About, which also
-has a "Check now" button. This is the only thing the service contacts on its own.
+has a "Check now" button. Apart from the one-time model download below and, once you connect this install to memr.io, the license renewal, this is the only thing the service contacts on its own.
 
 **Installing.** The service cannot replace itself, and does not touch Docker. Installing is done by the *updater*, a small container
 (one script, [updater/updater.sh](updater/updater.sh)) that is part of the published compose file and the only thing given the Docker
