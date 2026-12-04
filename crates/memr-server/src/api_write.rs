@@ -28,6 +28,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/events/{id}/date-status", post(mark_date))
         .route("/api/entities", post(add_entity))
         .route("/api/entities/{id}", delete(remove).patch(edit_entity))
+        .route("/api/entities/{id}/claim", post(claim))
         .route(
             "/api/entries/{id}/picture",
             put(set_picture).delete(remove_picture),
@@ -693,6 +694,24 @@ async fn remove_picture(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) 
         .await
         .map_err(|e| bad(vec![e]))?;
     Ok(Json(json!({"id": id})))
+}
+
+/// The person takes a to-do for themselves: the same atomic claim an assistant makes. A refusal (someone holds it, it is
+/// blocked or finished) comes back as `claimed: false` with the reason, not as an error.
+async fn claim(
+    St(s): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Res {
+    let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let by = body["by"]
+        .as_str()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .unwrap_or("me");
+    let r = pg.claim_todo(u, ns, &id, by).await?;
+    Ok(Json(r))
 }
 
 async fn revert(St(s): St<State>, h: HeaderMap, Path(n): Path<i64>) -> Res {

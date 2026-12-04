@@ -311,6 +311,20 @@ impl Pg {
         Ok(v)
     }
 
+    /// Claim a to-do for `by` (the hosted `claim_todo`: atomic, so two claimers never both win).
+    pub async fn claim_todo(&mut self, user: Uuid, ns: Uuid, id: &str, by: &str) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .query_one(
+                "select to_jsonb(public.claim_todo($1, $2, $3, null))",
+                &[&ns, &id, &by],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
     pub async fn namespace_limits(&mut self, user: Uuid, ns: Uuid) -> Result<Value> {
         let tx = self.tx_as(user).await?;
         let v: Option<Value> = tx
