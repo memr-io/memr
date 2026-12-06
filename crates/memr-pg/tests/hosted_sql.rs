@@ -363,3 +363,42 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
     // days is clamped, so asking for nonsense is not an error
     assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(365));
 }
+
+/// Search was found taking 8 s in production with a few hundred entries: its last step scanned every readable entry once per
+/// match, checking row-level security on each row each time (30 matches x N entries). With 4000 entries that took 20 s on a
+/// laptop; reading the matches from the candidates already checked takes about 1.5 s. The limit is generous so a slow machine
+/// passes, and far below what the scan costs.
+#[tokio::test]
+async fn search_cost_does_not_grow_with_every_entry_per_match() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let word = format!("perfword{tag}");
+    pg.exec_service(
+        "insert into public.entry (namespace_id, id, kind, type, title, body)
+         select $1, 'note:perf-' || $2::text || '-' || i, 'note', 'note',
+                case when i % 100 = 0 then $3::text || ' item ' || i else 'Filler ' || i end, 'filler text ' || i
+         from generate_series(1, 4000) i",
+        &[&ns, &tag, &word],
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    let found = pg
+        .search_entries(user, ns, Some(&word), None, None, 30)
+        .await
+        .unwrap();
+    let took = started.elapsed();
+    let _ = pg
+        .exec_service(
+            "delete from public.entry where namespace_id = $1 and id like 'note:perf-' || $2::text || '-%'",
+            &[&ns, &tag],
+        )
+        .await;
+    assert_eq!(found.as_array().unwrap().len(), 30, "{found}");
+    assert!(
+        took < std::time::Duration::from_secs(8),
+        "search over 4000 entries took {took:?}"
+    );
+}
