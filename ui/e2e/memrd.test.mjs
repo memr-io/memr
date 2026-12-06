@@ -255,6 +255,28 @@ test("memrd · Settings · memr.io: connect shows the code, the license arrives,
   assert.deepEqual(page.errors, []);
 });
 
+test("memrd · Settings · Usage: the calls an assistant made show up by note name, as text", { skip }, async () => {
+  const session = `e2e-${tag.slice(4)}`;
+  const tool = async (name, args) => {
+    const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": session }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return JSON.parse((await r.json()).result.content[0].text);
+  };
+  await tool("search", { query: `${tag} nothing-matches-this-zzz` });
+  const found = await tool("search", { query: `${tag} Garden` });
+  const garden = found.results.find((x) => x.name === `${tag} Garden`);
+  assert.ok(garden, "the project is found");
+  await tool("get", { id: garden.id });
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=usage]").click();
+  const pane = page.locator("#settings-dialog");
+  await pane.getByText("tool calls in", { exact: false }).waitFor({ timeout: 8000 });
+  await pane.locator(".usage-table td", { hasText: `${tag} Garden` }).first().waitFor({ timeout: 4000 });
+  assert.match(await pane.innerText(), /searches found nothing/);
+  assert.ok((await pane.innerText()).includes(session), "the visit is named by the client's session id");
+  assert.deepEqual(page.errors, []);
+});
+
 test("memrd · a built-in lane with events cannot be deleted, and the server's reason is shown", { skip }, async () => {
   const page = await open(DESKTOP);
   await page.locator("#open-settings").click();

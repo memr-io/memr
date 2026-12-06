@@ -21,6 +21,8 @@ export interface Capabilities {
   view_switch?: "mode" | "section";
   /** Recent changes has Undo buttons (the client implements `revert`). Default true. */
   undo?: boolean;
+  /** Settings has a Usage tab (the client's service answers `GET /api/usage`). */
+  usage_report?: boolean;
   /** A person may delete any lane that has no events, built-in ones included (otherwise built-in lanes can only be hidden). */
   builtin_lanes_deletable?: boolean;
 }

@@ -363,7 +363,7 @@ async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> (Result<Value, String>
 /// Whether tool calls are logged (see db/migrations/20261206120000_tool_call_stats.sql). On unless the service is started
 /// with `MEMR_TOOL_STATS=off` (also `0`, `false`, `no`): a self-hosted install that wants no log sets it, and then nothing
 /// is sent to the database for it.
-fn stats_enabled() -> bool {
+pub(crate) fn stats_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| !stats_switched_off(&std::env::var("MEMR_TOOL_STATS").unwrap_or_default()))
 }
@@ -474,6 +474,17 @@ async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, Strin
                 .await
                 .map_err(err)?
                 .ok_or_else(|| format!("not found: {id}"))
+        }
+        "usage_report" => {
+            let days = a
+                .get("days")
+                .and_then(Value::as_i64)
+                .unwrap_or(30)
+                .clamp(1, 365) as i32;
+            let mut report = cx.pg.usage_report(user, ns, days).await.map_err(err)?;
+            // an install that keeps no log says so, instead of showing a report that looks like nobody used it
+            report["recording"] = json!(stats_enabled());
+            Ok(report)
         }
         "recent_changes" => cx
             .pg
@@ -590,6 +601,47 @@ mod tests {
             is_err,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+
+    #[tokio::test]
+    async fn the_usage_report_tool_answers_with_the_shape_the_viewer_reads() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+            embedder: None,
+            resolver: None,
+            session: None,
+        };
+        let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
+        assert!(
+            listed["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "usage_report")
+        );
+        let (err, r) = call_tool(&mut cx, "usage_report", json!({"days": 7})).await;
+        assert!(!err, "{r}");
+        assert_eq!(r["days"], 7);
+        for k in [
+            "totals",
+            "notes",
+            "empty_searches",
+            "visits",
+            "suggestions",
+            "recording",
+        ] {
+            assert!(!r[k].is_null(), "missing {k}: {r}");
+        }
+        // out-of-range days is refused by the schema, as for every tool
+        let (err, _) = call_tool(&mut cx, "usage_report", json!({"days": 0})).await;
+        assert!(err);
     }
 
     #[test]
@@ -819,8 +871,9 @@ mod tests {
         );
         let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
         assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
+        // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql)
         let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
-        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 18);
     }
 
     /// Picture files kept in memory, for the tests.

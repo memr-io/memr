@@ -278,3 +278,88 @@ async fn a_tool_call_is_logged_only_for_a_member_and_only_ids_and_sizes() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_holding_text() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let name = unique("Report note");
+    let added = pg
+        .add(
+            user,
+            ns,
+            &NewEntry {
+                kind: "note".into(),
+                title: name.clone(),
+                body: "x ".repeat(4000),
+                ..Default::default()
+            },
+            Some("test"),
+        )
+        .await
+        .unwrap();
+    let id = added.id.clone();
+    let session = unique("rep-sess");
+    for _ in 0..4 {
+        pg.record_tool_call(
+            user,
+            ns,
+            "get",
+            Some(&session),
+            8200,
+            1,
+            false,
+            false,
+            &[id.clone()],
+        )
+        .await
+        .unwrap();
+    }
+    pg.record_tool_call(user, ns, "search", Some(&session), 20, 0, true, false, &[])
+        .await
+        .unwrap();
+    let r = pg.usage_report(user, ns, 30).await.unwrap();
+    let mine = r["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == id.as_str())
+        .expect("the note is in the report");
+    assert_eq!(
+        (mine["reads"].as_i64(), mine["name"].as_str()),
+        (Some(4), Some(name.as_str()))
+    );
+    assert!(mine["size"].as_i64().unwrap() >= 8000);
+    assert_eq!(mine["bytes_served"].as_i64(), Some(4 * 8200));
+    let split = r["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["action"] == "split" && s["ids"][0] == id.as_str());
+    assert!(
+        split,
+        "a big note read four times is suggested for splitting: {}",
+        r["suggestions"]
+    );
+    assert!(r["empty_searches"]["count"].as_i64().unwrap() >= 1);
+    let visit = r["visits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["visit"] == session.as_str())
+        .expect("the client's session is a visit");
+    assert_eq!(
+        (
+            visit["calls"].as_i64(),
+            visit["empty_searches"].as_i64(),
+            visit["notes_read"].as_i64()
+        ),
+        (Some(5), Some(1), Some(1))
+    );
+    // a stranger gets an empty report
+    let other = pg.usage_report(Uuid::new_v4(), ns, 30).await.unwrap();
+    assert_eq!(other["totals"]["calls"].as_i64(), Some(0));
+    // days is clamped, so asking for nonsense is not an error
+    assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(365));
+}
