@@ -1067,5 +1067,33 @@
    "readOnlyHint": true,
    "openWorldHint": false
   }
+ },
+ {
+  "name": "usage_report",
+  "title": "Usage report",
+  "description": "How the notes are being found, from the log of tool calls (ids and sizes only, never text): reads per note, note size against reads, empty searches, calls per visit, and suggested actions (promote a small note that is read often into the core notes, split a big one, merge notes read together, retitle one found only after a missed search). Use it before reorganising notes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "days": {
+     "description": "How many days back to look, 1 to 365 (default 30)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 365
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
  }
 ]

@@ -284,6 +284,17 @@ impl Pg {
         Ok(v)
     }
 
+    /// What the usage log says about how notes are found, and what to do about it (`public.usage_report`, as the caller).
+    pub async fn usage_report(&mut self, user: Uuid, ns: Uuid, days: i32) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .u_one("select public.usage_report($1, $2)", &[&ns, &days])
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
     /// The owner's email address (whoami shows it).
     pub async fn owner_email(&mut self) -> Result<Option<String>> {
         let row = self

@@ -153,7 +153,7 @@ pub fn selfhost_capabilities() -> Value {
         "mode": "selfhost", "billing": false, "namespaces_ui": false, "admin": false, "version": env!("CARGO_PKG_VERSION"),
         // what the app (ui, `Capabilities` in host.ts) turns on: pictures, undo in Recent changes, any empty lane deletable,
         // and the header's Timeline opening the graph as a mode of its own
-        "pictures": true, "undo": true, "builtin_lanes_deletable": true, "view_switch": "mode"
+        "pictures": true, "undo": true, "usage_report": true, "builtin_lanes_deletable": true, "view_switch": "mode"
     })
 }
 

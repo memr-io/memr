@@ -36,6 +36,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/notes", get(notes))
         .route("/api/todo-graph", get(todo_graph))
         .route("/api/limits", get(limits))
+        .route("/api/usage", get(usage))
         .route("/api/tree/{id}", get(tree))
         .route("/api/task-counts", get(task_counts))
 }
@@ -701,6 +702,21 @@ async fn todo_graph(St(s): St<State>, h: HeaderMap) -> Res {
 async fn limits(St(s): St<State>, h: HeaderMap) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     Ok(Json(pg.namespace_limits(u, ns).await?))
+}
+
+#[derive(serde::Deserialize)]
+pub struct UsageQ {
+    days: Option<i32>,
+}
+
+/// How notes are being found, from the usage log (`public.usage_report`); the Usage tab of Settings reads it.
+async fn usage(St(s): St<State>, h: HeaderMap, Query(q): Query<UsageQ>) -> Res {
+    let (mut pg, u, ns) = who(&s, &h).await?;
+    let mut report = pg
+        .usage_report(u, ns, q.days.unwrap_or(30).clamp(1, 365))
+        .await?;
+    report["recording"] = json!(crate::mcp::stats_enabled());
+    Ok(Json(report))
 }
 
 /// A page's ancestors and every page and to-do nested under it (`api-hosted.ts: tree`).

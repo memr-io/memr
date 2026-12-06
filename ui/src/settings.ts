@@ -9,6 +9,7 @@ import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
 import { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "./memrio.js";
 import { escapeHtml } from "./markdown.js";
+import { hasUsageReport, renderUsage } from "./usage.js";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.problems.join("; ") : (e as Error).message);
 
@@ -31,8 +32,9 @@ export function initSettings(onLanesChange: () => Promise<void>) {
   const connectTab: SettingsTab = { id: "connect", label: "Connect", render: renderConnect };
   const memrioTab: SettingsTab = { id: "memrio", label: "memr.io", render: renderMemrio };
   const aboutTab: SettingsTab = { id: "about", label: "About", render: renderAbout };
+  const usageTab: SettingsTab = { id: "usage", label: "Usage", render: (pane) => renderUsage(pane) };
   // A host's tabs come first (the person's own account before the lanes), then Lanes, then Connect and About (self-hosted).
-  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(caps().mode === "selfhost" ? [connectTab, memrioTab, aboutTab] : [])];
+  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(hasUsageReport() ? [usageTab] : []), ...(caps().mode === "selfhost" ? [connectTab, memrioTab, aboutTab] : [])];
   const panes = new Map<string, HTMLElement>(tabs.map((t) => {
     const pane = document.createElement("section");
     pane.dataset.pane = t.id; pane.hidden = true;

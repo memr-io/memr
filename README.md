@@ -62,7 +62,7 @@ The service keeps a small log of how your assistant uses your notes: one row per
 the namespace, the size of the answer, how many entries it returned, whether a search found nothing, and the ids of the entries
 returned. It never stores note text, names or what was searched for. It is what a usage report is built from (which notes are read
 most, which searches miss), so notes can be reorganised to be found faster. A client that sends an `Mcp-Session-Id` header gets its
-calls grouped by it. **Turn it off:** `MEMR_TOOL_STATS=off` (nothing is then recorded).
+calls grouped by it. **See it:** Settings > Usage shows reads per note, note size against reads, searches that found nothing, calls per visit and suggested changes (promote a small, often-read note into the core notes, split a big one, merge notes read together, retitle one found only after a missed search); your assistant gets the same from the `usage_report` tool. **Turn it off:** `MEMR_TOOL_STATS=off` (nothing is then recorded).
 
 ## Upgrades
 
