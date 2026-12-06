@@ -1,7 +1,7 @@
 // Settings > Usage: how the notes are being found, from the service's usage log (ids, counts and sizes, never text): which notes
 // are read, how big they are, how many searches missed, how many calls a visit takes, and what to change about it.
+import { api } from "./api.js";
 import { caps } from "./host.js";
-import { call } from "./api.js";
 
 export interface UsageNote { id: string; name: string; kind: string; size: number; reads: number; visits: number; bytes_served: number; surfaced: number; last_read: string }
 export interface UsageVisit { visit: string; calls: number; bytes: number; searches: number; empty_searches: number; reads: number; notes_read: number; first_at: string; last_at: string; client_session: boolean }
@@ -16,8 +16,6 @@ export interface UsageReport {
   visits: UsageVisit[];
   suggestions: UsageSuggestion[];
 }
-
-export const usageReport = (days = 30) => call<UsageReport>(`usage?days=${days}`);
 
 export const fmtBytes = (n: number): string => (n < 1000 ? `${n} B` : n < 1_000_000 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} kB` : `${(n / 1_000_000).toFixed(1)} MB`);
 
@@ -72,7 +70,7 @@ function table(head: string[], rows: (string | number)[][]): HTMLTableElement {
 export async function renderUsage(pane: HTMLElement, days = 30) {
   pane.replaceChildren(el("p", "hint", "Looking…"));
   let r: UsageReport;
-  try { r = await usageReport(days); } catch (e) { pane.replaceChildren(el("p", "ns-error", (e as Error).message)); return; }
+  try { r = await api.usageReport!(days); } catch (e) { pane.replaceChildren(el("p", "ns-error", (e as Error).message)); return; }
   const d = describeUsage(r);
   const form = el("div", "settings-form usage");
   form.append(el("h3", "", "How your notes are found"));
@@ -101,5 +99,5 @@ export async function renderUsage(pane: HTMLElement, days = 30) {
   pane.replaceChildren(form);
 }
 
-/** Whether this deployment has a usage report to show (the service says so in /api/config). */
-export const hasUsageReport = (): boolean => caps().usage_report === true;
+/** Whether this deployment has a usage report to show: its capabilities say so and its data client can fetch one. */
+export const hasUsageReport = (): boolean => caps().usage_report === true && typeof api.usageReport === "function";
