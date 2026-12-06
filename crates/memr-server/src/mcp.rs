@@ -27,6 +27,8 @@ pub struct Ctx<'a> {
     pub embedder: Option<&'a dyn crate::embedding::Embeds>,
     /// How a call that names another namespace is resolved. `None`: the context's one namespace is all there is.
     pub resolver: Option<Resolver<'a>>,
+    /// The client's own session id for this call (the `Mcp-Session-Id` header), if it sent one: it only groups the usage log.
+    pub session: Option<String>,
 }
 
 /// What a call needs to move to the namespace it names: who is asking, which namespaces they may use, and what the
@@ -145,13 +147,35 @@ pub async fn handle(cx: &mut Ctx<'_>, req: &Value) -> Value {
             return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("Tool {name} not found")}});
         }
     };
-    let result = match crate::validate::arguments(name, &tool["inputSchema"], &args) {
-        Err(msg) => Err(msg),
+    let (result, acted_in) = match crate::validate::arguments(name, &tool["inputSchema"], &args) {
+        Err(msg) => (Err(msg), cx.ns),
         Ok(args) => call(cx, name, &args).await,
     };
+    let (text, shape) = match &result {
+        Ok(v) => (render(v), Some(v)),
+        Err(msg) => (msg.clone(), None),
+    };
+    if stats_enabled() {
+        let s = summarize(name, &args, shape);
+        // Bookkeeping must never fail or slow a call: a refusal or an error here is dropped.
+        let _ = cx
+            .pg
+            .record_tool_call(
+                cx.user,
+                acted_in,
+                name,
+                cx.session.as_deref(),
+                i32::try_from(text.len()).unwrap_or(i32::MAX),
+                s.count,
+                s.empty_search,
+                result.is_err(),
+                &s.ids,
+            )
+            .await;
+    }
     let result = match result {
-        Ok(v) => json!({"content": [{"type": "text", "text": render(&v)}]}),
-        Err(msg) => json!({"isError": true, "content": [{"type": "text", "text": msg}]}),
+        Ok(_) => json!({"content": [{"type": "text", "text": text}]}),
+        Err(_) => json!({"isError": true, "content": [{"type": "text", "text": text}]}),
     };
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -327,11 +351,90 @@ fn ok_text(v: &Value) -> String {
 }
 
 /// One tool call. A namespace it names applies to that call only: the context is back where it was afterwards.
-async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
+/// The answer, and the namespace the call acted in (the one it named, or the context's own).
+async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> (Result<Value, String>, Uuid) {
     let home = (cx.user, cx.ns, cx.writes);
     let r = call_in(cx, name, a).await;
+    let acted_in = cx.ns;
     (cx.user, cx.ns, cx.writes) = home;
-    r
+    (r, acted_in)
+}
+
+/// Whether tool calls are logged (see db/migrations/20261206120000_tool_call_stats.sql). On unless the service is started
+/// with `MEMR_TOOL_STATS=off` (also `0`, `false`, `no`): a self-hosted install that wants no log sets it, and then nothing
+/// is sent to the database for it.
+fn stats_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !stats_switched_off(&std::env::var("MEMR_TOOL_STATS").unwrap_or_default()))
+}
+
+fn stats_switched_off(setting: &str) -> bool {
+    matches!(
+        setting.trim().to_ascii_lowercase().as_str(),
+        "off" | "0" | "false" | "no"
+    )
+}
+
+/// What the usage log keeps of one call: how many entries it returned, whether a search came back empty, and their ids.
+/// Never any text: not a name, a detail, a snippet or the query.
+struct CallSummary {
+    count: i32,
+    empty_search: bool,
+    ids: Vec<String>,
+}
+
+const MAX_LOGGED_IDS: usize = 200;
+
+fn summarize(tool: &str, args: &Value, answer: Option<&Value>) -> CallSummary {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(v) = answer {
+        collect_ids(v, 0, tool == "get", &mut ids);
+    }
+    let count = ids.len();
+    ids.truncate(MAX_LOGGED_IDS);
+    // a search that was given something to look for (or filters) and found nothing; an error is not an empty search
+    let empty_search = tool == "search" && answer.is_some() && count == 0 && has_search_terms(args);
+    CallSummary {
+        count: i32::try_from(count).unwrap_or(i32::MAX),
+        empty_search,
+        ids,
+    }
+}
+
+/// A search with no arguments is the overview, which has no entries to find; everything else looks for something.
+fn has_search_terms(args: &Value) -> bool {
+    args.as_object().is_some_and(|o| {
+        o.iter()
+            .any(|(k, v)| !matches!(k.as_str(), "namespace" | "limit" | "offset") && !v.is_null())
+    })
+}
+
+/// The entry ids in an answer: the `id` of the answer itself, and of the objects in its lists (results, notes, ready, ...). Entry ids look like `note:probe-note`; other `id` values (a change number, a namespace) are not them.
+fn collect_ids(v: &Value, depth: usize, is_get: bool, out: &mut Vec<String>) {
+    let mut take = |o: &Value| {
+        if let Some(id) = o.get("id").and_then(Value::as_str)
+            && id.contains(':')
+            && !out.iter().any(|x| x == id)
+        {
+            out.push(id.to_string());
+        }
+    };
+    match v {
+        Value::Object(m) if depth == 0 => {
+            take(v);
+            for (k, x) in m {
+                // what hangs off a fetched entry (its children, links, history) is not what the call returned
+                if is_get && matches!(k.as_str(), "children" | "backlinks" | "events" | "changes") {
+                    continue;
+                }
+                if x.is_array() {
+                    collect_ids(x, 1, is_get, out);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(take),
+        _ => {}
+    }
 }
 
 async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
@@ -490,6 +593,145 @@ mod tests {
     }
 
     #[test]
+    fn the_stats_switch_reads_off_in_its_usual_spellings() {
+        for off in ["off", "OFF", " 0 ", "false", "No"] {
+            assert!(stats_switched_off(off), "{off}");
+        }
+        for on in ["", "on", "1", "true", "yes"] {
+            assert!(!stats_switched_off(on), "{on}");
+        }
+    }
+
+    #[test]
+    fn summary_keeps_ids_and_counts_never_text() {
+        let answer = json!({"results": [
+            {"id": "note:a", "kind": "note", "name": "Secret name", "score": 0.5, "match": "keyword"},
+            {"id": "todo:b", "name": "Another"}]});
+        let s = summarize("search", &json!({"query": "needle"}), Some(&answer));
+        assert_eq!((s.count, s.empty_search), (2, false));
+        assert_eq!(s.ids, vec!["note:a", "todo:b"]);
+        assert!(!format!("{:?}", s.ids).contains("Secret"));
+    }
+
+    #[test]
+    fn an_empty_search_is_a_search_that_looked_for_something_and_found_nothing() {
+        let none = json!({"results": []});
+        assert!(summarize("search", &json!({"query": "zzz"}), Some(&none)).empty_search);
+        assert!(
+            summarize(
+                "search",
+                &json!({"kind": "todo", "ready": true}),
+                Some(&none)
+            )
+            .empty_search
+        );
+        // the overview (no arguments, or only paging) has nothing to find; a failed call is not an empty search; other tools are not searches
+        assert!(!summarize("search", &json!({}), Some(&json!({"counts": {}}))).empty_search);
+        assert!(!summarize("search", &json!({"limit": 5}), Some(&none)).empty_search);
+        assert!(!summarize("search", &json!({"query": "zzz"}), None).empty_search);
+        assert!(!summarize("whats_next", &json!({"query": "zzz"}), Some(&none)).empty_search);
+    }
+
+    #[test]
+    fn a_get_counts_the_entry_it_fetched_not_what_hangs_off_it() {
+        let answer = json!({"id": "note:x", "detail": "text", "children": [{"id": "todo:c"}],
+            "backlinks": [{"id": "note:y"}], "events": [{"id": "ev:1-a"}], "changes": [{"id": 7}]});
+        let s = summarize("get", &json!({"id": "note:x"}), Some(&answer));
+        assert_eq!(
+            (s.count, s.ids.as_slice()),
+            (1, &["note:x".to_string()][..])
+        );
+        // a change number or namespace id is not an entry id; a list tool keeps every entry it names
+        let list = json!({"notes": [{"id": "note:a"}, {"id": "note:a"}, {"id": "42"}], "events": [{"id": "ev:2-b"}]});
+        assert_eq!(
+            summarize("search", &json!({"kind": "note"}), Some(&list)).ids,
+            vec!["note:a", "ev:2-b"]
+        );
+    }
+
+    #[test]
+    fn at_most_200_ids_are_logged_but_the_count_is_true() {
+        let many: Vec<Value> = (0..250)
+            .map(|i| json!({"id": format!("note:n{i}")}))
+            .collect();
+        let s = summarize(
+            "search",
+            &json!({"kind": "note"}),
+            Some(&json!({"notes": many})),
+        );
+        assert_eq!((s.count, s.ids.len()), (250, 200));
+    }
+
+    #[tokio::test]
+    async fn every_tool_call_is_logged_with_sizes_and_ids_and_no_text() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        // other tests call tools in this namespace at the same time: find this test's rows by its own session id
+        let sess = format!("sess-{}", Uuid::new_v4().simple());
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+            embedder: None,
+            resolver: None,
+            session: Some(sess.clone()),
+        };
+        let title = format!("Logged {}", &Uuid::new_v4().simple().to_string()[..8]);
+        let (_, added) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "note", "name": title, "detail": "TOPSECRET detail"}),
+        )
+        .await;
+        let id = added["id"].as_str().unwrap().to_string();
+        let (_, found) = call_tool(&mut cx, "search", json!({"query": title})).await;
+        assert!(found["results"].as_array().is_some_and(|r| !r.is_empty()));
+        call_tool(&mut cx, "get", json!({"id": id})).await;
+        call_tool(
+            &mut cx,
+            "search",
+            json!({"query": format!("nomatch{}", Uuid::new_v4().simple())}),
+        )
+        .await;
+        call_tool(&mut cx, "get", json!({"id": "note:does-not-exist"})).await;
+        let all = cx.pg.tool_calls(user, ns, 500).await.unwrap();
+        let rows: Vec<&Value> = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["session_id"] == sess.as_str())
+            .collect();
+        let tools: Vec<_> = rows.iter().map(|r| r["tool"].as_str().unwrap()).collect();
+        assert_eq!(tools, ["get", "search", "get", "search", "add"]); // newest first
+        assert_eq!(
+            (rows[0]["is_error"].clone(), rows[0]["result_count"].clone()),
+            (json!(true), json!(0))
+        );
+        assert_eq!(
+            (
+                rows[1]["empty_search"].clone(),
+                rows[1]["result_count"].clone()
+            ),
+            (json!(true), json!(0))
+        );
+        assert_eq!(rows[2]["entry_ids"], json!([id]));
+        assert!(
+            rows[3]["entry_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| *x == json!(id))
+        );
+        assert!(rows[3]["result_bytes"].as_i64().unwrap() > 0);
+        // nothing of the entry's text, or of what was searched for, is in the log
+        let log = rows.iter().map(|r| r.to_string()).collect::<String>();
+        assert!(!log.contains("TOPSECRET") && !log.contains(&title) && !log.contains("nomatch"));
+    }
+
+    #[test]
     fn email_claim_is_read_when_present_and_non_empty() {
         assert_eq!(
             claim_email(&json!({"sub": "x", "email": "a@b.test"})).as_deref(),
@@ -513,6 +755,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         // claims with an email: that email is the answer, not the install's (the lookup is not consulted)
         cx.pg.set_claims(Some(
@@ -548,6 +791,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let title = format!(
             "Zebra checkup {}",
@@ -616,6 +860,7 @@ mod tests {
             pictures: Some(&store),
             embedder: None,
             resolver: None,
+            session: None,
         };
         // a 1x1 PNG
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -675,6 +920,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let (e, r) = call_tool(
             &mut bare,
@@ -704,6 +950,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let (err, msg) = call_tool(&mut cx, "add", json!({"kind": "note", "name": "No"})).await;
         assert!(err && msg.as_str().unwrap().contains("read-only"));
@@ -724,6 +971,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, _) = call_tool(&mut cx, "lanes", json!({})).await;
@@ -911,6 +1159,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (_, proj) = call_tool(
@@ -1202,6 +1451,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         let (e, t) = call_tool(
@@ -1334,6 +1584,7 @@ mod tests {
             pictures: None,
             embedder: None,
             resolver: None,
+            session: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
         // a project with a rules note: its rules come back with each write inside it
@@ -1602,6 +1853,7 @@ mod tests {
                 entitlements: &Writable,
                 who: &who,
             }),
+            session: None,
         };
         let title = format!("Elsewhere {}", &tag[..8]);
         let (err, added) = call_tool(

@@ -34,7 +34,7 @@ impl McpHandle {
             Value::Array(batch) => {
                 let mut out = Vec::new();
                 for m in batch {
-                    let a = answer(&self.0, &who, m).await;
+                    let a = answer(&self.0, &who, None, m).await;
                     if !a.is_null() {
                         out.push(a);
                     }
@@ -45,7 +45,7 @@ impl McpHandle {
                     Value::Array(out)
                 }
             }
-            m => answer(&self.0, &who, m).await,
+            m => answer(&self.0, &who, None, m).await,
         }
     }
 }
@@ -154,6 +154,12 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
                 .into_response();
         }
     };
+    // the client's own session id, if it sends one (this service keeps no sessions): it only groups the usage log
+    let session = headers
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 128)
+        .map(str::to_string);
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -165,7 +171,7 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
         Value::Array(batch) => {
             let mut out = Vec::new();
             for m in &batch {
-                let a = answer(&s, &who, m).await;
+                let a = answer(&s, &who, session.as_deref(), m).await;
                 if !a.is_null() {
                     out.push(a);
                 }
@@ -176,7 +182,7 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
                 Value::Array(out)
             }
         }
-        m => answer(&s, &who, &m).await,
+        m => answer(&s, &who, session.as_deref(), &m).await,
     };
     if answer.is_null() {
         return StatusCode::ACCEPTED.into_response(); // a notification: nothing to say
@@ -185,7 +191,7 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
 }
 
 /// One JSON-RPC message. Only a real tool call touches the database.
-async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
+async fn answer(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &Value) -> Value {
     if let Some(v) = mcp::handle_static(req) {
         return v;
     }
@@ -219,6 +225,7 @@ async fn answer(s: &Shared, who: &crate::Identity, req: &Value) -> Value {
             entitlements: s.svc.entitlements.as_ref(),
             who,
         }),
+        session: session.map(str::to_string),
     };
     mcp::handle(&mut cx, req).await
 }

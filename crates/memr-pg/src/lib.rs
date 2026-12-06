@@ -243,6 +243,47 @@ impl Pg {
         Ok(n)
     }
 
+    /// Log one tool call (the `record_tool_call` of db/migrations/20261206120000_tool_call_stats.sql): sizes and entry ids
+    /// only, never text. A caller that is not a member of `ns` records nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_tool_call(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        tool: &str,
+        session: Option<&str>,
+        bytes: i32,
+        count: i32,
+        empty: bool,
+        error: bool,
+        ids: &[String],
+    ) -> Result<()> {
+        let tx = self.tx_as(user).await?;
+        tx.u_exec(
+            "select public.record_tool_call($1, $2, $3, $4, $5, $6, $7, $8)",
+            &[&ns, &tool, &session, &bytes, &count, &empty, &error, &ids],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The newest logged tool calls of `ns` (as the caller, so only a member sees any), newest first.
+    pub async fn tool_calls(&mut self, user: Uuid, ns: Uuid, limit: i32) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        let v: Value = tx
+            .u_one(
+                "select coalesce(jsonb_agg(to_jsonb(c) order by c.id desc), '[]'::jsonb) from (
+                   select id, at, tool, session_id, result_bytes, result_count, empty_search, is_error, entry_ids
+                   from public.tool_calls where namespace_id = $1 order by id desc limit $2) c",
+                &[&ns, &limit],
+            )
+            .await?
+            .get(0);
+        tx.commit().await?;
+        Ok(v)
+    }
+
     /// The owner's email address (whoami shows it).
     pub async fn owner_email(&mut self) -> Result<Option<String>> {
         let row = self
