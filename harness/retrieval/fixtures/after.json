@@ -1,0 +1,30 @@
+{
+  "layout": "after",
+  "coreId": "note:core-facts",
+  "notes": [
+    {
+      "id": "note:core-facts",
+      "kind": "note",
+      "name": "Core facts",
+      "detail": "Editor: Helix.\nCommit messages: imperative mood.\nDentist: 2027-02-14.\nCabin Wi-Fi: PineNet-5G (see Cabin).\nRelease script: Priya (see Release process)."
+    },
+    {
+      "id": "note:cabin",
+      "kind": "note",
+      "name": "Cabin",
+      "detail": "Wi-Fi network: PineNet-5G. cabin filler line 1: unrelated background detail kept for realism.\ncabin filler line 2: unrelated background detail kept for realism.\ncabin filler line 3: unrelated background detail kept for realism.\ncabin filler line 4: unrelated background detail kept for realism.\ncabin filler line 5: unrelated background detail kept for realism.\ncabin filler line 6: unrelated background detail kept for realism.\ncabin filler line 7: unrelated background detail kept for realism.\ncabin filler line 8: unrelated background detail kept for realism.\ncabin filler line 9: unrelated background detail kept for realism.\ncabin filler line 10: unrelated background detail kept for realism."
+    },
+    {
+      "id": "note:release-process",
+      "kind": "note",
+      "name": "Release process",
+      "detail": "Release script maintained by Priya. release filler line 1: unrelated background detail kept for realism.\nrelease filler line 2: unrelated background detail kept for realism.\nrelease filler line 3: unrelated background detail kept for realism.\nrelease filler line 4: unrelated background detail kept for realism.\nrelease filler line 5: unrelated background detail kept for realism.\nrelease filler line 6: unrelated background detail kept for realism.\nrelease filler line 7: unrelated background detail kept for realism.\nrelease filler line 8: unrelated background detail kept for realism.\nrelease filler line 9: unrelated background detail kept for realism.\nrelease filler line 10: unrelated background detail kept for realism."
+    },
+    {
+      "id": "note:ideas",
+      "kind": "note",
+      "name": "Ideas",
+      "detail": "ideas filler line 1: unrelated background detail kept for realism.\nideas filler line 2: unrelated background detail kept for realism.\nideas filler line 3: unrelated background detail kept for realism.\nideas filler line 4: unrelated background detail kept for realism.\nideas filler line 5: unrelated background detail kept for realism.\nideas filler line 6: unrelated background detail kept for realism.\nideas filler line 7: unrelated background detail kept for realism.\nideas filler line 8: unrelated background detail kept for realism.\nideas filler line 9: unrelated background detail kept for realism.\nideas filler line 10: unrelated background detail kept for realism.\nideas filler line 11: unrelated background detail kept for realism.\nideas filler line 12: unrelated background detail kept for realism.\nideas filler line 13: unrelated background detail kept for realism.\nideas filler line 14: unrelated background detail kept for realism.\nideas filler line 15: unrelated background detail kept for realism.\nideas filler line 16: unrelated background detail kept for realism.\nideas filler line 17: unrelated background detail kept for realism.\nideas filler line 18: unrelated background detail kept for realism.\nideas filler line 19: unrelated background detail kept for realism.\nideas filler line 20: unrelated background detail kept for realism.\nideas filler line 21: unrelated background detail kept for realism.\nideas filler line 22: unrelated background detail kept for realism.\nideas filler line 23: unrelated background detail kept for realism.\nideas filler line 24: unrelated background detail kept for realism.\nideas filler line 25: unrelated background detail kept for realism.\nideas filler line 26: unrelated background detail kept for realism.\nideas filler line 27: unrelated background detail kept for realism.\nideas filler line 28: unrelated background detail kept for realism.\nideas filler line 29: unrelated background detail kept for realism.\nideas filler line 30: unrelated background detail kept for realism."
+    }
+  ]
+}
