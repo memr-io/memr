@@ -1,0 +1,7 @@
+[
+  {"id": "q1", "ask": "Which editor does Sam use?", "query": "editor", "answer": "Helix"},
+  {"id": "q2", "ask": "When is the dentist appointment?", "query": "dentist", "answer": "2027-02-14"},
+  {"id": "q3", "ask": "What is the Wi-Fi network called at the cabin?", "query": "cabin wifi", "answer": "PineNet-5G"},
+  {"id": "q4", "ask": "Who maintains the release script?", "query": "release script", "answer": "Priya"},
+  {"id": "q5", "ask": "What does Sam prefer for commit messages?", "query": "commit messages", "answer": "imperative mood"}
+]
