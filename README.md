@@ -56,6 +56,14 @@ same search hosted memr.io has, and the same model (gte-small, 384 numbers per e
   in [crates/memr-embed/src/lib.rs](crates/memr-embed/src/lib.rs)); nothing is downloaded when they match.
 - **Turn it off.** `MEMR_EMBEDDINGS=off`: no download, no worker, keyword search only.
 
+## Usage log
+
+The service keeps a small log of how your assistant uses your notes: one row per tool call, in your own database, with the tool,
+the namespace, the size of the answer, how many entries it returned, whether a search found nothing, and the ids of the entries
+returned. It never stores note text, names or what was searched for. It is what a usage report is built from (which notes are read
+most, which searches miss), so notes can be reorganised to be found faster. A client that sends an `Mcp-Session-Id` header gets its
+calls grouped by it. **Turn it off:** `MEMR_TOOL_STATS=off` (nothing is then recorded).
+
 ## Upgrades
 
 **Looking.** On start and then about every twelve hours the service asks the public image registry (`ghcr.io`) which version tags

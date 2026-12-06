@@ -676,6 +676,7 @@ async fn set_picture(
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
         resolver: None,
+        session: None,
     };
     crate::tools::set_picture_bytes(&mut cx, &id, body.to_vec())
         .await
@@ -693,6 +694,7 @@ async fn remove_picture(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) 
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
         resolver: None,
+        session: None,
     };
     crate::tools::remove_picture_of(&mut cx, &id)
         .await

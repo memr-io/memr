@@ -236,3 +236,45 @@ async fn the_database_itself_refuses_a_second_user() {
     );
     let _ = &mut pg;
 }
+
+#[tokio::test]
+async fn a_tool_call_is_logged_only_for_a_member_and_only_ids_and_sizes() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let tool = unique("tooltest").replace(' ', "_");
+    let ids = vec!["note:a".to_string(), "todo:b".to_string()];
+    pg.record_tool_call(user, ns, &tool, Some("s1"), 120, 2, false, false, &ids)
+        .await
+        .unwrap();
+    // a stranger asking to log into this namespace records nothing, and is told nothing
+    let stranger = Uuid::new_v4();
+    pg.record_tool_call(stranger, ns, &tool, None, 1, 0, false, false, &[])
+        .await
+        .unwrap();
+    let rows = pg.tool_calls(user, ns, 50).await.unwrap();
+    let mine: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["tool"] == tool.as_str())
+        .collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(
+        (
+            mine[0]["result_bytes"].as_i64(),
+            mine[0]["result_count"].as_i64(),
+            mine[0]["session_id"].as_str()
+        ),
+        (Some(120), Some(2), Some("s1"))
+    );
+    assert_eq!(mine[0]["entry_ids"], json!(ids));
+    assert!(
+        pg.tool_calls(stranger, ns, 50)
+            .await
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
