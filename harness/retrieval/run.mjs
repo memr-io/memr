@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Retrieval harness: runs scripted strategies over a fixture layout and a question set and prints calls, bytes, empty
 // searches and hit rate per question. Offline against a mock by default; --live URL runs against a local memrd.
-//   node harness/retrieval/run.mjs [--layout before|after|both] [--strategy NAME|all] [--json] [--live http://127.0.0.1:8787/mcp]
+//   node harness/retrieval/run.mjs [--layout before|after|both] [--strategy NAME|all] [--json] [--live http://127.0.0.1:8787/mcp [--settle SECONDS]]
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { counted } from './lib/metrics.mjs';
@@ -12,8 +12,9 @@ import { strategies } from './lib/strategies.mjs';
 const dir = fileURLToPath(new URL('.', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(`${dir}fixtures/${f}`, 'utf8'));
 
-export async function runOne(layout, strategyName, questions, live) {
-  const be = live ? await liveBackend(live, layout) : mockBackend(layout);
+// `shared` is a backend already seeded for this layout (a live run seeds once per layout, not once per strategy).
+export async function runOne(layout, strategyName, questions, live, settleMs, shared) {
+  const be = shared ?? (live ? await liveBackend(live, layout, undefined, settleMs) : mockBackend(layout));
   try {
     const rows = [];
     for (const q of questions) {
@@ -27,17 +28,20 @@ export async function runOne(layout, strategyName, questions, live) {
     const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
     return { layout: layout.layout, strategy: strategyName, rows,
       totals: { calls: sum('calls'), bytes: sum('bytes'), emptySearches: sum('emptySearches'), hits: rows.filter((r) => r.hit).length, questions: rows.length } };
-  } finally { await be.cleanup(); }
+  } finally { if (!shared) await be.cleanup(); }
 }
 
 export async function main(argv) {
   const arg = (n, d) => { const i = argv.indexOf(n); return i < 0 ? d : argv[i + 1]; };
-  const layoutArg = arg('--layout', 'both'), stratArg = arg('--strategy', 'all'), live = arg('--live');
+  const layoutArg = arg('--layout', 'both'), stratArg = arg('--strategy', 'all'), live = arg('--live'), settleMs = Number(arg('--settle', 30)) * 1000;
   const questions = load('questions.json');
   const layouts = (layoutArg === 'both' ? ['before', 'after'] : [layoutArg]).map((l) => load(`${l}.json`));
   const names = stratArg === 'all' ? Object.keys(strategies) : [stratArg];
   const results = [];
-  for (const l of layouts) for (const s of names) results.push(await runOne(l, s, questions, live));
+  for (const l of layouts) {
+    const be = live ? await liveBackend(live, l, undefined, settleMs) : mockBackend(l);
+    try { for (const s of names) results.push(await runOne(l, s, questions, live, settleMs, be)); } finally { await be.cleanup(); }
+  }
   if (argv.includes('--json')) { console.log(JSON.stringify(results, null, 2)); return results; }
   console.log(`${live ? `live ${live}` : 'mock'}  ${questions.length} questions`);
   console.log('layout  strategy        calls  bytes  empty  hits');

@@ -11,7 +11,7 @@ export function assertLoopback(url) {
   return u;
 }
 
-export async function liveBackend(url, fixture, tag = Math.random().toString(36).slice(2, 7)) {
+export async function liveBackend(url, fixture, tag = Math.random().toString(36).slice(2, 7), settleMs = 8000) {
   assertLoopback(url);
   let id = 0;
   const rpc = async (tool, args) => {
@@ -35,6 +35,9 @@ export async function liveBackend(url, fixture, tag = Math.random().toString(36)
       map[n.id] = j.id; created.push(j.id);
     }
   } catch (e) { await cleanup(); throw e; }
+  // memrd embeds new entries in a background queue: until that finishes a note can only be found by its words, not its
+  // meaning, and the first questions would measure the delay instead of the layout. Wait (0 = do not, e.g. MEMR_EMBEDDINGS=off).
+  if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
   const back = Object.fromEntries(Object.entries(map).map(([k, v]) => [v, k]));
   async function cleanup() {
     for (const c of created.splice(0)) await rpc('update', { id: c, delete: true }).catch(() => {});
