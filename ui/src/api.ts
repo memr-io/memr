@@ -2,8 +2,10 @@
 // `Api` is everything the app asks of a data source; a host that is not memrd supplies its own (see host.ts).
 import type { EventInput, EventRecord, EntityRecord, Link } from "./types.js";
 import type { LiveState } from "./host.js";
+import type { UsageReport } from "./usage.js";
 
 export type { EventInput, EventRecord, EntityRecord, Link, LiveState };
+export type { UsageReport, UsageNote, UsageVisit, UsageSuggestion } from "./usage.js";
 export { api } from "./host.js";
 
 export interface EntitySummary { id: string; kind: string; name: string; subkind: string | null; sensitive: boolean }
@@ -204,6 +206,8 @@ export interface Api {
   taskCounts(eventIds: string[]): Promise<Record<string, number>>;
   /** The plan and what is left of it, or null when there is none to show. */
   limits(): Promise<Limits | null>;
+  /** How the notes are being found (Settings > Usage); a client without one leaves the tab out. */
+  usageReport?(days?: number): Promise<UsageReport>;
   /** A page's place in the hierarchy. */
   tree(entityId: string): Promise<PageTree>;
   // writing: each is one change that can be undone
@@ -248,6 +252,7 @@ export function createApi(): Api {
     taskCounts: async (eventIds) => (eventIds.length ? call<Record<string, number>>(`task-counts?${new URLSearchParams({ ids: eventIds.join(",") })}`) : {}),
     // A self-hosted install has no plan and no write quota, so there is nothing to show.
     limits: async () => null,
+    usageReport: (days = 30) => call<UsageReport>(`usage?days=${days}`),
     tree: (entityId) => call<PageTree>(`tree/${id(entityId)}`),
     flagDetail: (eventId, question) => post(`events/${id(eventId)}/detail-flag`, { question }),
     markDate: (eventId, date_status) => post(`events/${id(eventId)}/date-status`, { date_status }),
