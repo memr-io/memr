@@ -274,6 +274,32 @@ async fn write_event(
             json!(free_id(pg, u, ns, &format!("ev:{start}-{slug}")).await?),
         );
     }
+    copy_event_fields(&mut row, e, cur);
+    if let Some(c) = cur {
+        if row.get("parent_id") == Some(&c["id"]) && !c["id"].is_null() {
+            problems.push("an event can't be its own parent".into());
+        }
+    }
+    set_event_dates(&mut row, e, cur, &mut problems);
+    let text = ["title", "summary", "body", "source"]
+        .iter()
+        .map(|k| js_text(row.get(*k).unwrap_or(&Value::Null)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    problems.extend(common_problems(
+        row.get("sensitive").and_then(Value::as_bool),
+        row.get("visibility").and_then(Value::as_str),
+        &text,
+    ));
+    validate(problems)?;
+    let id = js_text(&row["id"]);
+    let (links, roles) = event_links(e);
+    save(pg, u, ns, &Value::Object(row), &links, &roles).await?;
+    Ok(id)
+}
+
+/// Copy the plain fields the form sent onto the event row, and add the form's source to the old one.
+fn copy_event_fields(row: &mut Map<String, Value>, e: &Map<String, Value>, cur: Option<&Value>) {
     for k in [
         "title",
         "summary",
@@ -281,26 +307,17 @@ async fn write_event(
         "confidence",
         "sensitive",
         "parent_id",
+        "private",
     ] {
         if let Some(v) = given(e, k) {
             row.insert(k.into(), v.clone());
         }
     }
-    if let Some(v) = given(e, "private") {
-        row.insert("private".into(), v.clone());
-    }
     if let Some(v) = given(e, "detail") {
         row.insert("body".into(), v.clone());
     }
     if let Some(v) = given(e, "visibility") {
-        row.insert(
-            "visibility".into(),
-            if v == "shared" {
-                json!("family")
-            } else {
-                v.clone()
-            },
-        );
+        row.insert("visibility".into(), visibility_value(v));
     }
     if let Some(v) = given(e, "lane") {
         row.insert("lane".into(), v.clone());
@@ -316,13 +333,17 @@ async fn write_event(
     if !truthy(row.get("source")) {
         row.insert("source".into(), json!("from-web-app"));
     }
-    if let Some(c) = cur {
-        if row.get("parent_id") == Some(&c["id"]) && !c["id"].is_null() {
-            problems.push("an event can't be its own parent".into());
-        }
-    }
+}
+
+/// Set the event's spans and its dates (from the spans, else the form's start, end and ongoing, else the old ones).
+fn set_event_dates(
+    row: &mut Map<String, Value>,
+    e: &Map<String, Value>,
+    cur: Option<&Value>,
+    problems: &mut Vec<String>,
+) {
     let span_list = given(e, "spans");
-    let sp = normalize_spans(span_list.unwrap_or(&Value::Null), &mut problems);
+    let sp = normalize_spans(span_list.unwrap_or(&Value::Null), problems);
     let dates_given = ["start", "end", "ongoing"]
         .iter()
         .any(|k| e.contains_key(*k));
@@ -355,7 +376,7 @@ async fn write_event(
                 &pick("start", "start_date"),
                 &pick("end", "end_date"),
                 &pick("ongoing", "ongoing"),
-                &mut problems,
+                problems,
             )
         }
     };
@@ -378,19 +399,11 @@ async fn write_event(
     ] {
         row.insert(k.into(), v);
     }
-    let text = ["title", "summary", "body", "source"]
-        .iter()
-        .map(|k| js_text(row.get(*k).unwrap_or(&Value::Null)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    problems.extend(common_problems(
-        row.get("sensitive").and_then(Value::as_bool),
-        row.get("visibility").and_then(Value::as_str),
-        &text,
-    ));
-    validate(problems)?;
-    let id = js_text(&row["id"]);
-    let (links, roles) = match e.get("links").and_then(Value::as_array) {
+}
+
+/// The links the form sent and the roles they replace (none sent: leave the links alone).
+fn event_links(e: &Map<String, Value>) -> (Value, Vec<String>) {
+    match e.get("links").and_then(Value::as_array) {
         Some(list) => (
             json!(
                 list.iter()
@@ -401,9 +414,7 @@ async fn write_event(
             LINKABLE.iter().map(|r| r.to_string()).collect(),
         ),
         None => (json!([]), vec![]),
-    };
-    save(pg, u, ns, &Value::Object(row), &links, &roles).await?;
-    Ok(id)
+    }
 }
 
 async fn add_event(St(s): St<State>, h: HeaderMap, Json(body): Json<Value>) -> Res {
@@ -534,46 +545,17 @@ async fn add_entity(St(s): St<State>, h: HeaderMap, Json(body): Json<Value>) -> 
     Ok(Json(json!({"id": id})))
 }
 
-async fn edit_entity(
-    St(s): St<State>,
-    h: HeaderMap,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> Res {
-    let (mut pg, u, ns) = who_w(&s, &h).await?;
-    let c = object(&body)?;
-    let cur = current(&mut pg, u, ns, &id).await?;
-    let mut row = cur.as_object().unwrap().clone();
-    if let Some(v) = given(c, "name") {
-        row.insert("title".into(), json!(js_text(v).trim()));
+/// What the web app calls "shared" is stored as "family".
+fn visibility_value(v: &Value) -> Value {
+    if v == "shared" {
+        json!("family")
+    } else {
+        v.clone()
     }
-    if let Some(v) = given(c, "detail") {
-        row.insert("body".into(), v.clone());
-    }
-    for k in ["importance", "confidence", "sensitive", "private"] {
-        if let Some(v) = given(c, k) {
-            row.insert(k.into(), v.clone());
-        }
-    }
-    if let Some(v) = given(c, "visibility") {
-        row.insert(
-            "visibility".into(),
-            if v == "shared" {
-                json!("family")
-            } else {
-                v.clone()
-            },
-        );
-    }
-    if truthy(c.get("source")) {
-        row.insert(
-            "source".into(),
-            json!(add_source(
-                &js_text(&cur["source"]),
-                js_text(&c["source"]).trim()
-            )),
-        );
-    }
+}
+
+/// A note's data after an edit: `meta` replaces everything but subkind, subkind and assignee are tidied, and the picture is kept.
+fn note_data(c: &Map<String, Value>, cur: &Value) -> Map<String, Value> {
     // meta replaces everything but subkind, which lives in the same data object.
     let cur_data = cur["data"].as_object().cloned().unwrap_or_default();
     let mut data = match c.get("meta") {
@@ -613,6 +595,43 @@ async fn edit_entity(
             data.insert("assignee".into(), json!(a));
         }
     }
+    data
+}
+
+async fn edit_entity(
+    St(s): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Res {
+    let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let c = object(&body)?;
+    let cur = current(&mut pg, u, ns, &id).await?;
+    let mut row = cur.as_object().unwrap().clone();
+    if let Some(v) = given(c, "name") {
+        row.insert("title".into(), json!(js_text(v).trim()));
+    }
+    if let Some(v) = given(c, "detail") {
+        row.insert("body".into(), v.clone());
+    }
+    for k in ["importance", "confidence", "sensitive", "private"] {
+        if let Some(v) = given(c, k) {
+            row.insert(k.into(), v.clone());
+        }
+    }
+    if let Some(v) = given(c, "visibility") {
+        row.insert("visibility".into(), visibility_value(v));
+    }
+    if truthy(c.get("source")) {
+        row.insert(
+            "source".into(),
+            json!(add_source(
+                &js_text(&cur["source"]),
+                js_text(&c["source"]).trim()
+            )),
+        );
+    }
+    let data = note_data(c, &cur);
     row.insert("data".into(), Value::Object(data));
     let text = ["title", "body", "source"]
         .iter()
