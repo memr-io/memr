@@ -11,7 +11,7 @@ use axum::Router;
 use axum::extract::{Path, Query, State as St};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use memr_core::date::{bounds, parse_date, precision};
 use memr_core::spans::{SpanRow, effective_spans, spans_of};
 use memr_core::text::{level_for, search_window};
@@ -38,6 +38,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/limits", get(limits))
         .route("/api/usage", get(usage))
         .route("/api/export", get(export))
+        .route("/api/import", post(import))
         .route("/api/tree/{id}", get(tree))
         .route("/api/task-counts", get(task_counts))
 }
@@ -724,6 +725,53 @@ async fn usage(St(s): St<State>, h: HeaderMap, Query(q): Query<UsageQ>) -> Res {
 async fn export(St(s): St<State>, h: HeaderMap) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     Ok(Json(pg.export(u, ns).await?))
+}
+
+/// The biggest export file Settings > Your data may send (the app leaves out the history, which an import ignores).
+const MAX_IMPORT_BYTES: usize = 64 << 20;
+
+#[derive(serde::Deserialize)]
+struct ImportQ {
+    /// Do everything and keep nothing: the preview before the person confirms.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Add a `memr-export` document to the install (the same as `memrd import`). Only where there is one namespace: the
+/// database function behind it loads into the owner's.
+async fn import(
+    St(s): St<State>,
+    h: HeaderMap,
+    Query(q): Query<ImportQ>,
+    body: axum::body::Body,
+) -> Res {
+    if !s.svc.tenancy.one_namespace() {
+        return Err(not_found("import is not offered here".into()));
+    }
+    // Who is asking comes first: nobody else gets to send a large body, and the database is not held during the upload.
+    drop(who(&s, &h).await?);
+    let json_type = h
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if !json_type {
+        return Err(ApiErr::one(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send the file as application/json",
+        ));
+    }
+    let bytes = axum::body::to_bytes(body, MAX_IMPORT_BYTES)
+        .await
+        .map_err(|_| {
+            ApiErr::one(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "that file is too large to import here: use `memrd import`",
+            )
+        })?;
+    let doc: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| ApiErr::one(StatusCode::BAD_REQUEST, "not a JSON file"))?;
+    let (mut pg, ..) = who(&s, &h).await?;
+    Ok(Json(pg.import(&doc, q.dry_run).await?))
 }
 
 /// A page's ancestors and every page and to-do nested under it (`api-hosted.ts: tree`).

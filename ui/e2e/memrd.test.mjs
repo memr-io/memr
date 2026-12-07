@@ -7,7 +7,7 @@
 import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import crypto from "node:crypto";
@@ -301,5 +301,36 @@ test("memrd · Settings · Your data: the export downloads as one file with what
   assert.ok(x.lanes.some((l) => l.key === "life"));
   assert.equal(x.counts.entries, x.entries.length);
   await page.locator("#settings-dialog").getByText(`Downloaded ${x.counts.entries} entries`, { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
+});
+
+test("memrd · Settings · Your data: an export file is previewed, imported on confirm, and shows up", { skip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "memr-import-e2e-"));
+  const id = `todo:imported-${tag.slice(4)}`, title = `${tag} Imported to-do`;
+  const good = join(dir, "export.json"), bad = join(dir, "other.json");
+  writeFileSync(good, JSON.stringify({ format: "memr-export", version: 1, links: [], history: [{ id: 1 }], entries: [
+    { id, kind: "note", type: "todo", title, data: { status: "open" } },
+  ] }));
+  writeFileSync(bad, JSON.stringify({ hello: "world" }));
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=data]").click();
+  const dlg = page.locator("#settings-dialog");
+  await dlg.locator("input.data-file").setInputFiles(bad);
+  await dlg.getByText("That is not a memr export file.").waitFor({ timeout: 4000 });
+  await dlg.locator("input.data-file").setInputFiles(good);
+  await dlg.getByText("This adds 1 entry, 0 links and 0 lanes.").waitFor({ timeout: 8000 });
+  // the preview kept nothing
+  assert.ok(!(await (await fetch(`${base}/api/export`)).json()).entries.some((e) => e.id === id));
+  await dlg.locator("button.data-import").click();
+  await dlg.getByText("Added 1 entry, 0 links and 0 lanes.").waitFor({ timeout: 8000 });
+  await page.locator("#tasks").getByText(title).waitFor({ timeout: 8000 });
+  // the same file again: nothing to do, so no button
+  await dlg.locator("input.data-file").setInputFiles(good);
+  await dlg.getByText("1 entry is already here and is left as it is.").waitFor({ timeout: 8000 });
+  assert.equal(await dlg.locator("button.data-import").isVisible(), false);
+  // a page from elsewhere may not import
+  const foreign = await fetch(`${base}/api/import`, { method: "POST", headers: { "content-type": "application/json", origin: "https://elsewhere.example" }, body: "{}" });
+  assert.equal(foreign.status, 403);
   assert.deepEqual(page.errors, []);
 });

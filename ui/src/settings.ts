@@ -5,7 +5,7 @@ import {
   about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, type UpdatesView,
 } from "./about.js";
 import { api, ApiError } from "./api.js";
-import { exportAll, exportFileName, saveFile } from "./export.js";
+import { describeImport, exportAll, exportFileName, importAll, readExport, saveFile } from "./export.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
 import { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "./memrio.js";
@@ -69,13 +69,20 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     });
   }
 
-  // -- your data (self-hosted): download everything as one file ----------------------------------------------------------
+  // -- your data (self-hosted): export everything as one file, import one ----------------------------------------------------------
   function renderData(pane: HTMLElement) {
     pane.innerHTML = `<div class="settings-form"><h3>Export</h3>
       <p>Download your entries, links, lanes and change history as one JSON file.</p>
       <p><button type="button" class="data-export">Download export</button></p>
       <p class="settings-note" role="status" hidden></p>
-      <p class="hint">Picture files are not included, and deleted entries are left out. The file holds everything you have written, so keep it somewhere private. To load it into another install, run <code>memrd import</code> there.</p></div>`;
+      <p class="hint">Picture files are not included, and deleted entries are left out. The file holds everything you have written, so keep it somewhere private.</p>
+      <h3>Import</h3>
+      <p>Add the contents of an export file to this install, from here or from the memr.io app.</p>
+      <p><input type="file" class="data-file" accept=".json,application/json" aria-label="Export file to import"></p>
+      <div class="data-preview" role="status"></div>
+      <p><button type="button" class="data-import" hidden>Import</button></p>
+      <p class="hint">Importing only adds: entries already here are not changed. Change history and picture files are not brought over. A large file can take a few minutes, and the app waits until it is done.</p></div>`;
+    wireImport(pane);
     const button = pane.querySelector<HTMLButtonElement>(".data-export")!;
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -88,6 +95,51 @@ export function initSettings(onLanesChange: () => Promise<void>) {
         note(pane, msg(e));
       }
       button.disabled = false;
+    });
+  }
+
+  /** Pick a file, see what it would add (a dry run), then confirm. */
+  function wireImport(pane: HTMLElement) {
+    const file = pane.querySelector<HTMLInputElement>(".data-file")!;
+    const preview = pane.querySelector<HTMLElement>(".data-preview")!;
+    const go = pane.querySelector<HTMLButtonElement>(".data-import")!;
+    let doc: Record<string, unknown> | null = null;
+    const say = (lines: string[], bad = false) => {
+      preview.innerHTML = lines.map((t) => `<p class="${bad ? "ns-error" : ""}">${escapeHtml(t)}</p>`).join("");
+    };
+    file.addEventListener("change", async () => {
+      doc = null;
+      go.hidden = true;
+      say([]);
+      const picked = file.files?.[0];
+      if (!picked) return;
+      file.disabled = true;
+      say(["Reading the file…"]);
+      try {
+        const read = readExport(await picked.text());
+        const r = await importAll(read, true);
+        say(describeImport(r, false));
+        doc = read;
+        go.hidden = r.added === 0 && r.links === 0;
+      } catch (e) {
+        say([msg(e)], true);
+      }
+      file.disabled = false;
+    });
+    go.addEventListener("click", async () => {
+      if (!doc) return;
+      go.disabled = file.disabled = true;
+      say(["Importing…"]);
+      try {
+        const r = await importAll(doc, false);
+        say(describeImport(r, true));
+        go.hidden = true;
+        file.value = "";
+        await onLanesChange(); // reloads lanes, entries and the page behind the dialog
+      } catch (e) {
+        say([msg(e)], true);
+      }
+      go.disabled = file.disabled = false;
     });
   }
 
