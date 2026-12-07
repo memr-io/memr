@@ -7,7 +7,7 @@
 #
 # Every image is signed with Sigstore keyless signing (the signature says "built by this workflow, in this repository, from this
 # tag"; there is no key to steal) and has a build provenance attestation. The GitHub release lists each image's digest and how to
-# verify it. See "Verify what you pull" in the README.
+# verify it.
 #
 # Actions are pinned to commit hashes, so a moved tag cannot change what runs here; Dependabot proposes updates.
 #
@@ -175,7 +175,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # Signed once, in cosign 3's bundle format, which the updater (cosign 3 since 0.1.9) verifies. Releases up to 0.1.13 were also
       # signed in the older `.sig` format so a 0.1.8 updater (cosign 2) could verify its successor; an install still on that
-      # updater takes a newer compose file by hand (see Upgrades in the README) before it can upgrade past 0.1.13.
+      # updater takes a newer compose file by hand before it can upgrade past 0.1.13.
       - name: Sign the image (Sigstore keyless, by digest)
         run: cosign sign --yes "ghcr.io/memr-io/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
       - name: Attest build provenance
@@ -225,7 +225,7 @@ jobs:
             echo "| \`ghcr.io/memr-io/memr-postgres:$v\` | \`$pg\` |"
             echo "| \`ghcr.io/memr-io/memr-updater:$v\` | \`$up\` |"
             echo
-            echo "Check one before you run it (see \"Verify what you pull\" in the README):"
+            echo "Check one before you run it:"
             echo
             echo '```bash'
             echo "cosign verify ghcr.io/memr-io/memrd@$memrd \\"

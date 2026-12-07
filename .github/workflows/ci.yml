@@ -2,6 +2,7 @@
 #   ui       type-checks, builds and unit-tests the browser app
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
+#   install  runs install.sh as a new user would (against the latest published images)
 #   compose-arm64  the same on an arm64 runner (releases are published for amd64 and arm64)
 name: ci
 on:
@@ -73,6 +74,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compose stack, end to end (build, up, MCP add and search over HTTP)
         run: ./compose-smoke.sh
+
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from nothing, piped as the README says, then run it again
+        run: |
+          export MEMR_DIR="$RUNNER_TEMP/memr"
+          sh < install.sh | tee first.log
+          grep -q '^Setup code: ' first.log
+          curl -fsS http://127.0.0.1:8787/healthz
+          cp "$MEMR_DIR/.env" env.before
+          sh < install.sh
+          cmp env.before "$MEMR_DIR/.env"
 
   compose-arm64:
     runs-on: ubuntu-24.04-arm

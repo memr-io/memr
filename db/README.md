@@ -24,7 +24,7 @@ and calls those functions as the user, the way PostgREST does for hosted.
 - The image's own `auth.uid()` reads only the old `request.jwt.claim.sub`; the prelude replaces it with the current form.
 - The hosted lifecycle jobs (`memr-lifecycle`, `memr-purge`) **delete the data of lapsed plans**. Self-hosted promises
   read-only and never delete, so `selfhost.sql` removes every `memr-*` schedule. The email, embed and pictures jobs
-  are harmless no-ops here (they return when the vault secrets are missing), but the Rust service does that work itself (the embedding worker already does; see the README's "Search by meaning").
+  are harmless no-ops here (they return when the vault secrets are missing), but the Rust service does that work itself (the embedding worker already does).
 - License terms are existing settings: the hosted `personal` plan is 1 seat and 1 namespace, enforced by the same database
   functions as hosted. Nothing new to maintain.
 - **The database image.** The migrations create `pg_cron`, `pg_net` and `pgmq` and use `pgmq` for the embedding queue, so a stock pgvector image is not enough. They were first tested on the Supabase Postgres image (1.16 GB); `image` is now a purpose-built `memr-postgres` (89.6 MB, 36 MB to download) that passes the same migrations and tests. See [../image/README.md](../image/README.md).
