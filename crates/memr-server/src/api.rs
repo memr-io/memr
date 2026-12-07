@@ -37,6 +37,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/todo-graph", get(todo_graph))
         .route("/api/limits", get(limits))
         .route("/api/usage", get(usage))
+        .route("/api/export", get(export))
         .route("/api/tree/{id}", get(tree))
         .route("/api/task-counts", get(task_counts))
 }
@@ -717,6 +718,12 @@ async fn usage(St(s): St<State>, h: HeaderMap, Query(q): Query<UsageQ>) -> Res {
         .await?;
     report["recording"] = json!(crate::mcp::stats_enabled());
     Ok(Json(report))
+}
+
+/// Everything in the namespace as one `memr-export` document, for Settings > Your data (the same as `memrd export`).
+async fn export(St(s): St<State>, h: HeaderMap) -> Res {
+    let (mut pg, u, ns) = who(&s, &h).await?;
+    Ok(Json(pg.export(u, ns).await?))
 }
 
 /// A page's ancestors and every page and to-do nested under it (`api-hosted.ts: tree`).

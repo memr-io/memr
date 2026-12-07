@@ -7,7 +7,7 @@
 import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import crypto from "node:crypto";
@@ -285,4 +285,21 @@ test("memrd · a built-in lane with events cannot be deleted, and the server's r
   page.once("dialog", (d) => d.accept());
   await row.locator("[data-act=delete]").click();
   await page.locator(".lanes-error").getByText(/still has events/).waitFor({ timeout: 8000 });
+});
+
+test("memrd · Settings · Your data: the export downloads as one file with what is in the install", { skip }, async () => {
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=data]").click();
+  const waiting = page.waitForEvent("download");
+  await page.locator("button.data-export").click();
+  const download = await waiting;
+  assert.match(download.suggestedFilename(), /^memr-export-\d{4}-\d{2}-\d{2}\.json$/);
+  const x = JSON.parse(readFileSync(await download.path(), "utf8"));
+  assert.deepEqual([x.format, x.version], ["memr-export", 1]);
+  assert.ok(x.entries.some((e) => e.title === `${tag} Born`));
+  assert.ok(x.lanes.some((l) => l.key === "life"));
+  assert.equal(x.counts.entries, x.entries.length);
+  await page.locator("#settings-dialog").getByText(`Downloaded ${x.counts.entries} entries`, { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
 });

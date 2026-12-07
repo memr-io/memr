@@ -10,7 +10,7 @@
 
 use memr_core::{NewEntry, ValidationError};
 use serde_json::{Value, json};
-use tokio_postgres::{Client, NoTls, Transaction};
+use tokio_postgres::{Client, IsolationLevel, NoTls, Transaction};
 use uuid::Uuid;
 
 pub use tokio_postgres::types::ToSql;
@@ -132,6 +132,10 @@ impl Pg {
 
     /// A transaction acting as `user`, as PostgREST would run their request.
     async fn tx_as(&mut self, user: Uuid) -> Result<Transaction<'_>> {
+        self.tx_as_at(user, IsolationLevel::ReadCommitted).await
+    }
+
+    async fn tx_as_at(&mut self, user: Uuid, level: IsolationLevel) -> Result<Transaction<'_>> {
         let claims = match &self.claims {
             None => json!({"sub": user, "role": "authenticated"}).to_string(),
             Some(c)
@@ -148,7 +152,12 @@ impl Pg {
                 ));
             }
         };
-        let tx = self.client.transaction().await?;
+        let tx = self
+            .client
+            .build_transaction()
+            .isolation_level(level)
+            .start()
+            .await?;
         tx.batch_execute("set local role authenticated").await?;
         tx.u_exec(
             "select set_config('request.jwt.claims', $1, true)",
@@ -348,8 +357,8 @@ impl Pg {
     /// history, through the database's `export_*` functions), plus the lane definitions so an import keeps them.
     /// Deleted entries and picture files are not in it.
     pub async fn export(&mut self, user: Uuid, ns: Uuid) -> Result<Value> {
-        let tx = self.tx_as(user).await?;
-        // One snapshot: pages fetched one after another must describe the same moment.
+        // One snapshot: the pages are fetched one after another and must all describe the same moment.
+        let tx = self.tx_as_at(user, IsolationLevel::RepeatableRead).await?;
         let head = tx
             .u_one(
                 "select jsonb_build_object('format', 'memr-export', 'version', 1,

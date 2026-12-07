@@ -36,7 +36,7 @@ To restore into a fresh stack: `docker compose up -d db` (before the first `init
 (The dump and restore commands were run against a fresh `memr-postgres`: every entry came back, `memr_app` still works.)
 
 **Export and import.** `docker compose exec -T memr /memrd export > memr.json` writes your entries, links, history and lanes
-as one JSON file. `docker compose exec -T memr /memrd import - < memr.json` adds such a file to an install, including one
+as one JSON file (in the app: Settings → Your data). `docker compose exec -T memr /memrd import - < memr.json` adds such a file to an install, including one
 downloaded from the memr.io app; try it with `import --dry-run -` first. Import only adds: an entry already there is left
 as it is. Ids, text and dates are kept. The file's history is not replayed, and picture files are not in an export. This
 is for moving content; to move or protect a whole install (password, token, history, pictures), use backup and restore above and keep the `home` volume.

@@ -5,6 +5,7 @@ import {
   about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, type UpdatesView,
 } from "./about.js";
 import { api, ApiError } from "./api.js";
+import { exportAll, exportFileName, saveFile } from "./export.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
 import { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "./memrio.js";
@@ -32,9 +33,10 @@ export function initSettings(onLanesChange: () => Promise<void>) {
   const connectTab: SettingsTab = { id: "connect", label: "Connect", render: renderConnect };
   const memrioTab: SettingsTab = { id: "memrio", label: "memr.io", render: renderMemrio };
   const aboutTab: SettingsTab = { id: "about", label: "About", render: renderAbout };
+  const dataTab: SettingsTab = { id: "data", label: "Your data", render: renderData };
   const usageTab: SettingsTab = { id: "usage", label: "Usage", render: (pane) => renderUsage(pane) };
   // A host's tabs come first (the person's own account before the lanes), then Lanes, then Connect and About (self-hosted).
-  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(hasUsageReport() ? [usageTab] : []), ...(caps().mode === "selfhost" ? [connectTab, memrioTab, aboutTab] : [])];
+  const tabs: SettingsTab[] = [...(ext().settingsTabs ?? []), lanesTab, ...(hasUsageReport() ? [usageTab] : []), ...(caps().mode === "selfhost" ? [dataTab, connectTab, memrioTab, aboutTab] : [])];
   const panes = new Map<string, HTMLElement>(tabs.map((t) => {
     const pane = document.createElement("section");
     pane.dataset.pane = t.id; pane.hidden = true;
@@ -64,6 +66,28 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     for (const [k, el] of panes) el.hidden = k !== tab.id;
     void Promise.resolve(tab.render(panes.get(tab.id)!, { note, close: () => dlg.close() }, withArgs)).catch((e) => {
       panes.get(tab.id)!.innerHTML = `<p class="ns-error">${escapeHtml(msg(e))}</p>`;
+    });
+  }
+
+  // -- your data (self-hosted): download everything as one file ----------------------------------------------------------
+  function renderData(pane: HTMLElement) {
+    pane.innerHTML = `<div class="settings-form"><h3>Export</h3>
+      <p>Download your entries, links, lanes and change history as one JSON file.</p>
+      <p><button type="button" class="data-export">Download export</button></p>
+      <p class="settings-note" role="status" hidden></p>
+      <p class="hint">Picture files are not included, and deleted entries are left out. The file holds everything you have written, so keep it somewhere private. To load it into another install, run <code>memrd import</code> there.</p></div>`;
+    const button = pane.querySelector<HTMLButtonElement>(".data-export")!;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      note(pane, "Preparing the file…", true);
+      try {
+        const x = await exportAll();
+        saveFile(exportFileName(x), JSON.stringify(x));
+        note(pane, `Downloaded ${x.counts.entries} entries and ${x.counts.links} links.`, true);
+      } catch (e) {
+        note(pane, msg(e));
+      }
+      button.disabled = false;
     });
   }
 
