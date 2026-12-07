@@ -3,6 +3,7 @@
 import { createApi } from "./api.js";
 import { about } from "./about.js";
 import { configureHost, type Capabilities } from "./host.js";
+import { applyName, displayName } from "./install-name.js";
 import { startApp } from "./main.js";
 
 // What this install offers comes from the service (GET /api/config), not from the build.
@@ -19,6 +20,9 @@ configureHost({
     },
   },
 });
+
+// The install's own name (or "memr") as the title, in the header and on the browser tab.
+applyName(document, displayName(caps));
 
 // The version beside the name in the header, so it is always clear which build is open.
 void about().then(({ version }) => {

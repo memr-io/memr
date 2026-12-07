@@ -47,6 +47,8 @@ Add any of these to `~/memr/.env`, then run `docker compose up -d`.
 | `MEMR_EMBEDDINGS=off` | keyword search only, no model download |
 | `MEMR_TOOL_STATS=off` | no usage log |
 
+To give this install its own name (shown as the app's title instead of "memr"), use Settings → About in the app.
+
 ## Privacy
 
 Your notes stay in your database. On its own, the service checks `ghcr.io` for new versions and downloads its search model

@@ -5,7 +5,8 @@
 //! * [`Tenancy`]: which user and namespace that identity works in. Self-hosted: the one owner. Hosted: by membership.
 //! * [`Entitlements`]: what the plan or license allows right now (can it write?). Self-hosted: the signed license.
 //!
-//! Routes: `GET /healthz`, `GET /api/config` (what this deployment is and can do; the viewer reads it at runtime), and
+//! Routes: `GET /healthz`, `GET /api/config` (what this deployment is and can do, and a self-hosted install's name; the viewer
+//! reads it at runtime), and
 //! `POST /mcp` (MCP over streamable HTTP, JSON responses; see [`mcp`]).
 
 pub mod api;
@@ -13,6 +14,7 @@ mod api_write;
 mod connection;
 mod db;
 pub mod embedding;
+pub mod install;
 pub mod mcp;
 pub mod pictures;
 mod routes;
@@ -23,6 +25,7 @@ mod web;
 
 pub use connection::Connection;
 pub use db::{Db, DbGuard};
+pub use install::InstallName;
 pub use routes::{McpHandle, build, router, router_with};
 pub use update::Updates;
 pub use web::{COOKIE as SESSION_COOKIE, WebOptions};
