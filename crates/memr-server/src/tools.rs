@@ -568,47 +568,56 @@ async fn get(cx: &mut Ctx<'_>, a: &Value) -> R {
         return Err(NOT_ON_PLAN.into());
     }
     if r["kind"] == "note" {
-        // A task inside an event is due with the event and reads as expired once it has passed.
-        let mut eff = json!({});
-        if r["type"] == "todo" && truthy(&r["parent_id"]) {
-            let sibs = cx
-                .notes_of(
-                    "todo",
-                    None,
-                    r["parent_id"].as_str(),
-                    None,
-                    false,
-                    false,
-                    100,
-                    None,
-                )
-                .await?;
-            if let Some(row) = sibs.iter().find(|x| txt(&x["id"]) == id) {
-                if row["parent"]["kind"] == "event" {
-                    eff["status"] = row["status"].clone();
-                    if truthy(&row["due"]) {
-                        eff["due"] = row["due"].clone();
-                    }
+        get_note(cx, id, &r).await
+    } else {
+        get_event(cx, id, &r).await
+    }
+}
+
+async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
+    // A task inside an event is due with the event and reads as expired once it has passed.
+    let mut eff = json!({});
+    if r["type"] == "todo" && truthy(&r["parent_id"]) {
+        let sibs = cx
+            .notes_of(
+                "todo",
+                None,
+                r["parent_id"].as_str(),
+                None,
+                false,
+                false,
+                100,
+                None,
+            )
+            .await?;
+        if let Some(row) = sibs.iter().find(|x| txt(&x["id"]) == id) {
+            if row["parent"]["kind"] == "event" {
+                eff["status"] = row["status"].clone();
+                if truthy(&row["due"]) {
+                    eff["due"] = row["due"].clone();
                 }
             }
         }
-        let events: Vec<Value> = cx.events_for(id).await?.iter().map(brief).collect();
-        let mut out = merge(to_note(&r), eff);
-        out["events"] = json!(events);
-        if r["type"] == "todo" {
-            out = merge(out, cx.todo_links(id).await?);
-        }
-        if let Some(p) = crate::pictures::show(cx.pictures, &r["data"]) {
-            out["picture"] = p;
-        }
-        out["parent"] = cx.parent_of(&r["parent_id"]).await?;
-        out["children"] = cx.children_of(id).await?;
-        out["backlinks"] = cx.backlinks(id).await?;
-        out["changes"] = json!(cx.history(id, 5).await?);
-        return Ok(out);
     }
+    let events: Vec<Value> = cx.events_for(id).await?.iter().map(brief).collect();
+    let mut out = merge(to_note(&r), eff);
+    out["events"] = json!(events);
+    if r["type"] == "todo" {
+        out = merge(out, cx.todo_links(id).await?);
+    }
+    if let Some(p) = crate::pictures::show(cx.pictures, &r["data"]) {
+        out["picture"] = p;
+    }
+    out["parent"] = cx.parent_of(&r["parent_id"]).await?;
+    out["children"] = cx.children_of(id).await?;
+    out["backlinks"] = cx.backlinks(id).await?;
+    out["changes"] = json!(cx.history(id, 5).await?);
+    Ok(out)
+}
+
+async fn get_event(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     let ns = cx.ns;
-    let links = cx.q(&format!("select to_jsonb(l) from (select to_id, role from public.link where namespace_id = $1 and from_id = $2 and role in ('person','place','org')) l"), &[&ns, &id]).await?;
+    let links = cx.q("select to_jsonb(l) from (select to_id, role from public.link where namespace_id = $1 and from_id = $2 and role in ('person','place','org')) l", &[&ns, &id]).await?;
     let to_ids: Vec<String> = links.iter().map(|l| txt(&l["to_id"]).to_string()).collect();
     let names = if to_ids.is_empty() {
         vec![]
@@ -670,15 +679,16 @@ async fn get(cx: &mut Ctx<'_>, a: &Value) -> R {
     Ok(out)
 }
 
-async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
-    let limit = n(a, "limit").unwrap_or(25);
-    let offset = n(a, "offset").unwrap_or(0);
-    let full = b(a, "full").unwrap_or(false);
-    let kind = s(a, "kind");
-    let query = s(a, "query");
-    let lane = s(a, "lane");
-    let fmt = |e: &Value| -> Value {
-        if full {
+/// Which slice of a long list a search returns, and whether rows come back whole.
+struct Paging {
+    limit: i64,
+    offset: i64,
+    full: bool,
+}
+
+impl Paging {
+    fn row(&self, e: &Value) -> Value {
+        if self.full {
             return e.clone();
         }
         let mut o = brief(e);
@@ -689,15 +699,17 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
             o["search_window"] = e["search_window"].clone();
         }
         o
-    };
-    // A list says when it is cut short, and how to get the rest, so nothing goes missing silently.
-    let page = |rows: Vec<Value>| -> Value {
+    }
+
+    /// A list says when it is cut short, and how to get the rest, so nothing goes missing silently.
+    fn page(&self, rows: Vec<Value>) -> Value {
+        let (limit, offset) = (self.limit, self.offset);
         let total = rows.len() as i64;
         let events: Vec<Value> = rows
             .iter()
             .skip(offset as usize)
             .take(limit as usize)
-            .map(fmt)
+            .map(|e| self.row(e))
             .collect();
         let next = offset + limit;
         let mut o = json!({"events": events});
@@ -712,7 +724,18 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
             }
         }
         o
+    }
+}
+
+async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
+    let paging = Paging {
+        limit: n(a, "limit").unwrap_or(25),
+        offset: n(a, "offset").unwrap_or(0),
+        full: b(a, "full").unwrap_or(false),
     };
+    let kind = s(a, "kind");
+    let query = s(a, "query");
+    let lane = s(a, "lane");
     let timeline = cx.plan_allows("event").await?;
     let filtered = kind == Some("event")
         || b(a, "needs_detail") == Some(true)
@@ -730,142 +753,18 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
             return Ok(json!({"notes": [], "note": NOT_ON_PLAN}));
         }
         if query.is_none() {
-            let status = s(a, "status").map(String::from).unwrap_or_else(|| {
-                if k == "todo" {
-                    "open".into()
-                } else {
-                    "all".into()
-                }
-            });
-            let (ready, blocked) = (
-                b(a, "ready").unwrap_or(false),
-                b(a, "blocked").unwrap_or(false),
-            );
-            // A to-do list shows open, in-progress and expired together by default: an expired task still needs an answer.
-            let wanted: Option<Vec<String>> = if status == "all" {
-                None
-            } else if status == "open" && !ready && !blocked {
-                Some(vec!["open".into(), "in_progress".into(), "expired".into()])
-            } else {
-                Some(vec![status])
-            };
-            let parent = s(a, "parent").or(s(a, "project"));
-            let notes = cx
-                .notes_of(
-                    k,
-                    wanted,
-                    parent,
-                    s(a, "assignee"),
-                    ready,
-                    blocked,
-                    limit as i32,
-                    s(a, "tag"),
-                )
-                .await?;
-            let rows: Vec<Value> = notes
-                .iter()
-                .map(|r| {
-                    let mut o = obj(r);
-                    let blocked_by = o.remove("blocked_by");
-                    let parent = o.remove("parent");
-                    let claimed = o.remove("claimed");
-                    if let Some(c) = claimed.filter(truthy) {
-                        o.insert("claimed".into(), c);
-                    }
-                    if blocked_by
-                        .as_ref()
-                        .and_then(Value::as_array)
-                        .is_some_and(|x| !x.is_empty())
-                    {
-                        o.insert("blocked_by".into(), blocked_by.unwrap());
-                    }
-                    if let Some(p) = parent.filter(truthy) {
-                        o.insert("parent".into(), p);
-                    }
-                    Value::Object(o)
-                })
-                .collect();
-            let mut out = json!({"notes": rows});
-            if notes.len() as i64 >= limit {
-                out["note"] = json!(format!(
-                    "Showing the first {}; raise limit (up to 100) or narrow by status or tag.",
-                    notes.len()
-                ));
-            }
-            return Ok(out);
+            return list_notes(cx, a, k, paging.limit).await;
         }
     }
     let needs_detail = b(a, "needs_detail") == Some(true);
     if needs_detail || b(a, "needs_date") == Some(true) {
-        let all = cx.live_events().await?;
-        let rank = |p: &Value| match p.as_str() {
-            None => 0,
-            Some("year") => 1,
-            Some("month") => 2,
-            _ => 3,
-        };
-        let mut picked: Vec<&Value> = all
-            .iter()
-            .filter(|r| {
-                lane.is_none_or(|l| r["lane"] == l)
-                    && if needs_detail {
-                        truthy(&r["data"]["needs_detail"])
-                    } else {
-                        r["date_status"] == "needs_date"
-                    }
-            })
-            .collect();
-        picked.sort_by(|x, y| {
-            y["importance"]
-                .as_i64()
-                .cmp(&x["importance"].as_i64())
-                .then_with(|| {
-                    if needs_detail {
-                        std::cmp::Ordering::Equal
-                    } else {
-                        rank(&x["start_prec"]).cmp(&rank(&y["start_prec"]))
-                    }
-                })
-                .then_with(|| cmp_or_9999(&x["sort_start"], &y["sort_start"]))
-                .then_with(|| cmp_str(txt(&x["id"]), txt(&y["id"])))
-        });
-        let rows = picked.iter().map(|r| if needs_detail {
-            merge(to_summary(r), json!({"question": txt(&r["data"]["needs_detail"]["question"])}))
-        } else {
-            merge(to_summary(r), json!({"search_window": search_window(r["start_date"].as_str(), r["end_date"].as_str())}))
-        }).collect();
-        return Ok(page(rows));
+        return list_flagged(cx, needs_detail, lane, &paging).await;
     }
     if let Some(l) = s(a, "linked_to") {
-        return Ok(page(cx.events_for(l).await?));
+        return Ok(paging.page(cx.events_for(l).await?));
     }
     if let Some(q) = query {
-        let ns = cx.ns;
-        let from = s(a, "from").map(|f| bounds(f).0);
-        let to = s(a, "to").map(|t| bounds(t).1);
-        let min = n(a, "min_importance").map(|m| m as i32);
-        // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
-        let qv = crate::embedding::query_vector(cx.embedder, q);
-        let hits = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, $9::text) r",
-            &[&ns, &q, &kind, &lane, &from, &to, &min, &(limit as i32), &qv]).await?;
-        let results: Vec<Value> = hits
-            .iter()
-            .map(|h| {
-                let mut o = brief(h);
-                if h["kind"] != "event" {
-                    o = without(o, &["title", "lane", "start", "end"]);
-                    o["kind"] = h["kind"].clone();
-                    o["name"] = h["title"].clone();
-                }
-                if truthy(&h["summary"]) {
-                    o["summary"] = json!(txt(&h["summary"]).chars().take(160).collect::<String>());
-                }
-                o["score"] = h["score"].clone();
-                o["match"] = h["match"].clone();
-                o
-            })
-            .collect();
-        return Ok(json!({"results": results}));
+        return search_text(cx, a, q, kind, lane, paging.limit).await;
     }
     if truthy(&a["from"]) || truthy(&a["to"]) || truthy(&a["min_importance"]) || truthy(&a["lane"])
     {
@@ -878,12 +777,167 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
                 lane,
             )
             .await?;
-        return Ok(page(rows));
+        return Ok(paging.page(rows));
     }
-    // Overview: lanes, the overall span, life chapters and counts.
     if !timeline {
         return Ok(json!({"namespace": cx.ns, "note": NOT_ON_PLAN}));
     }
+    overview(cx).await
+}
+
+/// A list of one kind of note (to-dos by default open, in progress and expired), filtered by status, parent, assignee and tag.
+async fn list_notes(cx: &mut Ctx<'_>, a: &Value, k: &str, limit: i64) -> R {
+    let status = s(a, "status").map(String::from).unwrap_or_else(|| {
+        if k == "todo" {
+            "open".into()
+        } else {
+            "all".into()
+        }
+    });
+    let (ready, blocked) = (
+        b(a, "ready").unwrap_or(false),
+        b(a, "blocked").unwrap_or(false),
+    );
+    // A to-do list shows open, in-progress and expired together by default: an expired task still needs an answer.
+    let wanted: Option<Vec<String>> = if status == "all" {
+        None
+    } else if status == "open" && !ready && !blocked {
+        Some(vec!["open".into(), "in_progress".into(), "expired".into()])
+    } else {
+        Some(vec![status])
+    };
+    let parent = s(a, "parent").or(s(a, "project"));
+    let notes = cx
+        .notes_of(
+            k,
+            wanted,
+            parent,
+            s(a, "assignee"),
+            ready,
+            blocked,
+            limit as i32,
+            s(a, "tag"),
+        )
+        .await?;
+    let rows: Vec<Value> = notes
+        .iter()
+        .map(|r| {
+            let mut o = obj(r);
+            let blocked_by = o.remove("blocked_by");
+            let parent = o.remove("parent");
+            let claimed = o.remove("claimed");
+            if let Some(c) = claimed.filter(truthy) {
+                o.insert("claimed".into(), c);
+            }
+            if blocked_by
+                .as_ref()
+                .and_then(Value::as_array)
+                .is_some_and(|x| !x.is_empty())
+            {
+                o.insert("blocked_by".into(), blocked_by.unwrap());
+            }
+            if let Some(p) = parent.filter(truthy) {
+                o.insert("parent".into(), p);
+            }
+            Value::Object(o)
+        })
+        .collect();
+    let mut out = json!({"notes": rows});
+    if notes.len() as i64 >= limit {
+        out["note"] = json!(format!(
+            "Showing the first {}; raise limit (up to 100) or narrow by status or tag.",
+            notes.len()
+        ));
+    }
+    Ok(out)
+}
+
+/// Events that need a better date or more detail, most important first.
+async fn list_flagged(
+    cx: &mut Ctx<'_>,
+    needs_detail: bool,
+    lane: Option<&str>,
+    paging: &Paging,
+) -> R {
+    let all = cx.live_events().await?;
+    let rank = |p: &Value| match p.as_str() {
+        None => 0,
+        Some("year") => 1,
+        Some("month") => 2,
+        _ => 3,
+    };
+    let mut picked: Vec<&Value> = all
+        .iter()
+        .filter(|r| {
+            lane.is_none_or(|l| r["lane"] == l)
+                && if needs_detail {
+                    truthy(&r["data"]["needs_detail"])
+                } else {
+                    r["date_status"] == "needs_date"
+                }
+        })
+        .collect();
+    picked.sort_by(|x, y| {
+        y["importance"]
+            .as_i64()
+            .cmp(&x["importance"].as_i64())
+            .then_with(|| {
+                if needs_detail {
+                    std::cmp::Ordering::Equal
+                } else {
+                    rank(&x["start_prec"]).cmp(&rank(&y["start_prec"]))
+                }
+            })
+            .then_with(|| cmp_or_9999(&x["sort_start"], &y["sort_start"]))
+            .then_with(|| cmp_str(txt(&x["id"]), txt(&y["id"])))
+    });
+    let rows = picked.iter().map(|r| if needs_detail {
+        merge(to_summary(r), json!({"question": txt(&r["data"]["needs_detail"]["question"])}))
+    } else {
+        merge(to_summary(r), json!({"search_window": search_window(r["start_date"].as_str(), r["end_date"].as_str())}))
+    }).collect();
+    Ok(paging.page(rows))
+}
+
+/// Keyword search, with meaning too when a model is ready (as hosted).
+async fn search_text(
+    cx: &mut Ctx<'_>,
+    a: &Value,
+    q: &str,
+    kind: Option<&str>,
+    lane: Option<&str>,
+    limit: i64,
+) -> R {
+    let ns = cx.ns;
+    let from = s(a, "from").map(|f| bounds(f).0);
+    let to = s(a, "to").map(|t| bounds(t).1);
+    let min = n(a, "min_importance").map(|m| m as i32);
+    // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
+    let qv = crate::embedding::query_vector(cx.embedder, q);
+    let hits = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, $9::text) r",
+        &[&ns, &q, &kind, &lane, &from, &to, &min, &(limit as i32), &qv]).await?;
+    let results: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            let mut o = brief(h);
+            if h["kind"] != "event" {
+                o = without(o, &["title", "lane", "start", "end"]);
+                o["kind"] = h["kind"].clone();
+                o["name"] = h["title"].clone();
+            }
+            if truthy(&h["summary"]) {
+                o["summary"] = json!(txt(&h["summary"]).chars().take(160).collect::<String>());
+            }
+            o["score"] = h["score"].clone();
+            o["match"] = h["match"].clone();
+            o
+        })
+        .collect();
+    Ok(json!({"results": results}))
+}
+
+/// The no-argument search: lanes, the overall span, life chapters and counts.
+async fn overview(cx: &mut Ctx<'_>) -> R {
     let all = cx.live_events().await?;
     let mut counts: Vec<(String, i64)> = vec![];
     for r in &all {
