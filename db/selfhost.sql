@@ -93,3 +93,106 @@ begin
   end if;
   return old;
 end $$;
+
+-- 6. Import: load a `memr-export` v1 file (the app's "download everything" format) into the owner's home namespace.
+--    It only adds. An entry whose id is already here is left as it is, so running it twice changes nothing. Ids, text and
+--    dates are kept, including created/updated times; the file's history is not replayed (each entry gets a new "create"
+--    change, by "import"). Picture files are not in an export, so picture pointers are dropped; links that leave the
+--    exported namespace are skipped. All or nothing: one bad row and nothing is imported.
+--    Meant to be called by the service's own role, with no `set role`: the database's triggers then treat it as trusted,
+--    which is what lets the original timestamps stand and keeps an import out of the write counters.
+create or replace function selfhost.import(p_doc jsonb)
+  returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid; ns uuid; r jsonb; e public.entry; todo jsonb; later jsonb; n int;
+  added int := 0; skipped int := 0; links int := 0; links_skipped int := 0; lanes int := 0; pictures int := 0; orphans int := 0;
+begin
+  if p_doc ->> 'format' is distinct from 'memr-export' or p_doc ->> 'version' is distinct from '1'
+     or jsonb_typeof(p_doc -> 'entries') is distinct from 'array' then
+    raise exception 'not a memr export (version 1)';
+  end if;
+  select o.user_id, o.namespace_id into uid, ns from selfhost.owner() o;
+  if uid is null then raise exception 'not set up yet: run memrd init'; end if;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  perform set_config('memr.exempt_quota', 'on', true);
+  perform set_config('memr.actor', 'import', true);
+
+  -- Lanes first (events need theirs). The file's own definitions when it has them, else one named after the key.
+  insert into public.lane (namespace_id, key, label, color, position, hidden, builtin)
+  select ns, k.key, coalesce(l ->> 'label', initcap(translate(k.key, '-_', '  '))), l ->> 'color',
+         (select coalesce(max(position), -1) from public.lane where namespace_id = ns) + row_number() over (order by k.key),
+         coalesce((l ->> 'hidden')::boolean, false), false
+  from (select distinct x ->> 'lane' as key from jsonb_array_elements(p_doc -> 'entries') x
+         where x ->> 'kind' = 'event' and x ->> 'lane' is not null) k
+  left join lateral (select y as l from jsonb_array_elements(coalesce(p_doc -> 'lanes', '[]')) y where y ->> 'key' = k.key limit 1) f on true
+  on conflict (namespace_id, key) do nothing;
+  get diagnostics lanes = row_count;
+
+  -- Entries, parents before children. A parent that is neither here nor in the file is dropped from its child.
+  select coalesce(jsonb_agg(x), '[]') into todo from jsonb_array_elements(p_doc -> 'entries') x
+   where not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = x ->> 'id');
+  skipped := jsonb_array_length(p_doc -> 'entries') - jsonb_array_length(todo);
+  while jsonb_array_length(todo) > 0 loop
+    later := '[]';
+    n := 0;
+    for r in select * from jsonb_array_elements(todo) loop
+      if r ->> 'parent_id' is not null
+         and not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'parent_id' and not h.deleted) then
+        if exists (select 1 from jsonb_array_elements(todo) t where t ->> 'id' = r ->> 'parent_id') then
+          later := later || jsonb_build_array(r);
+          continue;
+        end if;
+        r := r - 'parent_id';
+        orphans := orphans + 1;
+      end if;
+      if r -> 'data' ? 'picture' then
+        r := jsonb_set(r, '{data}', (r -> 'data') - 'picture');
+        pictures := pictures + 1;
+      end if;
+      e := jsonb_populate_record(null::public.entry,
+        jsonb_build_object('summary', '', 'body', '', 'data', '{}'::jsonb, 'importance', 6, 'ongoing', false,
+          'date_status', 'needs_date', 'confidence', 'confirmed', 'source', '', 'visibility', 'private', 'sensitive', false,
+          'created_at', now(), 'updated_at', now())
+        || r || jsonb_build_object('namespace_id', ns, 'deleted', false, 'private_to', null, 'created_by', uid, 'updated_by', uid));
+      begin
+        insert into public.entry (namespace_id, id, kind, type, title, summary, body, data, lane, importance, start_date, start_prec,
+          end_date, end_prec, ongoing, sort_start, sort_end, date_status, parent_id, confidence, source, visibility, sensitive,
+          deleted, created_at, updated_at, created_by, updated_by, private_to)
+        values (e.namespace_id, e.id, e.kind, e.type, e.title, e.summary, e.body, e.data, e.lane, e.importance, e.start_date, e.start_prec,
+          e.end_date, e.end_prec, e.ongoing, e.sort_start, e.sort_end, e.date_status, e.parent_id, e.confidence, e.source, e.visibility,
+          e.sensitive, e.deleted, e.created_at, e.updated_at, e.created_by, e.updated_by, e.private_to);
+      exception when others then
+        raise exception 'could not import "%": %', e.id, sqlerrm;
+      end;
+      added := added + 1;
+      n := n + 1;
+    end loop;
+    if n = 0 then raise exception 'entries are inside each other in a circle (for example "%")', later -> 0 ->> 'id'; end if;
+    todo := later;
+  end loop;
+
+  -- Links. "mention" links come from the text, and the entry triggers have already made them.
+  for r in select * from jsonb_array_elements(coalesce(p_doc -> 'links', '[]')) loop
+    continue when r ->> 'role' = 'mention';
+    if r ->> 'to_namespace_id' is distinct from r ->> 'namespace_id'
+       or not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'from_id')
+       or not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'to_id') then
+      links_skipped := links_skipped + 1;
+      continue;
+    end if;
+    insert into public.link (namespace_id, from_id, to_namespace_id, to_id, role, created_at, created_by)
+    values (ns, r ->> 'from_id', ns, r ->> 'to_id', coalesce(r ->> 'role', 'related'), coalesce((r ->> 'created_at')::timestamptz, now()), uid)
+    on conflict do nothing;
+    get diagnostics n = row_count;
+    links := links + n;
+  end loop;
+
+  return jsonb_build_object('added', added, 'already_here', skipped, 'links', links, 'links_skipped', links_skipped,
+    'lanes_added', lanes, 'pictures_dropped', pictures, 'parents_dropped', orphans);
+end $$;
+revoke all on function selfhost.import(jsonb) from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'memr_app') then
+    grant execute on function selfhost.import(jsonb) to memr_app;
+  end if;
+end $$;
