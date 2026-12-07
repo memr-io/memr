@@ -342,6 +342,70 @@ impl Pg {
         Ok(self.client.u_exec(sql, params).await?)
     }
 
+    // --- export and import ---------------------------------------------------------------------------------------
+
+    /// Everything in a namespace as one `memr-export` v1 document: the same shape the app downloads (entries, links,
+    /// history, through the database's `export_*` functions), plus the lane definitions so an import keeps them.
+    /// Deleted entries and picture files are not in it.
+    pub async fn export(&mut self, user: Uuid, ns: Uuid) -> Result<Value> {
+        let tx = self.tx_as(user).await?;
+        // One snapshot: pages fetched one after another must describe the same moment.
+        let head = tx
+            .u_one(
+                "select jsonb_build_object('format', 'memr-export', 'version', 1,
+                    'exportedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+                    'namespace', jsonb_build_object('id', n.id, 'name', n.name),
+                    'lanes', coalesce((select jsonb_agg(to_jsonb(l) - 'namespace_id' order by l.position, l.key)
+                                         from public.lane l where l.namespace_id = n.id), '[]'::jsonb))
+                   from public.namespaces n where n.id = $1",
+                &[&ns],
+            )
+            .await?;
+        let mut doc: Value = head.get(0);
+        for (key, sql) in [
+            (
+                "entries",
+                "select public.export_entries($1, $2::jsonb #>> '{}', 2000)",
+            ),
+            ("links", "select public.export_links($1, $2::jsonb, 5000)"),
+            (
+                "history",
+                "select public.export_history($1, ($2::jsonb #>> '{}')::bigint, 5000)",
+            ),
+        ] {
+            let mut rows = Vec::new();
+            let mut after: Option<Value> = None;
+            loop {
+                let mut page: Value = tx.u_one(sql, &[&ns, &after]).await?.get(0);
+                if let Some(r) = page["rows"].as_array_mut() {
+                    rows.append(r);
+                }
+                after = Some(page["next"].take()).filter(|v| !v.is_null());
+                if after.is_none() {
+                    break;
+                }
+            }
+            doc["counts"][key] = json!(rows.len());
+            doc[key] = Value::Array(rows);
+        }
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    /// Load a `memr-export` document into the owner's home namespace (see `db/selfhost.sql`, section 6) and say what
+    /// happened. With `dry_run`, do all of it and then roll back: the same counts and the same errors, nothing kept.
+    pub async fn import(&mut self, doc: &Value, dry_run: bool) -> Result<Value> {
+        // No `set local role`: the function has to run as the service's own role.
+        let tx = self.client.transaction().await?;
+        let report: Value = tx.u_one("select selfhost.import($1)", &[doc]).await?.get(0);
+        if dry_run {
+            tx.rollback().await?;
+        } else {
+            tx.commit().await?;
+        }
+        Ok(report)
+    }
+
     // --- the hosted functions ----------------------------------------------------------------------------------
 
     pub async fn save_entry(

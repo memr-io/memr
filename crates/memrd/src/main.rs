@@ -101,6 +101,16 @@ enum Cmd {
         #[arg(long, env = "MEMR_LISTEN", default_value = "127.0.0.1:8787")]
         listen: String,
     },
+    /// Write everything (entries, links, history, lanes) as JSON to standard output. Picture files are not included.
+    Export,
+    /// Add the contents of an export (from this command, or the download in the memr.io app) to this install. Nothing
+    /// already here is changed. `-` reads standard input.
+    Import {
+        file: PathBuf,
+        /// Report what would happen without keeping any of it.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Add a note, or with --kind event an event (needs --lane, --confidence and --source).
     Add {
         title: String,
@@ -446,6 +456,38 @@ async fn main() -> Result<()> {
             axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown())
                 .await?;
+        }
+        Cmd::Export => {
+            let (mut pg, user, ns) = connect(&cli).await?;
+            println!("{}", pg.export(user, ns).await?);
+        }
+        Cmd::Import { file, dry_run } => {
+            let text = if file.as_os_str() == "-" {
+                std::io::read_to_string(std::io::stdin()).context("reading standard input")?
+            } else {
+                std::fs::read_to_string(file)
+                    .with_context(|| format!("reading {}", file.display()))?
+            };
+            let doc = serde_json::from_str(&text).context("not a JSON file")?;
+            let (mut pg, ..) = connect(&cli).await?;
+            let r = pg.import(&doc, *dry_run).await?;
+            if *dry_run {
+                println!("dry run, nothing was kept. It would give:");
+            }
+            for (label, key) in [
+                ("entries added", "added"),
+                ("already here (left as they are)", "already_here"),
+                ("links added", "links"),
+                ("links skipped (an end is not here)", "links_skipped"),
+                ("lanes added", "lanes_added"),
+                ("pictures not in the file (dropped)", "pictures_dropped"),
+                (
+                    "entries moved to the top (parent not here)",
+                    "parents_dropped",
+                ),
+            ] {
+                println!("{label}: {}", r[key]);
+            }
         }
         Cmd::Add {
             title,
