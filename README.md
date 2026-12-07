@@ -166,4 +166,5 @@ cargo run -p memrd -- search dentist
 | `image/` | `memr-postgres`, the database image (`image/README.md`) |
 | `Dockerfile`, `compose.yaml` | `memrd` as a small static image; the db + init + service stack |
 
-Releases are tags named `v<version>`; they publish `ghcr.io/memr-io/memrd` and `ghcr.io/memr-io/memr-postgres`.
+Releases are tags named `v<version>`; they publish `ghcr.io/memr-io/memrd`, `ghcr.io/memr-io/memr-postgres` and
+`ghcr.io/memr-io/memr-updater`, each for `linux/amd64` and `linux/arm64` (Apple Silicon Macs included).

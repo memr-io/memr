@@ -15,7 +15,9 @@
 # the org's Packages page, the package, Package settings, Change visibility. (Both are public; the repository needs write access
 # under "Manage Actions access" on each package.)
 #
-# linux/amd64 only for now: arm64 under emulation would take an hour; add it with native arm runners when the repo or plan allows.
+# Each image is for linux/amd64 and linux/arm64. `build` makes each platform on a runner of that architecture (no emulation)
+# and pushes it by digest only; `publish` joins the two under the version tag, and signs and attests that multi-platform digest.
+# Nothing is tagged unless every build succeeded.
 name: release
 on:
   push:
@@ -32,19 +34,22 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: write      # push the image and its signature
-      id-token: write      # the identity Sigstore signs for
-      attestations: write  # the provenance attestation
-      artifact-metadata: write  # records the image's storage in the attestation (without it the attest step warns)
+      packages: write      # push the image
     strategy:
       fail-fast: false
       matrix:
+        image: [memrd, memr-postgres, memr-updater]
+        arch: [amd64, arm64]
         include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
           - image: memrd
             context: .
             file: Dockerfile
@@ -70,37 +75,104 @@ jobs:
             echo "latest=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tags
-        id: tags
-        run: |
-          t="ghcr.io/memr-io/${{ matrix.image }}:${{ steps.v.outputs.version }}"
-          if [ "${{ steps.v.outputs.latest }}" = true ]; then t="$t,ghcr.io/memr-io/${{ matrix.image }}:latest"; fi
-          echo "tags=$t" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          platforms: linux/amd64
-          push: true
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=ghcr.io/memr-io/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
           build-args: VERSION=${{ steps.v.outputs.version }}
-          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.licenses=AGPL-3.0-or-later
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+      - name: Record this platform's digest
+        run: |
+          mkdir platform
+          echo "${{ steps.build.outputs.digest }}" > "platform/${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-${{ matrix.image }}-${{ matrix.arch }}
+          path: platform/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write      # tag the image and push its signature
+      id-token: write      # the identity Sigstore signs for
+      attestations: write  # the provenance attestation
+      artifact-metadata: write  # records the image's storage in the attestation (without it the attest step warns)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: memrd
+            description: 'Self-hosted memr: your notes, to-dos and life events, answering MCP on your own machine'
+          - image: memr-postgres
+            description: 'PostgreSQL 17 for self-hosted memr: pgvector, pg_cron, pgmq, pgcrypto; no JIT'
+          - image: memr-updater
+            description: 'Optional updater for self-hosted memr: checks the signature on a new release, backs up, switches, and rolls back if it does not start'
+    steps:
+      - name: Version
+        id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: platform-${{ matrix.image }}-*
+          merge-multiple: true
+          path: platform
+      - name: Tags
+        id: tags
+        run: |
+          t="ghcr.io/memr-io/${{ matrix.image }}:${{ steps.v.outputs.version }}"
+          if [ "${{ steps.v.outputs.latest }}" = true ]; then t="$t,ghcr.io/memr-io/${{ matrix.image }}:latest"; fi
+          echo "tags=$t" >> "$GITHUB_OUTPUT"
+      - name: Join the platforms under the tags
+        id: build
+        env:
+          IMAGE: ghcr.io/memr-io/${{ matrix.image }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+          DESCRIPTION: ${{ matrix.description }}
+        run: |
+          args=()
+          IFS=, read -ra tags <<< "$TAGS"
+          for t in "${tags[@]}"; do args+=(-t "$t"); done
+          docker buildx imagetools create "${args[@]}" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-or-later" \
+            "$IMAGE@$(cat platform/amd64.txt)" "$IMAGE@$(cat platform/arm64.txt)"
+          digest=$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -er .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # Signed once, in cosign 3's bundle format, which the updater (cosign 3 since 0.1.9) verifies. Releases up to 0.1.13 were also
       # signed in the older `.sig` format so a 0.1.8 updater (cosign 2) could verify its successor; an install still on that
       # updater takes a newer compose file by hand (see Upgrades in the README) before it can upgrade past 0.1.13.

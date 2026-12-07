@@ -2,6 +2,7 @@
 #   ui       type-checks, builds and unit-tests the browser app
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
+#   compose-arm64  the same on an arm64 runner (releases are published for amd64 and arm64)
 name: ci
 on:
   push:
@@ -71,4 +72,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compose stack, end to end (build, up, MCP add and search over HTTP)
+        run: ./compose-smoke.sh
+
+  compose-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose stack, end to end, on arm64
         run: ./compose-smoke.sh
