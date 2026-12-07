@@ -1215,30 +1215,57 @@ mod tests {
             session: None,
         };
         let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
-        let (_, proj) = call_tool(&mut cx, "add", json!({"kind": "project", "name": format!("Numbers {tag}")})).await;
+        let (_, proj) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "project", "name": format!("Numbers {tag}")}),
+        )
+        .await;
         let mut ids = vec![];
         for name in ["One", "Two", "Three"] {
-            let (_, t) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": name, "parent_id": proj["id"]})).await;
+            let (_, t) = call_tool(
+                &mut cx,
+                "add",
+                json!({"kind": "todo", "name": name, "parent_id": proj["id"]}),
+            )
+            .await;
             ids.push(t["id"].clone());
         }
         // a chat with no number is given one
         let (e, first) = call_tool(&mut cx, "claim_task", json!({"id": ids[0]})).await;
         let by1 = first["by"].as_str().unwrap_or("").to_string();
-        let num = |by: &str| by.strip_prefix("claude-").and_then(|k| k.parse::<i64>().ok());
-        assert!(!e && first["claimed"] == true && num(&by1).is_some(), "{first}");
+        let num = |by: &str| {
+            by.strip_prefix("claude-")
+                .and_then(|k| k.parse::<i64>().ok())
+        };
+        assert!(
+            !e && first["claimed"] == true && num(&by1).is_some(),
+            "{first}"
+        );
         // another chat is given a different one, while the first still holds its to-do
         let (_, second) = call_tool(&mut cx, "claim_task", json!({"id": ids[1]})).await;
         let by2 = second["by"].as_str().unwrap_or("").to_string();
-        assert!(second["claimed"] == true && num(&by2).is_some() && by2 != by1, "{second}");
+        assert!(
+            second["claimed"] == true && num(&by2).is_some() && by2 != by1,
+            "{second}"
+        );
         // the first chat passes its number back: its second to-do is held under the same id, not a new one
-        let (_, third) = call_tool(&mut cx, "claim_task", json!({"id": ids[2], "n": num(&by1)})).await;
-        assert!(third["claimed"] == true && third["by"] == by1.as_str(), "{third}");
+        let (_, third) =
+            call_tool(&mut cx, "claim_task", json!({"id": ids[2], "n": num(&by1)})).await;
+        assert!(
+            third["claimed"] == true && third["by"] == by1.as_str(),
+            "{third}"
+        );
         // it can still renew the first
-        let (_, again) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "n": num(&by1)})).await;
+        let (_, again) =
+            call_tool(&mut cx, "claim_task", json!({"id": ids[0], "n": num(&by1)})).await;
         assert!(again["already_yours"] == true, "{again}");
         // a name the agent picks itself is refused
         let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
-        assert!(e && v.as_str().unwrap_or("").contains("Unknown argument"), "{v}");
+        assert!(
+            e && v.as_str().unwrap_or("").contains("Unknown argument"),
+            "{v}"
+        );
     }
 
     #[tokio::test]
@@ -1270,43 +1297,23 @@ mod tests {
         let (_, c) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": "Third", "parent_id": proj["id"], "blocked_by": [a["id"]]})).await;
 
         // the first claim wins; the by name is lowercased
-        let (e, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": a["id"], "n": 1}),
-        )
-        .await;
+        let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": a["id"], "n": 1})).await;
         assert!(
             !e && v["claimed"] == true && v["by"] == "claude-1" && v["change"].is_i64(),
             "{v}"
         );
         // the second is told who has it, and nothing changes
-        let (e, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": a["id"], "n": 2}),
-        )
-        .await;
+        let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": a["id"], "n": 2})).await;
         assert!(
             !e && v["claimed"] == false
                 && v["reason"] == "in_progress"
                 && v["held_by"] == "claude-1",
             "{v}"
         );
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": a["id"], "n": 1}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": a["id"], "n": 1})).await;
         assert!(v["claimed"] == true && v["already_yours"] == true, "{v}");
         // a blocked to-do cannot be claimed, also while its blocker is only in progress
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": c["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": c["id"], "n": 2})).await;
         assert!(
             v["claimed"] == false
                 && v["reason"] == "blocked"
@@ -1415,12 +1422,7 @@ mod tests {
             "{g}"
         );
         // released, so the other assistant can take it
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": a["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": a["id"], "n": 2})).await;
         assert!(v["claimed"] == true && v["by"] == "claude-2", "{v}");
         // finishing it frees what waits on it and ends the claim; a finished to-do cannot be claimed
         let (e, v) = call_tool(
@@ -1430,27 +1432,12 @@ mod tests {
         )
         .await;
         assert!(!e, "{v}");
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": a["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": a["id"], "n": 2})).await;
         assert!(v["claimed"] == false && v["reason"] == "done", "{v}");
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": c["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": c["id"], "n": 2})).await;
         assert!(v["claimed"] == true, "{v}");
         // watchdog: a claim nobody renewed for 6 hours is stale, flagged, and only then can another assistant take it over
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": b["id"], "n": 1}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": b["id"], "n": 1})).await;
         assert!(v["claimed"] == true, "{v}");
         let (_, w) = call_tool(&mut cx, "whats_next", json!({})).await;
         assert!(
@@ -1483,12 +1470,7 @@ mod tests {
             "{w}"
         );
         // the holder renewing makes it fresh again; renewal is not a new claim
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": b["id"], "n": 1}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": b["id"], "n": 1})).await;
         assert!(v["already_yours"] == true, "{v}");
         let (_, w) = call_tool(&mut cx, "whats_next", json!({})).await;
         assert!(
@@ -1501,21 +1483,11 @@ mod tests {
                 .is_null(),
             "{w}"
         );
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": b["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": b["id"], "n": 2})).await;
         assert!(v["claimed"] == false && v["reason"] == "in_progress", "{v}");
         // lapsed again: now claude-2 may have it, and is told whose it was
         cx.q(&age(7), &[&bid]).await.unwrap();
-        let (_, v) = call_tool(
-            &mut cx,
-            "claim_task",
-            json!({"id": b["id"], "n": 2}),
-        )
-        .await;
+        let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": b["id"], "n": 2})).await;
         assert!(
             v["claimed"] == true && v["took_over_from"] == "claude-1" && v["by"] == "claude-2",
             "{v}"
