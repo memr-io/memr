@@ -12,7 +12,7 @@ const parentOf = (n: Note) => { const p = n.parent ? byId(n.parent) : null; retu
 const row = (n: Note): NoteRow => ({
   id: n.id, kind: n.kind, name: n.name, snippet: (n.detail ?? "").slice(0, 160), status: status(n), due: n.due ?? null, assignee: n.assignee ?? null,
   tags: n.tags ?? null, meta: { ...(n.status ? { status: n.status } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) },
-  blocked_by: openBlockers(n).map((b) => ({ id: b.id, name: b.name })), project: parentOf(n), updated: n.updated ?? "2026-11-27T20:00:00Z",
+  blocked_by: openBlockers(n).map((b) => ({ id: b.id, name: b.name })), subkind: n.subkind ?? null, project: parentOf(n), updated: n.updated ?? "2026-11-27T20:00:00Z",
 });
 // -- fault injection ----------------------------------------------------------------
 // window.__mock (set up before the app runs, e.g. from Playwright's addInitScript via window.__mockInit) shapes every call:

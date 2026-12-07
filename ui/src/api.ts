@@ -130,6 +130,8 @@ export interface NoteRow {
   assignee?: string | null;
   tags: string[] | null;
   meta: Record<string, unknown>;
+  /** A page's role inside its parent (rules, log, decisions, scratch), if it has one. Older servers leave it out. */
+  subkind?: string | null;
   /** To-dos: the unfinished to-dos in the way (empty or missing when it can be started). */
   blocked_by?: { id: string; name: string }[];
   /** An in-progress to-do: which assistant holds it, since when, and whether the claim lapsed (6 hours without a renewal). */

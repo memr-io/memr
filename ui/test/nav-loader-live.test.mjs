@@ -14,38 +14,38 @@ const deferred = () => { let resolve, reject; const p = new Promise((a, b) => { 
 
 // -- nav ----------------------------------------------------------------------------------
 
-test("mode comes from ?timeline, else the remembered choice, else Tasks", () => {
+test("mode comes from ?timeline, else the remembered choice, else Pages", () => {
   assert.deepEqual(nav.readMode("?timeline=1", null), { mode: "timeline", remember: "1" });
   assert.deepEqual(nav.readMode("?timeline=0", "1"), { mode: "tasks", remember: "0" });
   assert.deepEqual(nav.readMode("", "1"), { mode: "timeline", remember: null });
   assert.deepEqual(nav.readMode("?x=1", null), { mode: "tasks", remember: null });
-  assert.equal(nav.kindFromTab("projects"), "project");
-  assert.equal(nav.kindFromTab(null), "todo");
+  assert.equal(nav.placeFromTab("projects"), "pages", "old Projects and Notes links land on the pages");
+  assert.equal(nav.placeFromTab("notes"), "pages");
+  assert.equal(nav.placeFromTab(null), "todos");
 });
 
-test("the three task tabs go to a list and leave any project, sheet or other mode", () => {
-  const start = nav.merge(nav.initialNav(), { mode: "timeline", sheet: "more" });
-  const todos = nav.merge(start, nav.tabPatch("tasks", "note"));
-  assert.deepEqual([todos.mode, todos.kind, todos.projectId, todos.sheet], ["tasks", "todo", null, null]);
-  assert.equal(nav.tabPatch("projects", "note").kind, "project");
-  assert.equal(nav.tabPatch("notes", "memory").kind, "memory", "Notes returns to the kind last looked at");
-  assert.equal(nav.tabPatch("notes", "todo").kind, "note");
+test("the To-dos and Pages tabs go to the top of their place and leave any page, sheet or other mode", () => {
+  const start = nav.merge(nav.initialNav(), { mode: "timeline", sheet: "more", pageId: "project:a" });
+  const todos = nav.merge(start, nav.tabPatch("todos"));
+  assert.deepEqual([todos.mode, todos.place, todos.pageId, todos.sheet], ["tasks", "todos", null, null]);
+  const pages = nav.merge(start, nav.tabPatch("pages"));
+  assert.deepEqual([pages.place, pages.pageId], ["pages", null]);
 });
 
-test("a project page is a to-do list narrowed; leaving todos or the project drops the other", () => {
-  const page = nav.merge(nav.initialNav(), { kind: "todo", projectId: "project:a", todoView: "tree" });
-  assert.equal(nav.activeTab(page), "projects", "a project's own page keeps Projects lit");
-  const away = nav.merge(page, { kind: "note" });
-  assert.deepEqual([away.projectId, away.todoView], [null, "open"], "Tree belongs to a project page");
+test("an open page is one of the pages; Inside belongs to a page", () => {
+  const page = nav.merge(nav.initialNav(), { pageId: "memory:a", todoView: "tree" });
+  assert.equal(page.place, "pages");
+  assert.equal(nav.activeTab(page), "pages", "a page keeps Pages lit");
+  const away = nav.merge(page, { place: "todos", pageId: null });
+  assert.equal(away.todoView, "open", "Inside belongs to a page");
   assert.equal(nav.merge(nav.initialNav(), { todoView: "tree" }).todoView, "open");
-  assert.equal(nav.merge(nav.initialNav(), { projectId: "project:a", kind: "project" }).projectId, null, "a project page is to-dos");
+  assert.ok(nav.isPageKind("memory") && nav.isPageKind("project") && !nav.isPageKind("todo") && !nav.isPageKind("person"));
 });
 
 test("exactly one tab is lit, from the state alone", () => {
   const n = nav.initialNav();
-  assert.equal(nav.activeTab(n), "tasks");
-  assert.equal(nav.activeTab({ ...n, kind: "goal" }), "notes");
-  assert.equal(nav.activeTab({ ...n, kind: "project" }), "projects");
+  assert.equal(nav.activeTab(n), "todos");
+  assert.equal(nav.activeTab({ ...n, place: "pages" }), "pages");
   assert.equal(nav.activeTab({ ...n, section: "events" }), "feed");
   assert.equal(nav.activeTab({ ...n, mode: "timeline", tlView: "graph" }), "feed", "Graph is inside Timeline");
   assert.equal(nav.activeTab({ ...n, sheet: "filters" }), "filters");
@@ -55,7 +55,8 @@ test("the view key changes only when the data shown changes", () => {
   const n = nav.initialNav();
   const k = (x, wide = false) => nav.viewKey(x, wide);
   assert.equal(k(n), k({ ...n, sheet: "more" }));
-  assert.notEqual(k(n), k({ ...n, kind: "project" }));
+  assert.notEqual(k(n), k({ ...n, place: "pages" }));
+  assert.equal(k({ ...n, place: "pages" }), k({ ...n, place: "pages", todoWho: "sam" }), "the outline has no filters");
   assert.notEqual(k(n), k({ ...n, todoWho: "sam" }));
   assert.notEqual(k({ ...n, mode: "timeline", tlView: "feed" }, true), k({ ...n, mode: "timeline", tlView: "graph" }, true), "the List | Graph switch works on a wide screen too");
   assert.equal(nav.mainView({ ...n, mode: "timeline", tlView: "feed" }, false), "feed");
@@ -64,10 +65,10 @@ test("the view key changes only when the data shown changes", () => {
   assert.equal(nav.mainView({ ...n, section: "events" }, true), "feed");
 });
 
-test("the hash mirrors the open panel, else the open project", () => {
-  assert.equal(nav.hashFor({ projectId: null }, null), "");
-  assert.equal(nav.hashFor({ projectId: "project:a b" }, null), "entity=project%3Aa%20b");
-  assert.equal(nav.hashFor({ projectId: "project:a" }, { kind: "event", id: "ev:1" }), "event=ev%3A1");
+test("the hash mirrors the open panel, else the open page", () => {
+  assert.equal(nav.hashFor({ pageId: null }, null), "");
+  assert.equal(nav.hashFor({ pageId: "project:a b" }, null), "entity=project%3Aa%20b");
+  assert.equal(nav.hashFor({ pageId: "project:a" }, { kind: "event", id: "ev:1" }), "event=ev%3A1");
   assert.deepEqual(nav.parseHash("#entity=todo%3Ax"), { kind: "entity", id: "todo:x" });
   assert.equal(nav.parseHash("#other"), null);
 });

@@ -77,19 +77,19 @@ export const ready = (page, mode = "tasks", timeout = 5000) =>
     : matchMedia("(max-width: 760px)").matches ? !!document.querySelector("#feed .feed-item") : /Started at Acme/.test(document.getElementById("timeline")?.innerText ?? "")), mode, { timeout });
 
 export const activeTab = (page) => page.evaluate(() => [...document.querySelectorAll(".tabbar button.active")].map((b) => b.dataset.tab).join(","));
-/** Which list the Tasks page is showing: "todo", "project" or "note" (read from the lit kind button), "" while loading or on an error. */
-export const shownKind = (page) => page.evaluate(() => document.querySelector("#tasks .task-kinds .seg-btn.active")?.dataset.notesKind ?? "");
-export const waitKind = (page, kind, timeout = 4000) => page.waitForFunction((k) => document.querySelector("#tasks .task-kinds .seg-btn.active")?.dataset.notesKind === k, kind, { timeout });
+/** What the Pages pane is showing: "todos" (My to-dos), "pages" (the outline) or "page" (one page); "" while loading or on an error. */
+export const shownKind = (page) => page.evaluate(() => document.getElementById("tasks")?.dataset.shown ?? "");
+export const waitKind = (page, kind, timeout = 4000) => page.waitForFunction((k) => document.getElementById("tasks")?.dataset.shown === k, kind, { timeout });
 export const tasksHeading = (page) => page.evaluate(() => document.querySelector("#tasks h2")?.textContent?.trim() ?? "");
 export const tasksText = (page) => page.evaluate(() => document.getElementById("tasks")?.innerText ?? "");
 export const loadingShown = (page) => page.evaluate(() => (window.__loadingSeen ?? 0));
 
-/** The same navigation a person does: a bottom tab on a phone, the header switch and kind buttons on a wide screen. */
+/** The same navigation a person does: a bottom tab on a phone, the header switch and the sidebar on a wide screen. */
 export async function goto(page, device, target) {
-  if (device.phone) { await page.locator(`.tabbar [data-tab=${target === "todos" ? "tasks" : target === "timeline" ? "feed" : target}]`).click(); return; }
+  if (device.phone) { await page.locator(`.tabbar [data-tab=${target === "timeline" ? "feed" : target}]`).click(); return; }
   if (target === "timeline") await page.locator("[data-switch-view=list]").click();
   else if (target === "tasks-mode") await page.locator("[data-switch-view=tasks]").click();
-  else await page.locator(`.task-kinds [data-notes-kind=${target === "todos" ? "todo" : target === "projects" ? "project" : "note"}]`).click();
+  else await page.locator(`#pages-nav [data-place=${target}]`).click();
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -97,12 +97,12 @@ export const setFaults = (page, faults) => page.evaluate((f) => { Object.assign(
 export const emit = (page) => page.evaluate(() => window.__mock.emit());
 export const calls = (page, name) => page.evaluate((n) => window.__mock.calls.filter((c) => c[0] === n).length, name);
 
-/** Record every list kind the Tasks page shows from now on, so a test can see a stale page flash up and be replaced. */
+/** Record everything the Pages pane shows from now on, so a test can see a stale view flash up and be replaced. */
 export const trackKinds = (page) => page.evaluate(() => {
   window.__kinds = [];
-  const read = () => document.querySelector("#tasks .task-kinds .seg-btn.active")?.dataset.notesKind ?? "";
+  const read = () => document.getElementById("tasks").dataset.shown ?? "";
   const note = () => { const k = read(); if (k && window.__kinds[window.__kinds.length - 1] !== k) window.__kinds.push(k); };
   note();
-  new MutationObserver(note).observe(document.getElementById("tasks"), { childList: true, subtree: true });
+  new MutationObserver(note).observe(document.getElementById("tasks"), { childList: true, subtree: true, attributes: true, attributeFilter: ["data-shown"] });
 });
 export const kindsSeen = (page) => page.evaluate(() => window.__kinds);

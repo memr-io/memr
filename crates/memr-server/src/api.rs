@@ -675,10 +675,17 @@ async fn notes(St(s): St<State>, h: HeaderMap, Query(q): Query<NotesQ>) -> Res {
         m.remove("subkind");
         Value::Object(m)
     };
+    let subkind_of = |id: &str| {
+        data.iter()
+            .find(|d| text(&d["id"]) == id)
+            .map(|d| d["data"]["subkind"].clone())
+            .filter(|v| v.is_string())
+            .unwrap_or(Value::Null)
+    };
     Ok(Json(json!(got.iter().map(|r| json!({
         "id": r["id"], "kind": r["kind"], "name": r["name"], "snippet": or(&r["snippet"], json!("")),
         "status": if r["status"].is_null() { if q.kind == "todo" { json!("open") } else { Value::Null } } else { r["status"].clone() },
-        "due": r["due"], "assignee": r["assignee"], "tags": r["tags"], "meta": meta_of(text(&r["id"])),
+        "due": r["due"], "assignee": r["assignee"], "tags": r["tags"], "meta": meta_of(text(&r["id"])), "subkind": subkind_of(text(&r["id"])),
         "blocked_by": or(&r["blocked_by"], json!([])), "project": or(&r["parent"], Value::Null), "updated": r["updated"],
         "claimed": or(&r["claimed"], Value::Null),
     })).collect::<Vec<_>>())))

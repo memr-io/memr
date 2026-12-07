@@ -93,12 +93,12 @@ test("memrd · the to-do list shows what the API holds", { skip }, async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("memrd · a project opens on its tree with the to-do nested under it", { skip }, async () => {
+test("memrd · a project opens as a page with the to-do nested under it", { skip }, async () => {
   const page = await open(DESKTOP);
-  await page.locator("#tasks .task-kinds [data-notes-kind=project]").click();
-  await page.getByText(`${tag} Garden`).first().click();
+  await page.locator("#pages-nav [data-place=pages]").click();
+  await page.locator("#tasks").getByText(`${tag} Garden`).first().click();
   await page.locator("#tasks").getByText(`${tag} Dig the bed`).waitFor({ timeout: 8000 });
-  assert.match(await text(page, "#tasks"), new RegExp(`Projects[\\s\\S]*${tag} Garden`));
+  assert.match(await text(page, "#tasks"), new RegExp(`Pages[\\s\\S]*${tag} Garden`));
   assert.deepEqual(page.errors, []);
 });
 
