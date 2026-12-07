@@ -1,7 +1,7 @@
 import "./style.css";
 
 import { bounds } from "./dates.js";
-import { api, ApiError, NOTE_KINDS, withStatus, type FindHit, type Backlink, type NoteRow, type TaskRow, type EntityDetail, type EntitySummary, type EventDetail, type EventSummary, type Manifest, type Change, type LiveState } from "./api.js";
+import { api, ApiError, NOTE_KINDS, withStatus, type FindHit, type Backlink, type NoteRow, type TaskRow, type EntityDetail, type EntitySummary, type EventDetail, type EventSummary, type Manifest, type Change, type LiveState, type PageTree } from "./api.js";
 import { caps, ext, type AppHandle } from "./host.js";
 import { Feed, type FeedKind } from "./feed.js";
 import { LifeGraph } from "./graph.js";
@@ -11,12 +11,13 @@ import { watchForUpdate } from "./about.js";
 import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
-import { SHOWN_ROLES, type ShownRole } from "./projects.js";
-import { ago, analyseTodos, deriveNotes, kindSwitchHtml, loadNotesData, renderNotes, whoTag, type NotesSpec } from "./notes-view.js";
+import { SHOWN_ROLES, withoutRoles, type ShownRole } from "./projects.js";
+import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, sidebarHtml, whoTag, type NotesSpec } from "./notes-view.js";
+import { crumbsHtml } from "./crumbs.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
 import { TimeoutError, withTimeout } from "./net.js";
-import { activeTab, hashFor, initialNav, kindFromTab, mainView, merge, parseHash, readMode, tabPatch, viewKey, type Nav, type PanelRef, type TodoView } from "./nav.js";
+import { activeTab, hashFor, initialNav, isPageKind, placeFromTab, mainView, merge, parseHash, readMode, tabPatch, viewKey, type Nav, type PanelRef, type TodoView } from "./nav.js";
 
 // How the app is put together (the full map of state and load paths is in viewer/STATE.md):
 //  - `nav` (nav.ts) says which page this is. `go()` is the only thing that changes it, and `syncChrome()` is the only thing that
@@ -57,7 +58,7 @@ let nav: Nav = (() => {
   if (start.remember) store.set("lt.timeline", start.remember);
   return merge(initialNav(), {
     mode: start.mode,
-    kind: kindFromTab(params.get("tab")), // ?tab= comes from links made before the modes switched in the page
+    place: placeFromTab(params.get("tab")), // ?tab= comes from links made before the modes switched in the page
     tlView: (store.get("lt.view") ?? (window.matchMedia("(max-width: 760px)").matches ? "feed" : "graph")) === "graph" ? "graph" : "feed",
     section: "tasks",
   });
@@ -126,6 +127,45 @@ function syncChrome() {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => el.classList.toggle("active", el.dataset.tab === lit));
   document.querySelectorAll<HTMLElement>("[data-switch-view]").forEach((el) => el.classList.toggle("active", el.dataset.switchView === ((switchesMode() ? nav.mode === "timeline" : nav.section === "events") ? "list" : "tasks")));
   document.querySelectorAll<HTMLElement>("[data-tl-view]").forEach((el) => el.classList.toggle("active", el.dataset.tlView === nav.tlView));
+  b.classList.toggle("has-side", tasks && nav.section === "tasks");
+  drawSidebar();
+}
+
+// -- the sidebar: My to-dos, All pages, and every page as an outline (wide screens, Pages mode) ----------------------
+
+// A host page without the sidebar element simply has no sidebar.
+const sideEl: HTMLElement = $("pages-nav") ?? document.createElement("nav");
+let sideData: { pages: NoteRow[]; openTodos: NoteRow[] } | null = null;
+let sideDrawn = "";
+/** The pages whose branch is unfolded in the sidebar (remembered in the browser); the branch of the open page always is. */
+const sideOpen = new Set<string>(JSON.parse(store.get("lt.sideOpen") ?? "[]") as string[]);
+
+function drawSidebar() {
+  if (!sideData) return;
+  const html = sidebarHtml(outlineOf(sideData.pages, sideData.openTodos), { place: nav.place, pageId: nav.pageId, open: sideOpen, todos: sideData.openTodos.length });
+  if (html === sideDrawn) return;
+  const keep = sideEl.scrollTop;
+  sideEl.innerHTML = html;
+  sideEl.scrollTop = keep;
+  sideDrawn = html;
+}
+
+function setSidebar(pages: NoteRow[], openTodos: NoteRow[]) { sideData = { pages, openTodos }; drawSidebar(); }
+
+/** Load the sidebar's pages. Best effort: the sidebar keeps what it had if this fails. */
+const sideLoad = new Loader(() => LOAD_TIMEOUT_MS);
+function loadSidebar(): Promise<LoadResult> {
+  if (nav.mode !== "tasks") return Promise.resolve("skipped");
+  return sideLoad.run(() => loadPages(api), { quiet: true, what: "the pages", loading: () => {}, ok: (d) => setSidebar(d.pages, d.openTodos), fail: () => {} });
+}
+
+function toggleSide(id: string) {
+  const item = sideEl.querySelector(`[data-side-id="${CSS.escape(id)}"]`);
+  const open = item?.classList.contains("collapsed") ?? !sideOpen.has(id);
+  if (open) sideOpen.add(id); else sideOpen.delete(id);
+  store.set("lt.sideOpen", JSON.stringify([...sideOpen]));
+  drawSidebar();
+  sideEl.querySelector<HTMLElement>(`[data-side-toggle="${CSS.escape(id)}"]`)?.focus();
 }
 
 /** Keep the address in step with what is open: a panel's `#event=`/`#entity=`, else the open project. Opening is a step in history; closing replaces it. */
@@ -153,7 +193,7 @@ function persist(prev: Nav) {
 function go(patch: Partial<Nav>, o: { reload?: boolean; closePanel?: boolean; push?: boolean } = {}): Promise<LoadResult | void> {
   const prev = nav;
   nav = merge(nav, patch);
-  const placeChanged = prev.mode !== nav.mode || prev.section !== nav.section || prev.kind !== nav.kind || prev.projectId !== nav.projectId;
+  const placeChanged = prev.mode !== nav.mode || prev.section !== nav.section || prev.place !== nav.place || prev.pageId !== nav.pageId;
   if (placeChanged && o.closePanel !== false) closePanel(false);
   persist(prev);
   syncChrome();
@@ -209,14 +249,17 @@ function setTasksHtml(html: string, key: string, quiet: boolean) {
   void showPictures(tasksEl);
   tasksKey = key;
   tasksDrawn = html;
+  // What is on screen, for tests and styles: "todos", "pages" (the outline) or "page" (one page).
+  const [, place = "", pageId = ""] = key.split("|");
+  tasksEl.dataset.shown = pageId ? "page" : place;
   tasksEl.scrollTop = same ? keep : 0;
   const box = tasksEl.querySelector<HTMLInputElement>("#note-add input[name=name]");
   if (typed && box) box.value = typed;
 }
-function setTasksPlaceholder(html: string) { tasksEl.innerHTML = `<div class="tasks-inner">${html}</div>`; tasksKey = ""; tasksDrawn = ""; }
+function setTasksPlaceholder(html: string) { tasksEl.innerHTML = `<div class="tasks-inner">${html}</div>`; tasksKey = ""; tasksDrawn = ""; delete tasksEl.dataset.shown; }
 
 function notesSpec(tasksMode = nav.mode === "tasks"): NotesSpec {
-  return { kind: nav.kind, todoView: nav.todoView, todoWho: nav.todoWho, treeShowDone: nav.treeShowDone, projectId: nav.projectId, tasksMode, hosted: true };
+  return { place: nav.place, todoView: nav.todoView, todoWho: nav.todoWho, treeShowDone: nav.treeShowDone, pageId: nav.pageId, tasksMode, hosted: true };
 }
 
 /** The to-do, project and notes pages (Tasks mode). */
@@ -232,20 +275,21 @@ function loadTasks(o: { quiet: boolean }): Promise<LoadResult> {
     },
     ok: (data) => {
       if (data.limits) applyLimits(data.limits);
-      if (data.gone) { // the open project was removed elsewhere: back to the list
+      if (data.gone) { // the open page was removed elsewhere: back to the outline
         mainState = "ok";
-        void go({ kind: "project", projectId: null });
+        void go({ place: "pages", pageId: null });
         return;
       }
-      const v = deriveNotes(data, spec, today(), NOTE_KINDS);
+      const v = deriveNotes(data, spec, today());
       notesRows = new Map(v.rows.map((r) => [r.id, r]));
       projectName = data.scope?.name ?? "";
       mainState = "ok";
-      const html = renderNotes(v, spec, { noteKinds: NOTE_KINDS });
+      if (v.isOutline) setSidebar(data.rows, data.openTodos); // the outline just loaded every page: the sidebar can use it
+      const html = renderNotes(v, spec);
       tasksCache.set(key, html);
       setTasksHtml(html, key, o.quiet);
     },
-    fail: (e) => { mainState = "error"; setTasksPlaceholder((spec.projectId ? "" : kindSwitchHtml(spec.kind)) + errorHtml("the list", e)); },
+    fail: (e) => { mainState = "error"; setTasksPlaceholder(errorHtml(spec.pageId ? "the page" : spec.place === "pages" ? "the pages" : "the to-dos", e)); },
   });
 }
 
@@ -532,7 +576,7 @@ async function dropPicture(id: string) {
 
 /** Redraw the open page of an event or note (after its picture changed). */
 const redrawEntry = (id: string) =>
-  nav.projectId === id ? loadMain({ quiet: true }) : shown?.kind === "event" && shown.id === id ? showEvent(id, false) : showEntity(id, true);
+  nav.pageId === id ? loadMain({ quiet: true }) : shown?.kind === "event" && shown.id === id ? showEvent(id, false) : showEntity(id, true);
 
 /** Draw into the panel. A refresh (`keepScroll`) leaves the scroll position where it was. */
 function setPanelHtml(html: string, o: { keepScroll?: boolean } = {}) {
@@ -586,7 +630,7 @@ function drawPanelPage(html: string, quiet: boolean) {
 function openFromHash() {
   const h = parseHash(location.hash);
   if (!h) {
-    if (nav.projectId) { closePanel(); void go({ kind: "project", projectId: null }); }
+    if (nav.pageId) { closePanel(); void go({ pageId: null }); }
     else if (shown) closePanel();
     return;
   }
@@ -703,10 +747,10 @@ function backlinksHtml(backlinks: Backlink[]): string {
     `<li><button type="button" class="link" data-${b.kind === "event" ? "event" : "entity"}="${escapeHtml(b.id)}"><span class="role">${escapeHtml(b.kind)}</span> ${escapeHtml(plain(b.title))}</button></li>`).join("")}</ul>`;
 }
 
-/** Hosted only: a to-do can belong to a project, and a project opens as a page of its own in Tasks mode. */
-function openProject(en: EntityDetail) {
+/** In the Pages mode a page (any note that is not a to-do) opens in the main view, on what is inside it. */
+function openPage(id: string) {
   closePanel(false);
-  return go({ kind: "todo", projectId: en.id, todoView: "tree" }, { push: true }); // a project page opens on its Tree view
+  return go({ place: "pages", pageId: id, todoView: "tree" }, { push: true });
 }
 
 function showEntity(id: string, quiet = false): Promise<LoadResult> {
@@ -715,8 +759,13 @@ function showEntity(id: string, quiet = false): Promise<LoadResult> {
     fetch: async () => {
       try {
         const en = await api.entity(id);
-        const graph = en.kind === "todo" ? await withTimeout(api.todoGraph(), 4000).catch(() => null) : null;
-        return { en, chain: graph ? analyseTodos(graph) : null };
+        // Where a note sits (the pages above it) and what is nested in it: best effort, the panel shows without them.
+        const isNote = !["person", "place", "org"].includes(en.kind);
+        const [graph, tree] = await Promise.all([
+          en.kind === "todo" ? withTimeout(api.todoGraph(), 4000).catch(() => null) : null,
+          isNote ? withTimeout(api.tree(en.id), 4000).catch(() => null) : null,
+        ]);
+        return { en, chain: graph ? analyseTodos(graph) : null, tree };
       } catch (err) {
         if (quiet && err instanceof ApiError && err.status === 404) return null; // removed while it was open
         throw err;
@@ -724,18 +773,29 @@ function showEntity(id: string, quiet = false): Promise<LoadResult> {
     },
     draw(m, q) {
       if (!m) { closePanel(); status("That entry was removed."); return; }
-      const { en, chain } = m;
-      if (nav.mode === "tasks" && en.kind === "project") { void openProject(en); return; }
+      const { en, chain, tree } = m;
+      if (nav.mode === "tasks" && isPageKind(en.kind)) { void openPage(en.id); return; }
       currentEntity = en;
       shown = { kind: "entity", id: en.id };
       openList = null;
       if (!q) syncHash(true);
-      drawPanelPage(entityPanelHtml(en, chain), q);
+      drawPanelPage(entityPanelHtml(en, chain, tree), q);
     },
   });
 }
 
-function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos> | null): string {
+/** Fold or unfold one branch of a hierarchy, and remember it so the branch stays that way when the page is drawn again. */
+function setFolded(item: Element, fold: boolean) {
+  const id = (item as HTMLElement).dataset.treeId;
+  if (!item.querySelector(":scope > .tree")) return;
+  item.classList.toggle("collapsed", fold);
+  if (id) { if (fold) foldedPages.add(id); else foldedPages.delete(id); }
+  const btn = item.querySelector(":scope > .tree-line > .tree-toggle");
+  btn?.setAttribute("aria-expanded", String(!fold));
+  if (btn instanceof HTMLElement) btn.setAttribute("aria-label", `${fold ? "Expand" : "Collapse"} ${btn.dataset.name ?? ""}`.trim());
+}
+
+function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos> | null, tree: PageTree | null = null): string {
   const events = visibleEvents(en.events);
   const isNote = !["person", "place", "org"].includes(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string };
@@ -752,10 +812,12 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
       ${before.length ? `<h3>Needs first, in order</h3>${stepList(before)}` : ""}
       ${after.length ? `<h3>Unlocks</h3>${stepList(after)}` : ""}`;
   };
-  const projectHtml = en.kind === "todo" && en.project
-    ? `<p class="meta">${en.project.kind === "event" ? "Event" : "Project"}: <button type="button" class="link" data-${en.project.kind === "event" ? "event" : "entity"}="${escapeHtml(en.project.id)}">${escapeHtml(plain(en.project.name))}</button></p>
-      ${en.expired ? '<div class="notice">This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</div>' : ""}`
-    : en.kind === "project" ? `<h3>To-dos</h3>${en.todos?.length ? `<ul class="links">${en.todos.map(todoRef).join("")}</ul>` : `<p class="meta">None yet. Edit a to-do to add it to this project.</p>`}` : "";
+  // The pages above this one, outermost first. Without the tree, a to-do still knows its own project (or event).
+  const trail = tree?.ancestors.length ? tree.ancestors : en.project ? [{ id: en.project.id, name: en.project.name, kind: en.project.kind === "event" ? "event" : "project" }] : [];
+  const inside = tree ? withoutRoles(tree.children) : [];
+  const projectHtml = en.kind === "todo" && en.expired ? '<div class="notice">This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</div>'
+    : en.kind === "project" && !inside.length ? `<h3>To-dos</h3>${en.todos?.length ? `<ul class="links">${en.todos.map(todoRef).join("")}</ul>` : `<p class="meta">None yet. Edit a to-do to add it to this project.</p>`}` : "";
+  const insideHtml = inside.length ? `<h3>Inside this</h3>${insideTreeHtml(inside)}` : "";
   const todoLinks = en.kind !== "todo" ? "" : chain?.isOpen(en.id) ? chainHtml() : `${en.blockers?.length ? `<h3>Waiting on</h3><ul class="links">${en.blockers.map(todoRef).join("")}</ul>` : ""}
     ${en.blocks?.length ? `<h3>Blocking</h3><ul class="links">${en.blocks.map(todoRef).join("")}</ul>` : ""}`;
   const tagChips = (meta.tags ?? []).map((t) => `<span class="chip quiet">${escapeHtml(t)}</span>`).join(" ");
@@ -763,6 +825,7 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
     ? `<p class="meta">${[en.kind === "todo" ? (meta.status === "archived" ? "Archived" : meta.status === "done" ? "Done" : meta.status === "in_progress" ? `In progress${(meta as { claimed_by?: string }).claimed_by ? ` with ${(meta as { claimed_by?: string }).claimed_by}` : ""}${(meta as { claimed_at?: string }).claimed_at ? ` for ${ago((meta as { claimed_at?: string }).claimed_at!)}` : ""}` : en.expired ? "Expired" : "Open") : "", (meta as { assignee?: string }).assignee ? `for ${cap((meta as { assignee?: string }).assignee!)}` : "", (en.due_effective ?? meta.due) ? `due ${en.due_effective ?? meta.due}` : ""].filter(Boolean).map(escapeHtml).join(" · ")} ${tagChips}</p>`
     : tagChips ? `<p class="meta">${tagChips}</p>` : "";
   return `
+    ${crumbsHtml(trail.map((a) => ({ id: a.id, name: a.name, kind: a.kind })), "Where this is")}
     <p class="eyebrow"><span class="chip quiet">${escapeHtml(en.subkind ? `${en.kind} · ${en.subkind}` : en.kind)}</span>${(en as { private?: boolean }).private ? ' <span class="chip quiet">private</span>' : ""}</p>
     <h2>${escapeHtml(en.name)}</h2>
     <p class="buttons edit-bar"><button type="button" data-edit-entity="${escapeHtml(en.id)}">Edit</button> ${noteBar}</p>
@@ -771,6 +834,7 @@ function entityPanelHtml(en: EntityDetail, chain: ReturnType<typeof analyseTodos
     ${projectHtml}
     ${todoLinks}
     ${en.detail ? `<div class="detail">${renderMarkdown(en.detail, en.mentions)}</div>` : ""}
+    ${insideHtml}
     ${isNote ? "" : `<h3>On the timeline</h3>
     ${events.length ? `<ul class="rows">${events.map((e) => eventRow(e)).join("")}</ul>` : "<p class=\"meta\">Nothing yet.</p>"}`}
     ${backlinksHtml(en.backlinks)}
@@ -800,13 +864,13 @@ const showDetails = (quiet = false) => showList("details", "the details to add",
     <p class="meta">These events are too thin to mean much yet. Each has the question that would fill it in.</p>
     <ul class="rows">${gaps.map((g) => eventRow(g, `<span class="row-hint">${escapeHtml(g.question)}</span>`)).join("")}</ul>`, quiet);
 
-/** The Notes list in the side panel (Timeline mode, and the node1 viewer's Notes button). */
+/** The outline of all pages in the side panel (Timeline mode, and the node1 viewer's Pages button). */
 function showNotesPanel(quiet = false) {
-  const spec = notesSpec(false);
-  return showList("notes", "the notes", async () => ({ data: await loadNotesData(api, spec), spec }), ({ data, spec: s }) => {
-    const v = deriveNotes(data, s, today(), NOTE_KINDS);
+  const spec: NotesSpec = { ...notesSpec(false), place: "pages", pageId: null };
+  return showList("notes", "the pages", async () => ({ data: await loadNotesData(api, spec), spec }), ({ data, spec: s }) => {
+    const v = deriveNotes(data, s, today());
     notesRows = new Map(v.rows.map((r) => [r.id, r]));
-    return renderNotes(v, s, { noteKinds: NOTE_KINDS });
+    return renderNotes(v, s);
   }, quiet);
 }
 
@@ -816,10 +880,10 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Create a project's rules, decisions or log note and open it for editing. */
 async function addRole(role: ShownRole) {
-  if (!nav.projectId || !projectName) return;
+  if (!nav.pageId || !projectName) return;
   const label = SHOWN_ROLES.find(([r]) => r === role)![1];
   try {
-    const { id } = await api.addEntity({ kind: "note", name: `${plain(projectName)}: ${label.toLowerCase()}`, subkind: role, parent_id: nav.projectId });
+    const { id } = await api.addEntity({ kind: "note", name: `${plain(projectName)}: ${label.toLowerCase()}`, subkind: role, parent_id: nav.pageId });
     await reloadMain();
     status(`${label} added`);
     openEntityEditor(editorContext, await api.entity(id));
@@ -896,19 +960,20 @@ async function decideExpired(id: string, act: "done" | "archive" | "delete") {
 async function addNote(form: FormData) {
   const name = String(form.get("name") ?? "").trim();
   if (!name) return;
+  // My to-dos adds a to-do; a page adds a to-do or a page inside itself; the outline adds a page at the top.
+  const kind = nav.place === "todos" ? "todo" : String(form.get("kind") ?? "todo") || "todo";
   try {
-    if (nav.kind === "todo") {
+    if (kind === "todo") {
       const due = String(form.get("due") ?? "");
       const assignee = String(form.get("assignee") ?? "").trim().toLowerCase();
-      const { id } = await api.addEntity({ kind: "todo", name, meta: { status: "open", ...(due ? { due } : {}), ...(assignee ? { assignee } : {}) } });
-      // Hosted only: a to-do added on a project page joins that project.
-      if (nav.projectId) { const join: Record<string, unknown> = { project: nav.projectId }; await api.editEntity(id, join); }
+      await api.addEntity({ kind: "todo", name, meta: { status: "open", ...(due ? { due } : {}), ...(assignee ? { assignee } : {}) }, ...(nav.pageId ? { parent_id: nav.pageId } : {}) });
       status("Added");
       await reloadMain();
     } else {
-      const { id } = await api.addEntity({ kind: nav.kind, name });
+      const { id } = await api.addEntity({ kind, name, ...(nav.pageId ? { parent_id: nav.pageId } : {}) });
       status("Added");
-      await openEntityEditor(editorContext, await api.entity(id));
+      void loadSidebar();
+      await openPage(id);
     }
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
@@ -920,7 +985,7 @@ async function deleteEntity(id: string) {
   try {
     await api.removeEntity(id);
     status(canUndo() ? "Deleted. Undo it from Recent changes." : "Deleted");
-    if (nav.projectId === id) await go({ kind: "project", projectId: null });
+    if (nav.pageId === id) await go({ pageId: null });
     else await reloadMain();
   } catch (err) {
     status(err instanceof ApiError ? err.problems.join("; ") : (err as Error).message, true);
@@ -1195,6 +1260,7 @@ async function refreshQuietly() {
   ext().invalidate?.();
   const results = await Promise.all([
     loadMain({ quiet: true }),
+    loadSidebar(),
     nav.mode === "timeline" || nav.section === "events" ? loadManifest(true) : Promise.resolve("ok" as LoadResult),
     refreshPanelQuietly(),
   ]);
@@ -1243,7 +1309,7 @@ async function act(fn: () => Promise<unknown>, done: string) {
 
 /** Bottom tab bar (phones): To-dos, Projects, Notes, Timeline, Changes; Filters and More open as sheets. */
 function onTab(t: string) {
-  if (t === "tasks" || t === "projects" || t === "notes") { void go(tabPatch(t, nav.kind), { reload: true }); return; }
+  if (t === "todos" || t === "pages") { void go(tabPatch(t), { reload: true }); return; }
   if (t === "feed") {
     if (nav.mode === "tasks") void go({ mode: "timeline", sheet: null }, { reload: true });
     else { closePanel(); void go({ sheet: null }, { reload: true }); }
@@ -1307,7 +1373,17 @@ function wire() {
   $("add-event").addEventListener("click", () => void addEvent());
   $("close").addEventListener("click", () => closePanel());
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !panel.hidden) closePanel();
+    if (ev.key !== "Escape") return;
+    const menu = document.querySelector<HTMLDetailsElement>(".page-menu[open]");
+    if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); return; }
+    if (!panel.hidden) closePanel();
+  });
+  // A page's ⋯ menu closes on a click anywhere else, and after one of its items is chosen.
+  document.addEventListener("click", (ev) => {
+    for (const m of document.querySelectorAll<HTMLDetailsElement>(".page-menu[open]")) {
+      const t = ev.target as Node;
+      if (!m.contains(t) || (t instanceof Element && t.closest(".page-menu-items button"))) m.open = false;
+    }
   });
   // Retry on an error: the panel's own, or whatever the main view was loading.
   document.addEventListener("click", (ev) => {
@@ -1332,7 +1408,7 @@ function wire() {
     ev.preventDefault();
     void addNote(new FormData(form));
   });
-  for (const root of [body, tasksEl]) root.addEventListener("click", (ev) => {
+  for (const root of [body, tasksEl, sideEl]) root.addEventListener("click", (ev) => {
     const el = (ev.target as HTMLElement).closest("button");
     if (!el) return;
     const d = el.dataset;
@@ -1349,14 +1425,22 @@ function wire() {
     else if (d.pictureRemove) void dropPicture(d.pictureRemove);
     else if (d.undo) void act(() => api.revert(Number(d.undo)), "Undone").then(() => showChanges());
     else if (d.todoView) void notesGo({ todoView: d.todoView as TodoView });
-    else if (d.treeToggle !== undefined) {
-      const item = el.closest(".tree-item")!;
-      el.setAttribute("aria-expanded", String(!item.classList.toggle("collapsed")));
+    else if (d.treeToggle !== undefined) setFolded(el.closest(".tree-item")!, !el.closest(".tree-item")!.classList.contains("collapsed"));
+    else if (d.treeAll) for (const id of (d.ids ?? "").split(" ")) {
+      const item = el.closest("#tasks, #panel-body")?.querySelector<HTMLElement>(`.tree-item[data-tree-id="${CSS.escape(id)}"]`);
+      if (item) setFolded(item, d.treeAll === "collapse");
+    }
+    else if (d.crumbsUnfold !== undefined) {
+      const trail = el.closest(".crumbs");
+      trail?.classList.remove("folded");
+      trail?.querySelector<HTMLElement>(".crumb-folded .crumb")?.focus(); // the "…" button is gone: keep focus in the trail
     }
     else if (d.treeDone !== undefined) void notesGo({ treeShowDone: !nav.treeShowDone });
     else if (d.todoWho !== undefined) void notesGo({ todoWho: d.todoWho });
-    else if (d.notesKind) void notesGo({ kind: d.notesKind });
-    else if (d.projectBack !== undefined) void go({ kind: "project", projectId: null }, { closePanel: false });
+    else if (d.place) void go(tabPatch(d.place as "todos" | "pages"), { reload: true });
+    else if (d.pagesHome !== undefined) void go({ place: "pages", pageId: null }, { closePanel: false });
+    else if (d.sideToggle) toggleSide(d.sideToggle);
+    else if (d.pictureMenu) { el.closest("details")?.removeAttribute("open"); tasksEl.querySelector<HTMLInputElement>(`input[data-picture-input="${CSS.escape(d.pictureMenu)}"]`)?.click(); }
     else if (d.addRole) void addRole(d.addRole as ShownRole);
     else if (d.todoToggle) void setTodoStatus(d.todoToggle, ["open", "in_progress"].includes(((currentEntity?.meta as { status?: string } | undefined)?.status ?? "open")), "entity");
     else if (d.claim) void claimTodo(d.claim);
@@ -1409,6 +1493,7 @@ export function startApp() {
   // 2. The first page is requested now, and what sits beside it (lanes, counts) in parallel; none of them waits for another.
   const first = loadMain({ quiet: false });
   void loadLanes();
+  if (!(nav.place === "pages" && !nav.pageId)) void first.then(() => loadSidebar()); // the outline loads every page itself
   if (nav.mode === "timeline") ensureTimelineUi();
   openFromHash();
 

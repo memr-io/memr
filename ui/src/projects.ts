@@ -9,14 +9,15 @@ export type ShownRole = (typeof SHOWN_ROLES)[number][0];
 
 export const isRole = (subkind: string | null | undefined): boolean => !!subkind && (ROLE_KEYS as readonly string[]).includes(subkind);
 
-export interface ProjectInput { id: string; name: string; snippet: string; project?: { id: string } | null }
-export interface ProjectNode { id: string; name: string; snippet: string; /** Open to-dos directly in this project. */ direct: number; /** Open to-dos in it and everything nested in it. */ open: number; children: ProjectNode[] }
+export interface ProjectInput { id: string; name: string; snippet: string; kind?: string; subkind?: string | null; project?: { id: string } | null }
+export interface ProjectNode { id: string; name: string; snippet: string; /** The page's kind (project, note, memory...). */ kind: string; /** Open to-dos directly in this page. */ direct: number; /** Open to-dos in it and everything nested in it. */ open: number; children: ProjectNode[] }
 
 /**
- * The project list as a tree: a project whose parent is not itself a listed project is a root, and each project's
- * open count includes everything below it. `openParents` is the parent id of every open to-do.
+ * The pages as a tree: a page whose parent is not itself a listed page is a root, and each page's open count includes
+ * everything below it. `openParents` is the parent id of every open to-do. A project's working notes (rules, log...) are left out.
  */
-export function nestProjects(projects: ProjectInput[], openParents: (string | null | undefined)[]): ProjectNode[] {
+export function nestProjects(all: ProjectInput[], openParents: (string | null | undefined)[]): ProjectNode[] {
+  const projects = all.filter((p) => !isRole(p.subkind));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const direct = new Map<string, number>();
   for (const id of openParents) if (id && byId.has(id)) direct.set(id, (direct.get(id) ?? 0) + 1);
@@ -27,11 +28,11 @@ export function nestProjects(projects: ProjectInput[], openParents: (string | nu
     if (up && up !== p.id && byId.has(up)) kids.set(up, [...(kids.get(up) ?? []), p]);
     else roots.push(p);
   }
-  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   const build = (p: ProjectInput, path: Set<string>): ProjectNode => {
     const children = (kids.get(p.id) ?? []).filter((c) => !path.has(c.id)).sort(byName).map((c) => build(c, new Set([...path, c.id])));
     const d = direct.get(p.id) ?? 0;
-    return { id: p.id, name: p.name, snippet: p.snippet, direct: d, open: d + children.reduce((s, c) => s + c.open, 0), children };
+    return { id: p.id, name: p.name, snippet: p.snippet, kind: p.kind ?? "project", direct: d, open: d + children.reduce((s, c) => s + c.open, 0), children };
   };
   // A loop (a is inside b, b inside a) has no root, so its members would vanish: list them as roots instead.
   const seen = new Set<string>();

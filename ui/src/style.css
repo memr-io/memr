@@ -67,9 +67,14 @@ body {
   color: var(--ink);
   font: 15px/1.45 var(--font);
   display: grid;
-  grid-template-rows: auto auto 1fr auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
+/* Fixed rows, so a hidden filter bar (Pages mode) does not hand the main area's row to the status line */
+body > header.bar { grid-row: 1; }
+body > .controls { grid-row: 2; }
+body > main { grid-row: 3; }
+body > .status { grid-row: 4; }
 button, input, select { font: inherit; color: inherit; }
 button {
   background: var(--raised);
@@ -414,6 +419,8 @@ button.danger { color: var(--danger); margin-left: auto; }
 @media (max-width: 760px) {
   :root { --tab-h: calc(58px + env(safe-area-inset-bottom)); }
   body { grid-template-rows: auto minmax(0, 1fr) auto; padding-bottom: var(--tab-h); }
+  body > .controls, body > main { grid-row: 2; }
+  body > .status { grid-row: 3; }
   button { min-height: 40px; }
   input, select, textarea { font-size: 16px !important; } /* no zoom on focus in iOS */
 
@@ -657,7 +664,7 @@ body.tasks-mode #tasks { display: block; overflow-y: auto; min-width: 0; min-hei
 .tasks-inner { max-width: 760px; margin: 0 auto; }
 #tasks h2 { font-size: 22px; margin: 0 0 6px; }
 body.tasks-mode #timeline, body.tasks-mode #show-gaps, body.tasks-mode #show-details,
-body.tasks-mode #show-notes, body.tasks-mode #add-event, body.tasks-mode #fit, body.tasks-mode .kind-row,
+body.tasks-mode #show-notes, body.tasks-mode #add-event, body.tasks-mode #fit,
 body.tasks-mode .tabbar [data-tab=graph] { display: none !important; }
 /* two views: the task list, or the timeline as a list of events (never the graph) */
 body.tasks-mode:not([data-tasks-view=list]) #feed, body.tasks-mode:not([data-tasks-view=list]) #filters-sheet,
@@ -665,17 +672,17 @@ body.tasks-mode:not([data-tasks-view=list]) .tabbar [data-tab=filters] { display
 body.tasks-mode[data-tasks-view=list] #tasks { display: none; }
 body.tasks-mode[data-tasks-view=list] #feed { display: block; max-width: 800px; width: 100%; margin: 0 auto; min-height: 0; }
 .app-version { font-size: 11px; color: var(--muted, #8a8a8a); align-self: center; margin-left: -8px; }
-.view-switch, .tabbar [data-tab=tasks], .tabbar [data-tab=projects], .tabbar [data-tab=notes] { display: none; }
+.view-switch, .tabbar [data-tab=todos], .tabbar [data-tab=pages] { display: none; }
 body.tasks-mode .view-switch, body.switch-mode .view-switch { display: inline-flex; margin: 0; } /* self-hosted: in Timeline too, so the graph has a way back to Tasks */
-body.tasks-mode .tabbar [data-tab=tasks], body.tasks-mode .tabbar [data-tab=projects], body.tasks-mode .tabbar [data-tab=notes] { display: flex; }
+body.tasks-mode .tabbar [data-tab=todos], body.tasks-mode .tabbar [data-tab=pages] { display: flex; }
 body.tasks-mode .tabbar [data-tab=changes] { display: none; }
-/* Timeline mode on a phone: the same three tracker tabs lead the bar (Changes is in More) */
+/* Timeline mode on a phone: To-dos and Pages lead the bar (Changes is in More) */
 @media (max-width: 760px) {
-  body.hosted:not(.tasks-mode) .tabbar [data-tab=tasks], body.hosted:not(.tasks-mode) .tabbar [data-tab=projects], body.hosted:not(.tasks-mode) .tabbar [data-tab=notes] { display: flex; }
+  body.hosted:not(.tasks-mode) .tabbar [data-tab=todos], body.hosted:not(.tasks-mode) .tabbar [data-tab=pages] { display: flex; }
   body.hosted:not(.tasks-mode) .tabbar [data-tab=changes] { display: none; }
 }
 body.tasks-mode .tabbar { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
-@media (max-width: 760px) { body.tasks-mode .view-switch, body.switch-mode .view-switch, body.tasks-mode .task-kinds { display: none; } } /* the bottom tabs already switch To-dos, Projects and Notes */
+@media (max-width: 760px) { body.tasks-mode .view-switch, body.switch-mode .view-switch { display: none; } } /* the bottom tabs already switch To-dos and Pages */
 .unlocks { font-size: 11.5px; color: var(--muted); border: 1px dashed var(--axis); border-radius: 10px; padding: 0 7px; white-space: nowrap; }
 .note-more { font-size: 12px; color: var(--muted); }
 .chain { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
@@ -702,27 +709,63 @@ body.no-undo [data-undo] { display: none !important; }
 .note-project:hover { border-style: solid; }
 
 /* A project's own page in tasks mode */
-.project-back { margin: 0 0 8px; }
-.project-back .link { font-size: 13.5px; }
-#tasks .project-detail { margin: 6px 0 4px; padding: 10px 14px; border: 1px solid var(--grid); border-radius: 10px; }
-#tasks .project-todos { margin: 18px 0 2px; }
 
-/* project page: the trail of pages above it, and the Tree view of everything nested below */
-.project-back .crumb-sep { margin: 0 6px; color: var(--muted); }
+/* Hierarchy: the trail of pages above a page, and the outlines of what is nested below (Tree view, Projects list, panel) */
+.crumbs { margin: 0 0 4px; min-width: 0; font-size: 13px; }
+.crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; min-width: 0; }
+.crumbs li { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+/* The separator: a thin chevron drawn by CSS, so screen readers read only the names */
+.crumbs li + li::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 7px 0 5px; border: solid var(--axis); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.crumbs.folded .crumb-folded, .crumbs:not(.folded) .crumb-more { display: none; }
+.crumb { font: inherit; font-size: 13px; line-height: 1.5; color: var(--muted); background: none; border: 0; box-shadow: none; padding: 1px 4px; margin: 0 -4px; border-radius: var(--radius);
+  max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.crumbs li:last-child .crumb { color: var(--ink-2); }
+.crumb:hover { color: var(--ink); background: var(--grid); }
+.crumb-more .crumb { letter-spacing: 0.1em; }
+#tasks .page-title { margin-top: 0; }
+#panel .crumbs { margin: 0 0 6px; padding-right: 36px; }
+#panel .crumb { padding: 2px 4px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 .tree { list-style: none; margin: 0; padding: 0; }
-.tree .tree { margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--grid); }
-.tree-root { margin-top: 6px; }
-.tree-line { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; padding: 5px 0; min-width: 0; }
-.tree-line .note-title { min-width: 0; overflow-wrap: anywhere; }
-.tree-line .hint { font-size: 12px; color: var(--muted); }
-.tree-kind { font-size: 11px; padding: 0 6px; }
+/* A nested level hangs from its parent's chevron (center of the 22px fold column), with a faint guide line */
+.tree .tree { margin-left: 10px; padding-left: 11px; border-left: 1px solid var(--grid); }
+.tree .tree-item:hover > .tree, .tree .tree:hover { border-left-color: var(--axis); }
+.tree-root { margin-top: 4px; }
+.tree-line { display: flex; align-items: center; gap: 2px 8px; padding: 4px 6px 4px 0; min-width: 0; border-radius: 6px; min-height: 30px; }
+.tree-line > * { flex: none; }
+.tree-line:hover { background: color-mix(in srgb, var(--grid) 45%, transparent); }
+.tree-line .note-title { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 400; }
+.tree-line.is-page .note-title { font-weight: 600; }
+.tree-line input[type="checkbox"] { margin: 0 1px; width: 14px; height: 14px; }
+.tree-count { font-size: 11.5px; line-height: 1.6; padding: 0 7px; border-radius: 9px; background: var(--grid); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tree-count.is-taken { background: none; border: 1px solid var(--axis); }
 .tree-item.done > .tree-line .note-title { text-decoration: line-through; opacity: 0.6; }
 .tree-item.collapsed > .tree { display: none; }
-.tree-toggle, .tree-toggle-gap { flex: none; width: 18px; height: 18px; }
-.tree-toggle { font: inherit; padding: 0; margin: 0; background: none; border: 0; box-shadow: none; color: var(--muted); cursor: pointer; border-radius: 4px; }
-.tree-toggle::before { content: "▾"; display: inline-block; font-size: 12px; }
-.tree-item.collapsed > .tree-line > .tree-toggle::before { content: "▸"; }
+.tree-toggle, .tree-toggle-gap { flex: none; width: 22px; height: 22px; }
+.tree-toggle { display: inline-grid; place-items: center; padding: 0; margin: 0; background: none; border: 0; box-shadow: none; color: var(--muted); cursor: pointer; border-radius: var(--radius); }
+.tree-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); transition: transform 0.12s ease; }
+.tree-item.collapsed > .tree-line > .tree-toggle svg { transform: none; }
 .tree-toggle:hover { background: var(--grid); color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .tree-toggle svg { transition: none; } }
+@media (max-width: 760px) { .crumb, #panel .crumb { padding: 5px 4px; } .crumbs ol { row-gap: 0; } #panel .crumbs { padding-right: 0; } .tree-toggle, .tree-toggle-gap { width: 28px; height: 28px; } .tree .tree { margin-left: 13px; } .tree-sub { margin-left: 36px; } }
+/* A project's one-line write-up, under its name, lined up with the name */
+.tree-sub { margin: -2px 0 4px 30px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 2px; }
+.tree-meta .link, .tree-fold-all .link { font: inherit; font-size: 12.5px; color: var(--accent); background: none; border: 0; box-shadow: none; padding: 0; cursor: pointer; }
+.tree-meta .link:hover { text-decoration: underline; }
+.tree-fold-all { display: inline-flex; gap: 12px; margin-left: auto; }
+/* The outline of all pages: each top-level page is its own block */
+.page-list.tree-root > .tree-item { border-bottom: 1px solid var(--grid); padding: 4px 0; }
+.page-list.tree-root > .tree-item:last-child { border-bottom: 0; }
+.page-list .tree-line .note-title { font-size: 14.5px; }
+/* The panel's outline of what is inside a page: smaller, and a dot for each to-do */
+.tree-compact .tree-line { min-height: 26px; padding: 2px 6px 2px 0; }
+.tree-compact .tree-line .note-title { font-size: 13.5px; }
+.todo-dot { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.todo-dot.taken { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.todo-dot.done { background: var(--muted); }
 
 .feed-tasks { margin-left: auto; font-size: 11.5px; padding: 0 7px; border-radius: 10px; border: 1px solid var(--axis); color: var(--ink-2); white-space: nowrap; }
 .feed-upcoming { color: var(--ink-2); }
@@ -805,7 +848,6 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .task-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 2px; }
 .task-controls:empty { display: none; }
 .task-controls .seg, .task-controls .task-kinds { margin: 0; }
-.crumb-here { font-size: 13.5px; font-weight: 600; }
 .working-notes { margin: 14px 0 4px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .role-card { border: 1px solid var(--grid); border-radius: 10px; padding: 0 14px; background: var(--raised); }
 .role-card > summary { display: flex; align-items: baseline; gap: 8px; padding: 9px 0; cursor: pointer; list-style: none; }
@@ -822,11 +864,6 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .role-actions { display: flex; gap: 12px; margin: 0 0 10px; }
 .role-actions .link { font-size: 12.5px; }
 .role-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
-.project-list, .project-list .project-list { list-style: none; padding: 0; margin: 0; }
-.project-list .project-list { margin: 6px 0 0 2px; padding-left: 14px; border-left: 2px solid var(--grid); }
-.project-list .note-row { border-bottom: 0; padding: 6px 0; }
-.project-list > .note-row { border-bottom: 1px solid var(--grid); }
-.project-list .note-line .hint { font-size: 12px; color: var(--muted); }
 @media (min-width: 1100px) {
   body.tasks-mode.panel-open main { grid-template-columns: minmax(0, 1fr) min(460px, 38vw); grid-template-rows: minmax(0, 1fr); }
   body.tasks-mode.panel-open #panel { grid-row: 1; grid-column: 2; border-top: none; border-left: 1px solid var(--axis); box-shadow: -4px 0 14px rgb(0 0 0 / 0.06); padding-top: 16px; }
@@ -854,3 +891,57 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .usage-table th, .usage-table td { text-align: left; padding: 4px 8px 4px 0; border-top: 1px solid var(--grid); }
 .usage-table th { color: var(--ink-2); font-weight: 600; border-top: 0; }
 .usage-table td.num, .usage-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Pages: the sidebar (wide screens), a page's head with its kind and menu, the add form */
+.pages-nav { display: none; }
+@media (min-width: 761px) {
+  body.has-side main { grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  body.has-side .pages-nav { display: block; grid-column: 1; grid-row: 1 / -1; overflow-y: auto; min-height: 0; padding: 12px 8px 32px; border-right: 1px solid var(--grid); background: var(--page); font-size: 13.5px; }
+  body.has-side #tasks { grid-column: 2; grid-row: 1; }
+  body.has-side.panel-open main { grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--panel-h); }
+  body.has-side.panel-open #panel { grid-column: 2; }
+}
+@media (min-width: 1100px) {
+  body.has-side.panel-open main { grid-template-columns: 236px minmax(0, 1fr) min(460px, 34vw); grid-template-rows: minmax(0, 1fr); }
+  body.has-side.panel-open #panel { grid-column: 3; grid-row: 1; }
+}
+.side-top { display: grid; gap: 1px; margin-bottom: 10px; }
+.side-head { margin: 8px 8px 4px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.side-tree { list-style: none; margin: 0; padding: 0; }
+.side-tree .tree { margin-left: 10px; padding-left: 4px; border-left: 1px solid var(--grid); }
+.side-line { display: flex; align-items: center; gap: 0; border-radius: 6px; min-height: 28px; }
+.side-line:hover, .side-place:hover { background: color-mix(in srgb, var(--grid) 55%, transparent); }
+.side-line.here, .side-place.here { background: var(--grid); }
+.side-line .tree-toggle, .side-line .tree-toggle-gap { width: 20px; height: 20px; }
+.side-link { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13.5px; text-align: left; color: var(--ink-2); background: none; border: 0; box-shadow: none; padding: 4px 6px 4px 2px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-line.here .side-link, .side-place.here { color: var(--ink); font-weight: 600; }
+.side-place { padding: 5px 8px; }
+.side-icon { width: 16px; text-align: center; color: var(--muted); }
+.side-count { margin-left: auto; padding: 0 8px 0 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.side-line > .side-count { flex: none; }
+.side-empty { padding: 0 8px; }
+
+.page-head { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; }
+.page-head .page-title { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kind-tag { flex: none; font-size: 11px; line-height: 1.6; padding: 0 7px; border-radius: 9px; color: var(--muted); border: 1px solid var(--grid); white-space: nowrap; }
+.page-head .kind-tag { font-size: 11.5px; }
+.page-menu { position: relative; margin-left: auto; flex: none; }
+.page-menu > summary { list-style: none; cursor: pointer; width: 32px; height: 30px; display: grid; place-items: center; border-radius: var(--radius); color: var(--muted); font-size: 18px; line-height: 1; }
+.page-menu > summary::-webkit-details-marker { display: none; }
+.page-menu > summary:hover, .page-menu[open] > summary { background: var(--grid); color: var(--ink); }
+.page-menu-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px; max-width: 280px; display: grid; padding: 4px; background: var(--raised); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.14); }
+.page-menu-items button { text-align: left; background: none; border: 0; box-shadow: none; padding: 7px 10px; border-radius: 5px; font-size: 13.5px; margin: 0; }
+.page-menu-items button:hover { background: var(--grid); }
+.menu-hint { display: block; font-size: 11.5px; color: var(--muted); max-width: 240px; white-space: normal; }
+.page-menu-items button.danger { color: var(--danger); margin: 0; }
+#tasks .page-detail { margin: 8px 0 4px; font-size: 15px; }
+#tasks .page-detail > :first-child { margin-top: 0; }
+#tasks .working-notes { margin: 10px 0 4px; }
+#tasks .task-controls { margin: 16px 0 4px; gap: 6px 12px; }
+.who-chips { margin: 0; }
+.who-chips:empty { display: none; }
+.note-add select { flex: none; width: auto; }
+.empty-note { padding: 10px 0; }
+.note-line .note-project { margin-left: auto; border-style: solid; border-color: transparent; color: var(--muted); }
+.note-line .note-project:hover { border-color: var(--axis); color: var(--ink); }
+.tree-line .kind-tag, .tree-compact .kind-tag { font-size: 10.5px; }

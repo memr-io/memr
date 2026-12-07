@@ -21,7 +21,7 @@ for (const device of devices) {
 
   t("boots to the to-do list", async (d) => {
     const page = await open(h, { device: d, wait: true });
-    assert.equal(await shownKind(page), "todo");
+    assert.equal(await shownKind(page), "todos");
     assert.deepEqual(page.errors, []);
   });
 
@@ -55,26 +55,26 @@ for (const device of devices) {
   t("a failing second tap shows an error on that view and the other tabs keep working", async (d) => {
     const page = await open(h, { device: d, wait: true, query: SHORT });
     await setFaults(page, { "notes:project": { fail: true } });
-    await goto(page, d, "projects");
+    await goto(page, d, "pages");
     await retry(page).waitFor({ timeout: 4000 });
     await setFaults(page, { "notes:project": {} });
     await goto(page, d, "todos");
     await ready(page, "tasks", 3000);
-    assert.equal(await shownKind(page), "todo");
+    assert.equal(await shownKind(page), "todos");
   });
 
   t("rapid taps end on the last one even when an earlier one answers later", async (d) => {
     const page = await open(h, { device: d, wait: true });
     await setFaults(page, { "notes:project": { ms: 900 }, "notes:note": { ms: 500 } });
     await trackKinds(page);
-    await goto(page, d, "projects");
+    await goto(page, d, "pages");
     await sleep(100);
     await goto(page, d, "todos");
     await sleep(1800);
-    assert.deepEqual((await kindsSeen(page)).slice(-1), ["todo"]);
-    assert.equal(await shownKind(page), "todo");
+    assert.deepEqual((await kindsSeen(page)).slice(-1), ["todos"]);
+    assert.equal(await shownKind(page), "todos");
     assert.match(await tasksText(page), /ready to start/i);
-    if (d.phone) assert.equal(await activeTab(page), "tasks");
+    if (d.phone) assert.equal(await activeTab(page), "todos");
   });
 
   t("a Realtime refresh still in flight does not overwrite a tab tapped meanwhile", async (d) => {
@@ -84,12 +84,12 @@ for (const device of devices) {
     await page.waitForFunction(() => window.__mock.inflight > 0, null, { timeout: 3000 });
     await sleep(150);
     await trackKinds(page);
-    await goto(page, d, "projects");
+    await goto(page, d, "pages");
     await sleep(2500);
-    assert.deepEqual(await kindsSeen(page), ["todo", "project"], "the to-do list answered late and must not be drawn over Projects, even for a moment");
-    assert.equal(await shownKind(page), "project", "the Projects page is what stays");
+    assert.deepEqual(await kindsSeen(page), ["todos", "pages"], "the to-do list answered late and must not be drawn over Pages, even for a moment");
+    assert.equal(await shownKind(page), "pages", "the Pages outline is what stays");
     assert.doesNotMatch(await tasksText(page), /ready to start/i);
-    if (d.phone) assert.equal(await activeTab(page), "projects");
+    if (d.phone) assert.equal(await activeTab(page), "pages");
   });
 
   t("a Realtime event with nothing changed does not redraw the list", async (d) => {
@@ -115,10 +115,16 @@ for (const device of devices) {
 
   t("a Realtime burst is one refresh, and none runs while a tap is loading", async (d) => {
     const page = await open(h, { device: d, wait: true });
+    // One change: how many reads one refresh makes (the list, and the sidebar's pages).
+    const start = await calls(page, "notes");
+    await emit(page);
+    await sleep(1500);
     const base = await calls(page, "notes");
+    const one = base - start;
+    assert.ok(one >= 1, "a change should refetch");
     for (let i = 0; i < 5; i++) await emit(page);
     await sleep(1500);
-    assert.ok((await calls(page, "notes")) - base <= 1, "a burst of changes should refetch once");
+    assert.ok((await calls(page, "notes")) - base <= one, "a burst of changes should refetch once");
   });
 }
 
@@ -127,18 +133,19 @@ for (const device of devices) {
 for (const device of devices) {
   const t = (name, fn) => test(`tasks · ${device.name} · ${name}`, async () => { await fn(device); });
 
-  t("a project opens as a page, Back returns to the Projects list, and the address follows", async (d) => {
+  t("a page opens from the outline, Back returns to the outline, and the address follows", async (d) => {
     const page = await open(h, { device: d, wait: true });
-    await goto(page, d, "projects");
-    await waitKind(page, "project");
-    await page.locator("#tasks .project-list .note-title").first().click();
-    await page.waitForFunction(() => document.querySelector("#tasks [data-project-back]"), null, { timeout: 4000 });
+    await goto(page, d, "pages");
+    await waitKind(page, "pages");
+    await page.locator("#tasks .page-list .note-title").first().click();
+    await waitKind(page, "page");
+    await page.waitForFunction(() => document.querySelector("#tasks [data-pages-home]"), null, { timeout: 4000 });
     assert.match(page.url(), /#entity=project/);
-    if (d.phone) assert.equal(await activeTab(page), "projects");
+    if (d.phone) assert.equal(await activeTab(page), "pages");
     await page.goBack();
-    await waitKind(page, "project");
+    await waitKind(page, "pages");
     assert.doesNotMatch(page.url(), /#entity=/);
-    assert.equal(await page.locator("#tasks [data-project-back]").count(), 0);
+    assert.equal(await page.locator("#tasks [data-pages-home]").count(), 0);
   });
 
   t("a to-do opens in the panel, the address follows, and closing clears it", async (d) => {
@@ -166,27 +173,29 @@ for (const device of devices) {
 test("tasks · phone · a tap while the page is still starting is not dropped", async () => {
   const page = await open(h, { device: PHONE, mock: { faults: { lanes: { ms: 1500 } } } });
   await sleep(300);
-  await goto(page, PHONE, "projects");
-  await waitKind(page, "project", 5000);
-  assert.equal(await activeTab(page), "projects");
+  await goto(page, PHONE, "pages");
+  await waitKind(page, "pages", 5000);
+  assert.equal(await activeTab(page), "pages");
 });
 
 test("tasks · phone · tabs respond even when the manifest never answers", async () => {
   const page = await open(h, { device: PHONE, mock: { faults: { manifest: HANG } } });
   await ready(page, "tasks", 3000);
-  await goto(page, PHONE, "notes");
-  await waitKind(page, "note", 3000);
-  await goto(page, PHONE, "projects");
-  await waitKind(page, "project", 3000);
-  assert.equal(await activeTab(page), "projects");
+  await goto(page, PHONE, "pages");
+  await waitKind(page, "pages", 3000);
+  await goto(page, PHONE, "todos");
+  await waitKind(page, "todos", 3000);
+  await goto(page, PHONE, "pages");
+  await waitKind(page, "pages", 3000);
+  assert.equal(await activeTab(page), "pages");
 });
 
 test("tasks · phone · a tap queued before a failed start is not lost behind a flag", async () => {
   // The first to-do request fails: the tap made meanwhile must still show its own page, not wait on a boot that never completes.
   const page = await open(h, { device: PHONE, mock: { faults: { "notes:todo": { fail: 1, ms: 800 } } }, query: SHORT });
   await sleep(200);
-  await goto(page, PHONE, "projects");
-  await waitKind(page, "project", 4000);
+  await goto(page, PHONE, "pages");
+  await waitKind(page, "pages", 4000);
 });
 
 // -- Timeline mode ----------------------------------------------------------------------
@@ -228,11 +237,11 @@ for (const device of devices) {
   });
 }
 
-test("timeline · phone · To-dos, Projects and Notes tabs open the tracker, Timeline comes back, no tap needs repeating", async () => {
+test("timeline · phone · the To-dos and Pages tabs open the tracker, Timeline comes back, no tap needs repeating", async () => {
   const page = await open(h, { mode: "timeline", device: PHONE, wait: true });
-  for (const tab of ["projects", "notes", "tasks"]) {
-    await goto(page, PHONE, tab === "tasks" ? "todos" : tab);
-    await waitKind(page, { projects: "project", notes: "note", tasks: "todo" }[tab], 4000);
+  for (const tab of ["pages", "todos"]) {
+    await goto(page, PHONE, tab);
+    await waitKind(page, tab, 4000);
     assert.equal(await activeTab(page), tab);
     await goto(page, PHONE, "timeline");
     await ready(page, "timeline", 4000);
@@ -247,8 +256,8 @@ test("mode switch · phone · Tasks to Timeline and back is a view change, not a
   await goto(page, PHONE, "timeline");
   await ready(page, "timeline", 4000);
   assert.equal(await page.evaluate(() => window.__docId), doc, "the page reloaded");
-  await goto(page, PHONE, "projects");
-  await waitKind(page, "project", 4000);
+  await goto(page, PHONE, "pages");
+  await waitKind(page, "pages", 4000);
   assert.equal(await page.evaluate(() => window.__docId), doc, "the page reloaded");
 });
 
@@ -256,11 +265,11 @@ test("mode switch · phone · a slow Timeline does not strand the tab bar", asyn
   const page = await open(h, { device: PHONE, wait: true, mock: { faults: { range: { ms: 1500 } } } });
   await goto(page, PHONE, "timeline");
   await sleep(200);
-  await goto(page, PHONE, "projects"); // changed our mind while the events load
-  await waitKind(page, "project", 4000);
+  await goto(page, PHONE, "pages"); // changed our mind while the events load
+  await waitKind(page, "pages", 4000);
   await sleep(2000);
-  assert.equal(await shownKind(page), "project", "the late events must not take over the screen");
-  assert.equal(await activeTab(page), "projects");
+  assert.equal(await shownKind(page), "pages", "the late events must not take over the screen");
+  assert.equal(await activeTab(page), "pages");
 });
 
 test("mode switch · desktop · Tasks and Timeline switch in the page", async () => {

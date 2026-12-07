@@ -13,6 +13,11 @@ test("projects nest under their parent and open counts roll up", () => {
   assert.deepEqual(tree[1].children.map((n) => [n.name, n.open]), [["MVP", 2], ["Roadmap", 1]]);
 });
 
+test("working notes (rules, log...) stay out of the outline, and each page keeps its kind", () => {
+  const tree = nestProjects([{ ...p("a", "A"), kind: "memory" }, { ...p("r", "A: rules", "a"), kind: "note", subkind: "rules" }, { ...p("n", "N", "a"), kind: "note" }], []);
+  assert.deepEqual(tree.map((x) => [x.kind, x.children.map((c) => c.id)]), [["memory", ["n"]]]);
+});
+
 test("a project whose parent is not a project (an event) is a root", () => {
   const tree = nestProjects([p("a", "Trip prep", "ev:trip")], []);
   assert.equal(tree.length, 1);
