@@ -1759,84 +1759,97 @@ async fn remove_picture(cx: &mut Ctx<'_>, a: &Value) -> R {
 }
 
 async fn add_entry(cx: &mut Ctx<'_>, a: &Value) -> R {
-    use memr_core::date::{date_status, normalize_dates};
-    use memr_core::spans::normalize_spans;
+    if s(a, "kind") == Some("event") {
+        add_event(cx, a).await
+    } else {
+        add_note(cx, a).await
+    }
+}
+
+/// Everything but an event: a person, place, org, note, to-do and the rest.
+async fn add_note(cx: &mut Ctx<'_>, a: &Value) -> R {
     use memr_core::text::{common_problems, slug};
     let kind = s(a, "kind").unwrap_or("");
     let sensitive = b(a, "sensitive").unwrap_or(false);
     let reason = s(a, "reason");
-    if kind != "event" {
-        let name = s(a, "name")
-            .filter(|x| !x.is_empty())
-            .ok_or_else(|| problems_err(vec!["name is required".into()]))?;
-        let blocked_by = str_list(a, "blocked_by");
-        if blocked_by.as_ref().is_some_and(|v| !v.is_empty()) && kind != "todo" {
-            return Err(problems_err(vec![
-                "only a to-do can be blocked by other to-dos".into(),
-            ]));
-        }
-        if kind == "todo" && !truthy(&a["due"]) {
-            if let Some(ask) = cx
-                .needs_due_question(s(a, "parent_id").or(s(a, "project")), None)
-                .await?
-            {
-                return Err(problems_err(vec![ask]));
-            }
-        }
-        let problems = common_problems(
-            Some(sensitive),
-            None,
-            &join_text(&[&a["name"], &a["detail"], &a["source"]]),
-        );
-        if !problems.is_empty() {
-            return Err(problems_err(problems));
-        }
-        let mut id = format!("{kind}:{}", slug(name));
-        // Two to-dos can share a name; only people, places and orgs must be unique (a deleted one comes back).
-        if LINK_ROLES.contains(&kind) {
-            if let Some(existing) = cx.raw(&id, false).await? {
-                return Err(problems_err(vec![format!(
-                    "already exists as {id} ({}); update it instead",
-                    txt(&existing["title"])
-                )]));
-            }
-        } else {
-            id = cx.free(&id).await?;
-        }
-        let mut data = Map::new();
-        if let Some(v) = s(a, "subkind").filter(|v| !v.is_empty()) {
-            data.insert("subkind".into(), json!(v));
-        }
-        if truthy(&a["tags"]) {
-            data.insert("tags".into(), a["tags"].clone());
-        }
-        if let Some(v) = s(a, "due").filter(|v| !v.is_empty()) {
-            data.insert("due".into(), json!(v));
-        }
-        if let Some(v) = s(a, "assignee").filter(|v| !v.is_empty()) {
-            data.insert("assignee".into(), json!(v.trim().to_lowercase()));
-        }
-        if a.get("embed").is_some_and(|v| !v.is_null()) {
-            data.insert("embed".into(), a["embed"].clone());
-        }
-        if s(a, "status").is_some() || kind == "todo" {
-            data.insert("status".into(), json!(s(a, "status").unwrap_or("open")));
-        }
-        let mut row = json!({
-            "id": id, "kind": "note", "type": kind, "title": name.trim(), "body": s(a, "detail").unwrap_or(""), "data": data,
-            "importance": n(a, "importance").unwrap_or(6), "confidence": s(a, "confidence").unwrap_or("confirmed"),
-            "source": s(a, "source").map(str::trim).filter(|x| !x.is_empty()).unwrap_or(FROM_WHO), "sensitive": sensitive,
-            "date_status": "needs_date", "parent_id": s(a, "parent_id").or(s(a, "project")),
-        });
-        if let Some(p) = b(a, "private") {
-            row["private"] = json!(p);
-        }
-        let (links, roles) = note_links(blocked_by);
-        let change = cx.save(&row, &links, &roles, reason).await?;
-        let mut out = cx.done_with_links(&id, change, json!({})).await?;
-        out = merge(out, cx.rules_echo(&id).await?);
-        return Ok(out);
+    let name = s(a, "name")
+        .filter(|x| !x.is_empty())
+        .ok_or_else(|| problems_err(vec!["name is required".into()]))?;
+    let blocked_by = str_list(a, "blocked_by");
+    if blocked_by.as_ref().is_some_and(|v| !v.is_empty()) && kind != "todo" {
+        return Err(problems_err(vec![
+            "only a to-do can be blocked by other to-dos".into(),
+        ]));
     }
+    if kind == "todo" && !truthy(&a["due"]) {
+        if let Some(ask) = cx
+            .needs_due_question(s(a, "parent_id").or(s(a, "project")), None)
+            .await?
+        {
+            return Err(problems_err(vec![ask]));
+        }
+    }
+    let problems = common_problems(
+        Some(sensitive),
+        None,
+        &join_text(&[&a["name"], &a["detail"], &a["source"]]),
+    );
+    if !problems.is_empty() {
+        return Err(problems_err(problems));
+    }
+    let mut id = format!("{kind}:{}", slug(name));
+    // Two to-dos can share a name; only people, places and orgs must be unique (a deleted one comes back).
+    if LINK_ROLES.contains(&kind) {
+        if let Some(existing) = cx.raw(&id, false).await? {
+            return Err(problems_err(vec![format!(
+                "already exists as {id} ({}); update it instead",
+                txt(&existing["title"])
+            )]));
+        }
+    } else {
+        id = cx.free(&id).await?;
+    }
+    let mut data = Map::new();
+    if let Some(v) = s(a, "subkind").filter(|v| !v.is_empty()) {
+        data.insert("subkind".into(), json!(v));
+    }
+    if truthy(&a["tags"]) {
+        data.insert("tags".into(), a["tags"].clone());
+    }
+    if let Some(v) = s(a, "due").filter(|v| !v.is_empty()) {
+        data.insert("due".into(), json!(v));
+    }
+    if let Some(v) = s(a, "assignee").filter(|v| !v.is_empty()) {
+        data.insert("assignee".into(), json!(v.trim().to_lowercase()));
+    }
+    if a.get("embed").is_some_and(|v| !v.is_null()) {
+        data.insert("embed".into(), a["embed"].clone());
+    }
+    if s(a, "status").is_some() || kind == "todo" {
+        data.insert("status".into(), json!(s(a, "status").unwrap_or("open")));
+    }
+    let mut row = json!({
+        "id": id, "kind": "note", "type": kind, "title": name.trim(), "body": s(a, "detail").unwrap_or(""), "data": data,
+        "importance": n(a, "importance").unwrap_or(6), "confidence": s(a, "confidence").unwrap_or("confirmed"),
+        "source": s(a, "source").map(str::trim).filter(|x| !x.is_empty()).unwrap_or(FROM_WHO), "sensitive": sensitive,
+        "date_status": "needs_date", "parent_id": s(a, "parent_id").or(s(a, "project")),
+    });
+    if let Some(p) = b(a, "private") {
+        row["private"] = json!(p);
+    }
+    let (links, roles) = note_links(blocked_by);
+    let change = cx.save(&row, &links, &roles, reason).await?;
+    let mut out = cx.done_with_links(&id, change, json!({})).await?;
+    out = merge(out, cx.rules_echo(&id).await?);
+    Ok(out)
+}
+
+async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
+    use memr_core::date::{date_status, normalize_dates};
+    use memr_core::spans::normalize_spans;
+    use memr_core::text::{common_problems, slug};
+    let sensitive = b(a, "sensitive").unwrap_or(false);
+    let reason = s(a, "reason");
     let (title, lane) = (
         s(a, "title").filter(|x| !x.is_empty()),
         s(a, "lane").filter(|x| !x.is_empty()),
@@ -1921,8 +1934,6 @@ async fn add_entry(cx: &mut Ctx<'_>, a: &Value) -> R {
 }
 
 pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
-    use memr_core::date::{date_status, normalize_dates};
-    use memr_core::spans::normalize_spans;
     use memr_core::text::common_problems;
     let id = s(a, "id").unwrap_or("");
     let cur = cx
@@ -1931,10 +1942,101 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         .ok_or_else(|| format!("not found: entry {id}"))?;
     let c = a.get("changes").cloned().unwrap_or_else(|| json!({}));
     let is_note = cur["kind"] == "note";
-    let given: Vec<&str> = c
-        .as_object()
-        .map(|o| o.keys().map(String::as_str).collect())
-        .unwrap_or_default();
+    check_fields_fit(&c, is_note)?;
+    if !is_note && !truthy(&a["source"]) {
+        return Err(problems_err(vec![
+            "source is required to update an event".into(),
+        ]));
+    }
+    let blocked_by = str_list(&c, "blocked_by");
+    if blocked_by.as_ref().is_some_and(|v| !v.is_empty()) && cur["type"] != "todo" {
+        return Err(problems_err(vec![
+            "only a to-do can be blocked by other to-dos".into(),
+        ]));
+    }
+
+    // Log, decision and result lines go to the project's notes; check they can before changing anything.
+    let lines = project_lines(a, &c, &cur)?;
+    let project = if lines.is_empty() {
+        None
+    } else {
+        cx.chain_of(id)
+            .await?
+            .into_iter()
+            .find(|p| p["type"] == "project")
+    };
+    if !lines.is_empty() && project.is_none() {
+        return Err(problems_err(vec!["log, decision and result need a project: this entry is not in one (move it into a project first)".into()]));
+    }
+
+    let mut row = Ctx::saveable(&cur);
+    let reason = s(a, "reason");
+    if b(a, "delete") == Some(true) {
+        row["deleted"] = json!(true);
+        let change = cx.save(&row, &json!([]), &[], reason).await?;
+        return Ok(done(id, change, json!({})));
+    }
+    if let Some(body) = new_detail(a, &c, &cur)? {
+        row["body"] = json!(body);
+    }
+    if let Some(src) = s(a, "source").filter(|x| !x.is_empty()) {
+        row["source"] = json!(add_source(txt(&cur["source"]), src.trim()));
+    }
+    for k in ["importance", "confidence", "sensitive", "private"] {
+        if let Some(v) = c.get(k) {
+            row[k] = v.clone();
+        }
+    }
+    if let Some(v) = c.get("visibility") {
+        row["visibility"] = if v == "shared" {
+            json!("family")
+        } else {
+            v.clone()
+        };
+    }
+    let mut data = obj(&cur["data"]);
+    let mut problems: Vec<String> = vec![];
+    if is_note {
+        edit_note(cx, id, &cur, &c, &mut row, &mut data, &mut problems).await?;
+    } else {
+        edit_event(cx, id, &cur, &c, &mut row, &mut data, &mut problems).await?;
+    }
+    row["data"] = Value::Object(data);
+    problems.extend(common_problems(
+        row["sensitive"].as_bool(),
+        row["visibility"].as_str(),
+        &join_text(&[&row["title"], &row["summary"], &row["body"], &row["source"]]),
+    ));
+    if !problems.is_empty() {
+        return Err(problems_err(problems));
+    }
+    // Only the roles given are replaced (save_entry leaves the others alone).
+    let (links, roles) = note_links(blocked_by);
+    let change = cx.save(&row, &links, &roles, reason).await?;
+    let by = log_author(a);
+    let mut logged: Vec<Value> = vec![];
+    for (role, text_) in &lines {
+        let (nid, ch) = cx
+            .append_role_line(project.as_ref().unwrap(), role, text_, &by, reason)
+            .await?;
+        let mut o = json!({"role": role, "id": nid});
+        if let Some(ch) = ch {
+            o["change"] = json!(ch);
+        }
+        logged.push(o);
+    }
+    let mut out = cx.done_with_links(id, change, json!({})).await?;
+    if !logged.is_empty() {
+        out["logged"] = json!(logged);
+    }
+    if is_note {
+        out = merge(out, cx.rules_echo(id).await?);
+    }
+    Ok(out)
+}
+
+/// Refuse a change to a field the entry's kind doesn't have (a note has no lane, an event no due date).
+fn check_fields_fit(c: &Value, is_note: bool) -> Result<(), String> {
     let event_only = [
         "title",
         "summary",
@@ -1956,45 +2058,38 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         "blocked_by",
         "project",
     ];
-    let bad: Vec<&str> = given
-        .iter()
-        .copied()
-        .filter(|k| {
-            if is_note {
-                event_only.contains(k)
-            } else {
-                note_only.contains(k)
-            }
-        })
-        .collect();
-    if !bad.is_empty() {
-        return Err(problems_err(vec![if is_note {
-            format!("can't edit {} on a note", bad.join(", "))
-        } else {
-            format!("{} are for notes, not events", bad.join(", "))
-        }]));
-    }
-    if !is_note && !truthy(&a["source"]) {
-        return Err(problems_err(vec![
-            "source is required to update an event".into(),
-        ]));
-    }
-    let blocked_by = str_list(&c, "blocked_by");
-    if blocked_by.as_ref().is_some_and(|v| !v.is_empty()) && cur["type"] != "todo" {
-        return Err(problems_err(vec![
-            "only a to-do can be blocked by other to-dos".into(),
-        ]));
-    }
-
-    // Log, decision and result lines go to the project's notes; check they can before changing anything.
-    let by = s(a, "by").unwrap_or("assistant").trim().to_lowercase();
-    let by = by.strip_prefix("from-").unwrap_or(&by).to_string();
-    let by = if by.is_empty() {
-        "assistant".to_string()
+    let wrong = if is_note {
+        &event_only[..]
     } else {
-        by
+        &note_only[..]
     };
-    let mut lines: Vec<(&str, String)> = vec![];
+    let bad: Vec<&str> = c
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| wrong.contains(k))
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    Err(problems_err(vec![if is_note {
+        format!("can't edit {} on a note", bad.join(", "))
+    } else {
+        format!("{} are for notes, not events", bad.join(", "))
+    }]))
+}
+
+/// Who an update's log, decision and result lines are written as.
+fn log_author(a: &Value) -> String {
+    let by = s(a, "by").unwrap_or("assistant").trim().to_lowercase();
+    let by = by.strip_prefix("from-").unwrap_or(&by);
+    if by.is_empty() { "assistant" } else { by }.to_string()
+}
+
+/// The (role, text) lines an update asks to add to its project's log and decisions notes.
+fn project_lines(a: &Value, c: &Value, cur: &Value) -> Result<Vec<(&'static str, String)>, String> {
+    let mut lines: Vec<(&'static str, String)> = vec![];
     if let Some(l) = s(a, "log").filter(|x| !x.is_empty()) {
         lines.push(("log", l.to_string()));
     }
@@ -2018,25 +2113,12 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         }
         lines.push(("log", format!("Done: {}: {r}", txt(&cur["title"]))));
     }
-    let project = if lines.is_empty() {
-        None
-    } else {
-        cx.chain_of(id)
-            .await?
-            .into_iter()
-            .find(|p| p["type"] == "project")
-    };
-    if !lines.is_empty() && project.is_none() {
-        return Err(problems_err(vec!["log, decision and result need a project: this entry is not in one (move it into a project first)".into()]));
-    }
+    Ok(lines)
+}
 
-    let mut row = Ctx::saveable(&cur);
-    let reason = s(a, "reason");
-    if b(a, "delete") == Some(true) {
-        row["deleted"] = json!(true);
-        let change = cx.save(&row, &json!([]), &[], reason).await?;
-        return Ok(done(id, change, json!({})));
-    }
+/// The detail an update leaves the entry with: `changes.detail`, or the old one plus `append`.
+/// None when neither is given. Refuses to drop viewer links unless `drop_links` says so.
+fn new_detail(a: &Value, c: &Value, cur: &Value) -> Result<Option<String>, String> {
     let mut detail: Option<String> = c["detail"].as_str().map(String::from);
     if let Some(app) = s(a, "append").filter(|x| !x.is_empty()) {
         let base = detail
@@ -2059,183 +2141,158 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
                 lost.join(", ")
             )]));
         }
-        row["body"] = json!(d);
     }
-    if let Some(src) = s(a, "source").filter(|x| !x.is_empty()) {
-        row["source"] = json!(add_source(txt(&cur["source"]), src.trim()));
-    }
-    for k in ["importance", "confidence", "sensitive", "private"] {
-        if let Some(v) = c.get(k) {
-            row[k] = v.clone();
-        }
-    }
-    if let Some(v) = c.get("visibility") {
-        row["visibility"] = if v == "shared" {
-            json!("family")
-        } else {
-            v.clone()
-        };
-    }
-    let mut data = obj(&cur["data"]);
-    let mut problems: Vec<String> = vec![];
+    Ok(detail)
+}
 
-    if is_note {
-        if let Some(v) = c["name"].as_str() {
-            row["title"] = json!(v.trim());
+/// Apply the note-only fields of an update's changes to the row being saved.
+async fn edit_note(
+    cx: &mut Ctx<'_>,
+    id: &str,
+    cur: &Value,
+    c: &Value,
+    row: &mut Value,
+    data: &mut Map<String, Value>,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    if let Some(v) = c["name"].as_str() {
+        row["title"] = json!(v.trim());
+    }
+    if let Some(sk) = c.get("subkind") {
+        if truthy(sk) {
+            data.insert("subkind".into(), sk.clone());
+        } else {
+            data.remove("subkind");
         }
-        if let Some(sk) = c.get("subkind") {
-            if truthy(sk) {
-                data.insert("subkind".into(), sk.clone());
-            } else {
-                data.remove("subkind");
+    }
+    if let Some(v) = c.get("status") {
+        data.insert("status".into(), v.clone());
+        // Only claim_task makes a to-do in progress; any other status ends the claim.
+        data.shift_remove("claimed_by");
+        data.shift_remove("claimed_at");
+        data.shift_remove("claimed_seen");
+    }
+    if let Some(d) = c.get("due") {
+        if d.is_null() {
+            data.remove("due");
+        } else {
+            data.insert("due".into(), d.clone());
+        }
+    }
+    if let Some(asg) = c.get("assignee") {
+        match asg.as_str().map(str::trim) {
+            Some(t) if !t.is_empty() => {
+                data.insert("assignee".into(), json!(t.to_lowercase()));
+            }
+            _ => {
+                data.remove("assignee");
             }
         }
-        if let Some(v) = c.get("status") {
-            data.insert("status".into(), v.clone());
-            // Only claim_task makes a to-do in progress; any other status ends the claim.
-            data.shift_remove("claimed_by");
-            data.shift_remove("claimed_at");
-            data.shift_remove("claimed_seen");
+    }
+    if let Some(v) = c.get("tags") {
+        data.insert("tags".into(), v.clone());
+    }
+    if let Some(v) = c.get("embed") {
+        data.insert("embed".into(), v.clone());
+    }
+    let parent = c.get("parent_id").or_else(|| c.get("project"));
+    if let Some(p) = parent {
+        if p.as_str() == Some(id) {
+            problems.push("a page can't be its own parent".into());
         }
-        if let Some(d) = c.get("due") {
-            if d.is_null() {
-                data.remove("due");
-            } else {
-                data.insert("due".into(), d.clone());
-            }
-        }
-        if let Some(asg) = c.get("assignee") {
-            match asg.as_str().map(str::trim) {
-                Some(t) if !t.is_empty() => {
-                    data.insert("assignee".into(), json!(t.to_lowercase()));
-                }
-                _ => {
-                    data.remove("assignee");
-                }
-            }
-        }
-        if let Some(v) = c.get("tags") {
-            data.insert("tags".into(), v.clone());
-        }
-        if let Some(v) = c.get("embed") {
-            data.insert("embed".into(), v.clone());
-        }
-        let parent = c.get("parent_id").or_else(|| c.get("project"));
-        if let Some(p) = parent {
-            if p.as_str() == Some(id) {
-                problems.push("a page can't be its own parent".into());
-            }
-            if truthy(p)
-                && cur["type"] == "todo"
-                && !truthy(data.get("due").unwrap_or(&Value::Null))
-                && let Some(ask) = cx.needs_due_question(p.as_str(), Some(id)).await?
-            {
-                problems.push(ask);
-            }
-            row["parent_id"] = p.clone();
-        }
-    } else {
-        if let Some(v) = c["title"].as_str() {
-            row["title"] = json!(v.trim());
-        }
-        if let Some(v) = c.get("summary") {
-            row["summary"] = v.clone();
-        }
-        if let Some(l) = c.get("lane") {
-            row["lane"] = l.clone();
-            row["type"] = l.clone();
-        }
-        if let Some(p) = c.get("parent_id") {
-            if p.as_str() == Some(id) {
-                problems.push("an event can't be its own parent".into());
-            }
-            row["parent_id"] = p.clone();
-        }
-        let sp = normalize_spans(c.get("spans").unwrap_or(&Value::Null), &mut problems);
-        let dates_given = ["start", "end", "ongoing"]
-            .iter()
-            .any(|k| c.get(*k).is_some());
-        if c.get("spans").is_some() {
-            match &sp.spans {
-                Some(l) => {
-                    data.insert("spans".into(), json!(l));
-                }
-                None => {
-                    data.remove("spans");
-                }
-            }
-            if sp.dates.is_some() && dates_given {
-                problems.push("pass spans or start, end and ongoing, not both".into());
-            }
-        } else if memr_core::spans::spans_of(&Value::Object(data.clone())).is_some() && dates_given
+        if truthy(p)
+            && cur["type"] == "todo"
+            && !truthy(data.get("due").unwrap_or(&Value::Null))
+            && let Some(ask) = cx.needs_due_question(p.as_str(), Some(id)).await?
         {
-            problems.push("this event has several spans: pass spans to change its dates (spans: [] goes back to one start and end)".into());
+            problems.push(ask);
         }
-        let pick = |k: &str, col: &str| c.get(k).cloned().unwrap_or_else(|| cur[col].clone());
-        let dates = match sp.dates.clone() {
-            Some(d) => d,
-            None => normalize_dates(
-                &pick("start", "start_date"),
-                &pick("end", "end_date"),
-                &pick("ongoing", "ongoing"),
-                &mut problems,
-            ),
-        };
-        let st = date_status(
-            dates.start.as_deref(),
-            dates.end.as_deref(),
-            c["date_status"].as_str().or(cur["date_status"].as_str()),
-        );
-        for (k, v) in [
-            ("start_date", json!(dates.start)),
-            ("start_prec", json!(dates.start_precision)),
-            ("end_date", json!(dates.end)),
-            ("end_prec", json!(dates.end_precision)),
-            ("ongoing", json!(dates.ongoing)),
-            ("sort_start", json!(dates.sort_start)),
-            ("sort_end", json!(dates.sort_end)),
-            ("date_status", json!(st.as_str())),
-        ] {
-            row[k] = v;
+        row["parent_id"] = p.clone();
+    }
+    Ok(())
+}
+
+/// Apply the event-only fields of an update's changes (title, lane, dates, spans) to the row being saved.
+async fn edit_event(
+    cx: &mut Ctx<'_>,
+    id: &str,
+    cur: &Value,
+    c: &Value,
+    row: &mut Value,
+    data: &mut Map<String, Value>,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    use memr_core::date::{date_status, normalize_dates};
+    use memr_core::spans::normalize_spans;
+    if let Some(v) = c["title"].as_str() {
+        row["title"] = json!(v.trim());
+    }
+    if let Some(v) = c.get("summary") {
+        row["summary"] = v.clone();
+    }
+    if let Some(l) = c.get("lane") {
+        row["lane"] = l.clone();
+        row["type"] = l.clone();
+    }
+    if let Some(p) = c.get("parent_id") {
+        if p.as_str() == Some(id) {
+            problems.push("an event can't be its own parent".into());
         }
-        if let Some(nd) = c["needs_detail"].as_str() {
-            if !nd.trim().is_empty() {
-                let flagged = cx.now_iso().await?;
-                data.insert("needs_detail".into(), json!({"question": nd.trim(), "flagged": flagged, "by": format!("user:{}", cx.user)}));
-            } else {
-                data.remove("needs_detail");
+        row["parent_id"] = p.clone();
+    }
+    let sp = normalize_spans(c.get("spans").unwrap_or(&Value::Null), problems);
+    let dates_given = ["start", "end", "ongoing"]
+        .iter()
+        .any(|k| c.get(*k).is_some());
+    if c.get("spans").is_some() {
+        match &sp.spans {
+            Some(l) => {
+                data.insert("spans".into(), json!(l));
+            }
+            None => {
+                data.remove("spans");
             }
         }
-    }
-    row["data"] = Value::Object(data);
-    problems.extend(common_problems(
-        row["sensitive"].as_bool(),
-        row["visibility"].as_str(),
-        &join_text(&[&row["title"], &row["summary"], &row["body"], &row["source"]]),
-    ));
-    if !problems.is_empty() {
-        return Err(problems_err(problems));
-    }
-    // Only the roles given are replaced (save_entry leaves the others alone).
-    let (links, roles) = note_links(blocked_by);
-    let change = cx.save(&row, &links, &roles, reason).await?;
-    let mut logged: Vec<Value> = vec![];
-    for (role, text_) in &lines {
-        let (nid, ch) = cx
-            .append_role_line(project.as_ref().unwrap(), role, text_, &by, reason)
-            .await?;
-        let mut o = json!({"role": role, "id": nid});
-        if let Some(ch) = ch {
-            o["change"] = json!(ch);
+        if sp.dates.is_some() && dates_given {
+            problems.push("pass spans or start, end and ongoing, not both".into());
         }
-        logged.push(o);
+    } else if memr_core::spans::spans_of(&Value::Object(data.clone())).is_some() && dates_given {
+        problems.push("this event has several spans: pass spans to change its dates (spans: [] goes back to one start and end)".into());
     }
-    let mut out = cx.done_with_links(id, change, json!({})).await?;
-    if !logged.is_empty() {
-        out["logged"] = json!(logged);
+    let pick = |k: &str, col: &str| c.get(k).cloned().unwrap_or_else(|| cur[col].clone());
+    let dates = match sp.dates.clone() {
+        Some(d) => d,
+        None => normalize_dates(
+            &pick("start", "start_date"),
+            &pick("end", "end_date"),
+            &pick("ongoing", "ongoing"),
+            problems,
+        ),
+    };
+    let st = date_status(
+        dates.start.as_deref(),
+        dates.end.as_deref(),
+        c["date_status"].as_str().or(cur["date_status"].as_str()),
+    );
+    for (k, v) in [
+        ("start_date", json!(dates.start)),
+        ("start_prec", json!(dates.start_precision)),
+        ("end_date", json!(dates.end)),
+        ("end_prec", json!(dates.end_precision)),
+        ("ongoing", json!(dates.ongoing)),
+        ("sort_start", json!(dates.sort_start)),
+        ("sort_end", json!(dates.sort_end)),
+        ("date_status", json!(st.as_str())),
+    ] {
+        row[k] = v;
     }
-    if is_note {
-        out = merge(out, cx.rules_echo(id).await?);
+    if let Some(nd) = c["needs_detail"].as_str() {
+        if !nd.trim().is_empty() {
+            let flagged = cx.now_iso().await?;
+            data.insert("needs_detail".into(), json!({"question": nd.trim(), "flagged": flagged, "by": format!("user:{}", cx.user)}));
+        } else {
+            data.remove("needs_detail");
+        }
     }
-    Ok(out)
+    Ok(())
 }
