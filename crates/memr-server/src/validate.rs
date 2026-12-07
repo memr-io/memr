@@ -60,214 +60,219 @@ fn join_path(base: &str, seg: &str) -> String {
     }
 }
 
+/// Push "Too small" / "Too big" when `n` is outside the schema's bounds (`keys` are its min and max keywords).
+fn check_range(
+    schema: &Value,
+    path: &str,
+    n: f64,
+    keys: (&str, &str),
+    (subject, suffix): (&str, &str),
+    out: &mut Issues,
+) {
+    if let Some(min) = schema.get(keys.0).and_then(Value::as_f64)
+        && n < min
+    {
+        out.push((
+            path.into(),
+            format!("Too small: expected {subject} >={}{suffix}", num(min)),
+        ));
+    }
+    if let Some(max) = schema.get(keys.1).and_then(Value::as_f64)
+        && n > max
+    {
+        out.push((
+            path.into(),
+            format!("Too big: expected {subject} <={}{suffix}", num(max)),
+        ));
+    }
+}
+
+fn bad_type(expected: &str, path: &str, v: Option<&Value>, out: &mut Issues) {
+    out.push((
+        path.into(),
+        format!(
+            "Invalid input: expected {expected}, received {}",
+            received(v)
+        ),
+    ));
+}
+
+fn check_enum(schema: &Value, val: &Value, path: &str, out: &mut Issues) {
+    if let Some(e) = schema.get("enum").and_then(Value::as_array)
+        && !e.iter().any(|x| x == val)
+    {
+        out.push((path.into(), enum_message(e)));
+    }
+}
+
 fn check(schema: &Value, v: Option<&Value>, path: &str, top: bool, out: &mut Issues) {
-    // A union (zod `.nullable()` / `.optional()` / a real union).
     if let Some(any) = schema.get("anyOf").and_then(Value::as_array) {
-        let is_null = |s: &Value| s.get("type").and_then(Value::as_str) == Some("null");
-        if matches!(v, Some(Value::Null)) && any.iter().any(is_null) {
-            return;
-        }
-        let rest: Vec<&Value> = any.iter().filter(|s| !is_null(s)).collect();
-        if rest.len() == 1 {
-            return check(rest[0], v, path, top, out);
-        }
-        for s in &rest {
-            let mut tmp = vec![];
-            check(s, v, path, top, &mut tmp);
-            if tmp.is_empty() {
-                return;
-            }
-        }
-        out.push((path.into(), "Invalid input".into()));
-        return;
+        return check_union(any, v, path, top, out);
     }
     let Some(val) = v else {
         // Missing: reported by the object that requires it.
         return;
     };
-    let ty = schema.get("type").and_then(Value::as_str);
-    let bad_type = |expected: &str, out: &mut Issues| {
-        out.push((
-            path.into(),
-            format!(
-                "Invalid input: expected {expected}, received {}",
-                received(v)
-            ),
-        ));
+    match schema.get("type").and_then(Value::as_str) {
+        Some("string") => check_string(schema, val, path, out),
+        Some(ty @ ("number" | "integer")) => check_number(schema, ty, val, path, out),
+        Some("boolean") if !val.is_boolean() => bad_type("boolean", path, v, out),
+        Some("null") if !val.is_null() => bad_type("null", path, v, out),
+        Some("boolean" | "null") => {}
+        Some("array") => check_array(schema, val, path, out),
+        Some("object") => check_object(schema, val, path, top, out),
+        _ => check_enum(schema, val, path, out),
+    }
+}
+
+/// A union (zod `.nullable()` / `.optional()` / a real union).
+fn check_union(any: &[Value], v: Option<&Value>, path: &str, top: bool, out: &mut Issues) {
+    let is_null = |s: &Value| s.get("type").and_then(Value::as_str) == Some("null");
+    if matches!(v, Some(Value::Null)) && any.iter().any(is_null) {
+        return;
+    }
+    let rest: Vec<&Value> = any.iter().filter(|s| !is_null(s)).collect();
+    if rest.len() == 1 {
+        return check(rest[0], v, path, top, out);
+    }
+    for s in &rest {
+        let mut tmp = vec![];
+        check(s, v, path, top, &mut tmp);
+        if tmp.is_empty() {
+            return;
+        }
+    }
+    out.push((path.into(), "Invalid input".into()));
+}
+
+fn check_string(schema: &Value, val: &Value, path: &str, out: &mut Issues) {
+    let Some(s) = val.as_str() else {
+        return bad_type("string", path, Some(val), out);
     };
-    match ty {
-        Some("string") => {
-            let Some(s) = val.as_str() else {
-                return bad_type("string", out);
-            };
-            let n = s.chars().count() as u64;
-            if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
-                && n < min
-            {
-                out.push((
-                    path.into(),
-                    format!("Too small: expected string to have >={min} characters"),
-                ));
+    let n = s.chars().count() as f64;
+    let keys = ("minLength", "maxLength");
+    check_range(
+        schema,
+        path,
+        n,
+        keys,
+        ("string to have", " characters"),
+        out,
+    );
+    if let Some(p) = schema.get("pattern").and_then(Value::as_str)
+        && !regex_ok(p, s)
+    {
+        out.push((path.into(), pattern_message(p)));
+    }
+    check_enum(schema, val, path, out);
+}
+
+fn check_number(schema: &Value, ty: &str, val: &Value, path: &str, out: &mut Issues) {
+    let Some(n) = val.as_f64() else {
+        return bad_type("number", path, Some(val), out);
+    };
+    if ty == "integer" && n.fract() != 0.0 {
+        return bad_type("int", path, Some(val), out);
+    }
+    check_range(
+        schema,
+        path,
+        n,
+        ("minimum", "maximum"),
+        ("number to be", ""),
+        out,
+    );
+}
+
+fn check_array(schema: &Value, val: &Value, path: &str, out: &mut Issues) {
+    let Some(items) = val.as_array() else {
+        return bad_type("array", path, Some(val), out);
+    };
+    let keys = ("minItems", "maxItems");
+    check_range(
+        schema,
+        path,
+        items.len() as f64,
+        keys,
+        ("array to have", " items"),
+        out,
+    );
+    if let Some(is) = schema.get("items") {
+        for (i, x) in items.iter().enumerate() {
+            check(is, Some(x), &join_path(path, &i.to_string()), false, out);
+        }
+    }
+}
+
+fn check_object(schema: &Value, val: &Value, path: &str, top: bool, out: &mut Issues) {
+    let Some(obj) = val.as_object() else {
+        return bad_type("object", path, Some(val), out);
+    };
+    let props = schema.get("properties").and_then(Value::as_object);
+    if let Some(props) = props {
+        let required: Vec<&str> = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for (k, sub) in props {
+            let p = join_path(path, k);
+            match obj.get(k) {
+                Some(x) => check(sub, Some(x), &p, false, out),
+                None if required.contains(&k.as_str()) => out.push((p, missing_message(sub))),
+                None => {}
             }
-            if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
-                && n > max
-            {
-                out.push((
-                    path.into(),
-                    format!("Too big: expected string to have <={max} characters"),
-                ));
+        }
+    }
+    match schema.get("additionalProperties") {
+        Some(Value::Bool(false)) => {
+            let unknown: Vec<&str> = obj
+                .keys()
+                .map(String::as_str)
+                .filter(|k| props.is_none_or(|p| !p.contains_key(*k)))
+                .collect();
+            if !unknown.is_empty() {
+                out.push((path.into(), unknown_keys_message(&unknown, top)));
             }
-            if let Some(p) = schema.get("pattern").and_then(Value::as_str) {
-                let ok = regex_ok(p, s);
-                if !ok {
-                    out.push((path.into(), pattern_message(p)));
+        }
+        Some(sub) if sub.is_object() => {
+            for (k, x) in obj {
+                if props.is_none_or(|p| !p.contains_key(k)) {
+                    check(sub, Some(x), &join_path(path, k), false, out);
                 }
             }
-            if let Some(e) = schema.get("enum").and_then(Value::as_array)
-                && !e.iter().any(|x| x == val)
-            {
-                out.push((path.into(), enum_message(e)));
-            }
         }
-        Some("number") | Some("integer") => {
-            let Some(n) = val.as_f64() else {
-                return bad_type("number", out);
-            };
-            if ty == Some("integer") && n.fract() != 0.0 {
-                return bad_type("int", out);
-            }
-            if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
-                && n < min
-            {
-                out.push((
-                    path.into(),
-                    format!("Too small: expected number to be >={}", num(min)),
-                ));
-            }
-            if let Some(max) = schema.get("maximum").and_then(Value::as_f64)
-                && n > max
-            {
-                out.push((
-                    path.into(),
-                    format!("Too big: expected number to be <={}", num(max)),
-                ));
-            }
-        }
-        Some("boolean") => {
-            if !val.is_boolean() {
-                bad_type("boolean", out);
-            }
-        }
-        Some("null") => {
-            if !val.is_null() {
-                bad_type("null", out);
-            }
-        }
-        Some("array") => {
-            let Some(items) = val.as_array() else {
-                return bad_type("array", out);
-            };
-            if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
-                && (items.len() as u64) < min
-            {
-                out.push((
-                    path.into(),
-                    format!("Too small: expected array to have >={min} items"),
-                ));
-            }
-            if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
-                && (items.len() as u64) > max
-            {
-                out.push((
-                    path.into(),
-                    format!("Too big: expected array to have <={max} items"),
-                ));
-            }
-            if let Some(is) = schema.get("items") {
-                for (i, x) in items.iter().enumerate() {
-                    check(is, Some(x), &join_path(path, &i.to_string()), false, out);
-                }
-            }
-        }
-        Some("object") => {
-            let Some(obj) = val.as_object() else {
-                return bad_type("object", out);
-            };
-            let props = schema.get("properties").and_then(Value::as_object);
-            let required: Vec<&str> = schema
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if let Some(props) = props {
-                for (k, sub) in props {
-                    let p = join_path(path, k);
-                    match obj.get(k) {
-                        Some(x) => check(sub, Some(x), &p, false, out),
-                        None if required.contains(&k.as_str()) && sub.get("enum").is_some() => {
-                            out.push((
-                                p,
-                                enum_message(sub["enum"].as_array().map_or(&[][..], Vec::as_slice)),
-                            ));
-                        }
-                        None if required.contains(&k.as_str()) => {
-                            // zod names the type the schema wanted
-                            let want = match sub.get("type").and_then(Value::as_str) {
-                                Some("integer") => "number",
-                                Some(t) => t,
-                                None => "input",
-                            };
-                            out.push((
-                                p,
-                                format!("Invalid input: expected {want}, received undefined"),
-                            ));
-                        }
-                        None => {}
-                    }
-                }
-            }
-            match schema.get("additionalProperties") {
-                Some(Value::Bool(false)) => {
-                    let unknown: Vec<&str> = obj
-                        .keys()
-                        .map(String::as_str)
-                        .filter(|k| props.is_none_or(|p| !p.contains_key(*k)))
-                        .collect();
-                    if !unknown.is_empty() {
-                        let msg = if top {
-                            unknown_arguments(&unknown)
-                        } else if unknown.len() == 1 {
-                            format!("Unrecognized key: \"{}\"", unknown[0])
-                        } else {
-                            format!(
-                                "Unrecognized keys: {}",
-                                unknown
-                                    .iter()
-                                    .map(|k| format!("\"{k}\""))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            )
-                        };
-                        out.push((path.into(), msg));
-                    }
-                }
-                Some(sub) if sub.is_object() => {
-                    for (k, x) in obj {
-                        if props.is_none_or(|p| !p.contains_key(k)) {
-                            check(sub, Some(x), &join_path(path, k), false, out);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        _ => {
-            if let Some(e) = schema.get("enum").and_then(Value::as_array)
-                && !e.iter().any(|x| x == val)
-            {
-                out.push((path.into(), enum_message(e)));
-            }
-        }
+        _ => {}
+    }
+}
+
+/// What zod says about a required property that is absent: the enum it wanted, else the type.
+fn missing_message(sub: &Value) -> String {
+    if let Some(e) = sub.get("enum").and_then(Value::as_array) {
+        return enum_message(e);
+    }
+    let want = match sub.get("type").and_then(Value::as_str) {
+        Some("integer") => "number",
+        Some(t) => t,
+        None => "input",
+    };
+    format!("Invalid input: expected {want}, received undefined")
+}
+
+fn unknown_keys_message(unknown: &[&str], top: bool) -> String {
+    if top {
+        unknown_arguments(unknown)
+    } else if unknown.len() == 1 {
+        format!("Unrecognized key: \"{}\"", unknown[0])
+    } else {
+        format!(
+            "Unrecognized keys: {}",
+            unknown
+                .iter()
+                .map(|k| format!("\"{k}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }
 

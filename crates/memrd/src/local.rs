@@ -574,6 +574,257 @@ mod serve_tests {
         )
     }
 
+    /// What a tool call answers, error or not (the text the assistant reads).
+    async fn tool_text(app: &axum::Router, name: &str, args: Value) -> String {
+        let (_, v) = rpc(
+            app,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            TOKEN,
+        )
+        .await;
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| v.to_string())
+    }
+
+    /// The answers of get, update, search and open_project, pinned so that refactoring them stays honest.
+    #[tokio::test]
+    async fn get_update_search_and_open_project_answer_as_documented() {
+        let (Ok(admin), Ok(app_url)) = (
+            std::env::var("MEMR_TEST_PG"),
+            std::env::var("MEMR_TEST_PG_APP"),
+        ) else {
+            return;
+        };
+        let mut pg = Pg::connect(&admin).await.unwrap();
+        pg.bootstrap_owner("owner@selfhost.test", "personal")
+            .await
+            .unwrap();
+        let app = router(
+            Db::new(app_url),
+            Services {
+                auth: Box::new(TokenAuth::new(TOKEN.into())),
+                tenancy: Box::new(OwnerTenancy),
+                entitlements: Box::new(LocalEntitlements),
+                capabilities: memr_server::selfhost_capabilities(),
+                pictures: None,
+                embedder: None,
+            },
+        );
+        let tag = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+        let proj = tool(
+            &app,
+            "add",
+            json!({"kind":"project","name":format!("Proj {tag}"),"detail":"about it"}),
+        )
+        .await;
+        let pid = proj["id"].as_str().unwrap().to_string();
+        let proj2 = tool(
+            &app,
+            "add",
+            json!({"kind":"project","name":format!("Proj {tag} two")}),
+        )
+        .await;
+        let todo = tool(
+            &app,
+            "add",
+            json!({"kind":"todo","name":format!("Task {tag}"),"parent_id":pid}),
+        )
+        .await;
+        let tid = todo["id"].as_str().unwrap().to_string();
+
+        // get: a note shows its parent, history and links
+        let g = tool(&app, "get", json!({"id": tid})).await;
+        assert_eq!(g["parent"]["id"], json!(pid), "{g}");
+        for k in ["events", "children", "backlinks", "changes"] {
+            assert!(g[k].is_array(), "get note has {k}: {g}");
+        }
+        assert_eq!(g["meta"]["status"], "open", "{g}");
+
+        // update: wrong-kind fields, result without done, and log without a project are refused with their reasons
+        let e = tool_text(
+            &app,
+            "update",
+            json!({"id": tid, "changes": {"lane": "career"}}),
+        )
+        .await;
+        assert!(e.contains("can't edit lane on a note"), "{e}");
+        let e = tool_text(&app, "update", json!({"id": tid, "result": "x"})).await;
+        assert!(e.contains("result goes with status done on a to-do"), "{e}");
+        let e = tool_text(&app, "update", json!({"id": tid, "why": "x"})).await;
+        assert!(e.contains("why goes with decision"), "{e}");
+        let org = tool(
+            &app,
+            "add",
+            json!({"kind":"org","name":format!("Org {tag}")}),
+        )
+        .await;
+        let e = tool_text(&app, "update", json!({"id": org["id"], "log": "x"})).await;
+        assert!(e.contains("need a project"), "{e}");
+        let e = tool_text(
+            &app,
+            "update",
+            json!({"id": org["id"], "changes": {"blocked_by": [tid]}}),
+        )
+        .await;
+        assert!(e.contains("only a to-do can be blocked"), "{e}");
+
+        // update: append keeps the old detail, log/decision/result land in the project's notes
+        tool(&app, "update", json!({"id": pid, "append": "and more"})).await;
+        let g = tool(&app, "get", json!({"id": pid})).await;
+        assert_eq!(g["detail"], "about it\nand more", "{g}");
+        let u = tool(
+            &app,
+            "update",
+            json!({"id": tid, "changes": {"status": "done", "assignee": " Claude "}, "result": "did it",
+                   "log": "a line", "decision": "pick A", "why": "cheaper", "by": "from-Claude-9"}),
+        )
+        .await;
+        assert_eq!(u["logged"].as_array().map(Vec::len), Some(3), "{u}");
+        let g = tool(&app, "get", json!({"id": tid})).await;
+        assert_eq!(
+            (g["meta"]["status"].as_str(), g["meta"]["assignee"].as_str()),
+            (Some("done"), Some("claude")),
+            "{g}"
+        );
+
+        // open_project: by id, by name, ambiguous, and the list
+        let o = tool(&app, "open_project", json!({"project": pid})).await;
+        assert_eq!(o["project"]["name"], format!("Proj {tag}"), "{o}");
+        let log = o["log"][0]["text"].as_str().unwrap();
+        assert!(
+            log.contains("claude-9") && log.contains("a line") && log.contains("Done: "),
+            "{log}"
+        );
+        let decisions = o["decisions"][0]["text"].as_str().unwrap();
+        assert!(decisions.contains("pick A Why: cheaper"), "{decisions}");
+        assert!(
+            o["setup"].as_str().unwrap().starts_with("No rules note"),
+            "{o}"
+        );
+        let o = tool(
+            &app,
+            "open_project",
+            json!({"project": format!("proj {tag}")}),
+        )
+        .await;
+        assert_eq!(
+            o["project"]["id"],
+            json!(pid),
+            "exact name wins over the longer one: {o}"
+        );
+        let o = tool(&app, "open_project", json!({"project": tag})).await;
+        assert_eq!(o["ambiguous"].as_array().map(Vec::len), Some(2), "{o}");
+        assert!(
+            o["ambiguous"]
+                .to_string()
+                .contains(proj2["id"].as_str().unwrap())
+        );
+        let e = tool_text(
+            &app,
+            "open_project",
+            json!({"project": format!("nothing {tag}")}),
+        )
+        .await;
+        assert!(e.contains("not found: project"), "{e}");
+        let o = tool(&app, "open_project", json!({})).await;
+        let listed = o["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == json!(pid));
+        assert_eq!(
+            listed.map(|p| p["open_todos"].clone()),
+            Some(json!(0)),
+            "{o}"
+        );
+
+        // events: add, get, update
+        let ev = tool(
+            &app,
+            "add",
+            json!({"kind":"event","title":format!("Event {tag}"),"lane":"career","confidence":"confirmed","source":"from-test"}),
+        )
+        .await;
+        let eid = ev["id"].as_str().unwrap().to_string();
+        let e = tool_text(&app, "add", json!({"kind":"event","title":"x"})).await;
+        assert!(
+            e.contains("title and lane are required for an event"),
+            "{e}"
+        );
+        let e = tool_text(
+            &app,
+            "update",
+            json!({"id": eid, "changes": {"title": "y"}}),
+        )
+        .await;
+        assert!(e.contains("source is required to update an event"), "{e}");
+        let e = tool_text(
+            &app,
+            "update",
+            json!({"id": eid, "source": "s", "changes": {"name": "y"}}),
+        )
+        .await;
+        assert!(e.contains("are for notes, not events"), "{e}");
+        tool(
+            &app,
+            "update",
+            json!({"id": eid, "source": "from-test-2", "changes": {"title": format!("Event {tag} renamed"), "start": "2021-03"}}),
+        )
+        .await;
+        let g = tool(&app, "get", json!({"id": eid})).await;
+        assert_eq!(g["title"], format!("Event {tag} renamed"), "{g}");
+        assert_eq!(g["effective"]["start"], "2021-03", "{g}");
+        for k in ["links", "children", "backlinks", "changes"] {
+            assert!(g[k].is_array(), "get event has {k}: {g}");
+        }
+
+        // search: a to-do list, a keyword search, the events of a year, and the overview
+        let l = tool(
+            &app,
+            "search",
+            json!({"kind": "todo", "status": "done", "project": pid}),
+        )
+        .await;
+        assert_eq!(l["notes"][0]["id"], json!(tid), "{l}");
+        let l = tool(&app, "search", json!({"query": format!("Task {tag}")})).await;
+        assert_eq!(l["results"][0]["id"], json!(tid), "{l}");
+        let l = tool(
+            &app,
+            "search",
+            json!({"from": "2021-03", "to": "2021-03", "lane": "career"}),
+        )
+        .await;
+        assert!(l["events"].to_string().contains(&eid), "{l}");
+        let undated = tool(
+            &app,
+            "add",
+            json!({"kind":"event","title":format!("Undated {tag}"),"lane":"career","confidence":"confirmed","source":"from-test"}),
+        )
+        .await;
+        let l = tool(&app, "search", json!({"needs_date": true, "limit": 100})).await;
+        assert!(
+            l["events"]
+                .to_string()
+                .contains(undated["id"].as_str().unwrap()),
+            "{l}"
+        );
+        let l = tool(&app, "search", json!({})).await;
+        assert!(
+            l["lanes"].is_array() && l["counts"]["events"].as_i64().unwrap() >= 2,
+            "{l}"
+        );
+
+        // arguments are validated in the words hosted uses
+        let e = tool_text(&app, "get", json!({"id": tid, "bogus": 1})).await;
+        assert!(e.contains("Unknown argument"), "{e}");
+        let e = tool_text(&app, "search", json!({"limit": "ten"})).await;
+        assert!(e.contains("expected number, received string"), "{e}");
+        let e = tool_text(&app, "search", json!({"lane": "No Good"})).await;
+        assert!(e.contains("a lane key"), "{e}");
+    }
+
     /// The viewer's read API against real data: the shapes `viewer/src/api.ts` declares.
     #[tokio::test]
     async fn the_viewer_api_reads_what_the_tools_wrote() {
