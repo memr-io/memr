@@ -1173,39 +1173,48 @@ async fn lanes(cx: &mut Ctx<'_>, a: &Value) -> R {
     Ok(json!({"namespace": ns, "lanes": rows.iter().map(present).collect::<Vec<_>>()}))
 }
 
-async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
-    if !cx.plan_allows("project").await? {
-        return Err(NOT_ON_PLAN.into());
-    }
+/// Every non-deleted note of a namespace, as the page rows open_project reads.
+const PROJECT_PAGES: &str = "select id, title, type, body, summary, parent_id, data, updated_at from public.entry where namespace_id = $1 and kind = 'note' and deleted = false";
+
+/// open_project with no project: the top-level projects, each with its open to-do count.
+async fn list_projects(cx: &mut Ctx<'_>, pages: &str) -> R {
     let ns = cx.ns;
-    let pages = "select id, title, type, body, summary, parent_id, data, updated_at from public.entry where namespace_id = $1 and kind = 'note' and deleted = false";
-    let Some(project) = s(a, "project") else {
-        let top = cx.q(&format!("select to_jsonb(e) from ({pages} and type = 'project' and parent_id is null order by title) e"), &[&ns]).await?;
-        let open = cx
-            .notes_of(
-                "todo",
-                Some(vec!["open".into()]),
-                None,
-                None,
-                false,
-                false,
-                100,
-                None,
-            )
-            .await?;
-        let mut projects = vec![];
-        for p in &top {
-            let pid = txt(&p["id"]).to_string();
-            let has_rules = !cx
-                .role_notes(std::slice::from_ref(&pid), "rules")
-                .await?
-                .is_empty();
-            projects.push(json!({"id": p["id"], "name": p["title"], "open_todos": open.iter().filter(|t| t["parent"]["id"] == p["id"]).count(), "has_rules": has_rules}));
-        }
-        return Ok(
-            json!({"projects": projects, "next": "Call open_project with one of these ids to see its rules, to-dos, log and decisions."}),
-        );
-    };
+    let top = cx.q(&format!("select to_jsonb(e) from ({pages} and type = 'project' and parent_id is null order by title) e"), &[&ns]).await?;
+    let open = cx
+        .notes_of(
+            "todo",
+            Some(vec!["open".into()]),
+            None,
+            None,
+            false,
+            false,
+            100,
+            None,
+        )
+        .await?;
+    let mut projects = vec![];
+    for p in &top {
+        let pid = txt(&p["id"]).to_string();
+        let has_rules = !cx
+            .role_notes(std::slice::from_ref(&pid), "rules")
+            .await?
+            .is_empty();
+        projects.push(json!({"id": p["id"], "name": p["title"], "open_todos": open.iter().filter(|t| t["parent"]["id"] == p["id"]).count(), "has_rules": has_rules}));
+    }
+    return Ok(
+        json!({"projects": projects, "next": "Call open_project with one of these ids to see its rules, to-dos, log and decisions."}),
+    );
+}
+
+enum Found {
+    One(Value),
+    /// Several pages match the name: the answer to give the caller.
+    Ambiguous(Value),
+}
+
+/// The project page for an id or a name (a name matches case-insensitively, exactly or when it is the only match).
+async fn find_project(cx: &mut Ctx<'_>, pages: &str, project: &str) -> Result<Found, String> {
+    let ns = cx.ns;
     let mut proj = cx
         .q(
             &format!("select to_jsonb(e) from ({pages} and id = $2) e"),
@@ -1227,14 +1236,29 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
         } else if found.len() == 1 {
             proj = Some(found[0].clone());
         } else if !found.is_empty() {
-            return Ok(
+            return Ok(Found::Ambiguous(
                 json!({"ambiguous": found.iter().map(|p| json!({"id": p["id"], "name": p["title"], "kind": p["type"]})).collect::<Vec<_>>(), "next": "Call open_project again with the id of the right one."}),
-            );
+            ));
         } else {
             return Err(format!("not found: project {project}"));
         }
     }
-    let proj = proj.unwrap();
+    Ok(Found::One(proj.unwrap()))
+}
+
+async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
+    if !cx.plan_allows("project").await? {
+        return Err(NOT_ON_PLAN.into());
+    }
+    let ns = cx.ns;
+    let pages = PROJECT_PAGES;
+    let Some(project) = s(a, "project") else {
+        return list_projects(cx, pages).await;
+    };
+    let proj = match find_project(cx, pages, project).await? {
+        Found::One(p) => p,
+        Found::Ambiguous(answer) => return Ok(answer),
+    };
     let pid = txt(&proj["id"]).to_string();
     let chain = cx.chain_of(&pid).await?;
     let rules = cx.rules_for(&pid, Some(chain.clone())).await?;
