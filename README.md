@@ -35,11 +35,12 @@ To restore into a fresh stack: `docker compose up -d db` (before the first `init
 `docker compose exec -T db pg_restore -U postgres -d postgres --clean --if-exists --no-owner < memr.dump`, then `docker compose up -d`.
 (The dump and restore commands were run against a fresh `memr-postgres`: every entry came back, `memr_app` still works.)
 
-**Export and import.** `docker compose exec -T memr /memrd export > memr.json` writes your entries, links, history and lanes
-as one JSON file (in the app: Settings → Your data). `docker compose exec -T memr /memrd import - < memr.json` adds such a file to an install, including one
-downloaded from the memr.io app; try it with `import --dry-run -` first. Import only adds: an entry already there is left
-as it is. Ids, text and dates are kept. The file's history is not replayed, and picture files are not in an export. This
-is for moving content; to move or protect a whole install (password, token, history, pictures), use backup and restore above and keep the `home` volume.
+**Export and import.** In the app: Settings → Your data downloads everything as one JSON file, or adds such a file to the
+install after showing what it would add. From the command line: `docker compose exec -T memr /memrd export > memr.json` and
+`docker compose exec -T memr /memrd import - < memr.json` (try `import --dry-run -` first). Import also takes a file
+downloaded from the memr.io app. It only adds: an entry already there is left as it is. Ids, text and dates are kept. The
+file's history is not replayed, and picture files are not in an export. This is for moving content; to move or protect a
+whole install (password, token, history, pictures), use backup and restore above and keep the `home` volume.
 
 **No sign-in (your own machine).** `MEMR_AUTH=none docker compose up -d` serves the viewer at `http://127.0.0.1:8787/` and MCP at
 `http://127.0.0.1:8787/mcp` with nothing to sign in to or configure in Claude. Only requests that name this machine (`localhost`,
