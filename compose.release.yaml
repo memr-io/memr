@@ -1,13 +1,10 @@
-# Self-hosted memr, from the published images. Get this file and a .env without cloning anything:
+# Self-hosted memr, from the published images. install.sh in the repository sets this up; by hand:
 #   docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml
 #   docker run --rm ghcr.io/memr-io/memrd env > .env
 #   docker compose up -d
-#   docker compose exec memr /memrd token      # the bearer token for Claude's MCP config (or run with MEMR_AUTH=none)
-# Then open http://127.0.0.1:8787/ (the first run asks for the setup code in `docker compose logs memr`, and a password) or point Claude at http://127.0.0.1:8787/mcp. Nothing else is exposed.
-# MEMR_VERSION pins a release (default: the latest); `docker compose pull && docker compose up -d` upgrades.
-# Upgrades from the app: the service looks for new releases by itself and shows them in Settings → About, and the `updater`
-# service below installs them (a button, or automatically if you turn that on). It is the one container with the Docker socket;
-# see "Upgrades" in the README for what it does and what it cannot do. Delete that service to install upgrades by hand.
+#   docker compose exec memr /memrd setup-code    # then open http://127.0.0.1:8787/
+# MEMR_VERSION pins a release (default: the latest). New releases show in Settings → About, where the `updater` service
+# below installs them. Delete that service to upgrade by hand: `docker compose pull && docker compose up -d`.
 name: memr
 
 services:
@@ -48,8 +45,10 @@ services:
       MEMR_AUTH: ${MEMR_AUTH:-token}
       MEMR_ALLOW_OPEN_BIND: "1"
       MEMR_ALLOWED_HOSTS: ${MEMR_ALLOWED_HOSTS:-}
-      # `MEMR_TOOL_STATS=off` turns off the usage log (a row per tool call: sizes and entry ids, never text; see the README).
+      # `MEMR_TOOL_STATS=off` turns off the usage log (a row per tool call: sizes and entry ids, never text).
       MEMR_TOOL_STATS: ${MEMR_TOOL_STATS:-on}
+      # `MEMR_EMBEDDINGS=off`: keyword search only, and no model download.
+      MEMR_EMBEDDINGS: ${MEMR_EMBEDDINGS:-on}
       # Where requests for the updater (below) go. Nothing else is shared with it.
       MEMR_UPDATES_DIR: /updates
     volumes:

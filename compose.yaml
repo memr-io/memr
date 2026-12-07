@@ -49,8 +49,10 @@ services:
       MEMR_AUTH: ${MEMR_AUTH:-token}
       MEMR_ALLOW_OPEN_BIND: "1"
       MEMR_ALLOWED_HOSTS: ${MEMR_ALLOWED_HOSTS:-}
-      # `MEMR_TOOL_STATS=off` turns off the usage log (a row per tool call: sizes and entry ids, never text; see the README).
+      # `MEMR_TOOL_STATS=off` turns off the usage log (a row per tool call: sizes and entry ids, never text).
       MEMR_TOOL_STATS: ${MEMR_TOOL_STATS:-on}
+      # `MEMR_EMBEDDINGS=off`: keyword search only, and no model download.
+      MEMR_EMBEDDINGS: ${MEMR_EMBEDDINGS:-on}
     volumes:
       - home:/data
     ports:
