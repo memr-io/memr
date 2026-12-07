@@ -8,6 +8,7 @@ import { api, ApiError } from "./api.js";
 import { describeImport, exportAll, exportFileName, importAll, readExport, saveFile } from "./export.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
+import { applyName, displayName, MAX_NAME, setInstallName } from "./install-name.js";
 import { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "./memrio.js";
 import { escapeHtml } from "./markdown.js";
 import { hasUsageReport, renderUsage } from "./usage.js";
@@ -242,6 +243,11 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     const { version } = await about();
     pane.innerHTML = `<div class="settings-form"><h3>memr self-hosted</h3>
       <p>Version <strong>${escapeHtml(version ?? "unknown")}</strong></p>
+      <form class="install-name-form">
+        <label>Name of this install <input type="text" class="install-name" maxlength="${MAX_NAME}" placeholder="memr" autocomplete="off"></label>
+        <p class="hint">Shown as the app's title, in the header and on the browser tab. Leave it empty for "memr".</p>
+        <p><button type="submit">Save name</button> <span class="install-name-result" role="status"></span></p>
+      </form>
       <h3>Updates</h3>
       <p class="upd-headline" role="status">Looking…</p>
       <p class="upd-detail hint"></p>
@@ -262,6 +268,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       <p class="hint">About twice a day the service asks the public image registry (ghcr.io) which versions exist. That is a plain download of a list of version numbers: nothing about you or this install is sent, and the registry sees the address of this machine like any download. Your data lives in the database volume and is not touched by looking.</p>
       <p class="hint">Installing is done by a separate updater container, the only one with access to Docker. It checks that the new image was signed by this project's release workflow, backs the database up, replaces the memr service, then the database image (the data is not touched) and the updater itself, and goes back to the old version if the new one does not start. Without the updater, nothing is installed unless you run the commands yourself.</p></div>`;
     const q = <T extends HTMLElement>(sel: string) => pane.querySelector<T>(sel)!;
+    wireInstallName(q<HTMLFormElement>("form.install-name-form"));
     const headline = q("p.upd-headline"), detail = q("p.upd-detail"), problem = q("p.upd-problem");
     const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");
     const autoBox = q<HTMLInputElement>(".upd-auto"), autoHint = q(".upd-auto-hint");
@@ -310,6 +317,28 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     });
     try { const v = await updatesView(); before = v.current; paint(v); }
     catch (e) { headline.textContent = `Couldn't read the update status: ${(e as Error).message}`; }
+  }
+
+  /** The install's name (About): shows what the service has now, saves it, and retitles the page at once. */
+  function wireInstallName(form: HTMLFormElement) {
+    const input = form.querySelector<HTMLInputElement>("input.install-name")!;
+    const out = form.querySelector<HTMLElement>(".install-name-result")!;
+    const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    void fetch("/api/config", { cache: "no-store" }).then((r) => r.json()).then((c) => {
+      if (!input.matches(":focus") && !input.value) input.value = typeof c.name === "string" ? c.name : "";
+    }).catch(() => {});
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      button.disabled = true; out.textContent = ""; out.classList.remove("ns-error", "ns-ok");
+      try {
+        const name = await setInstallName(input.value);
+        input.value = name ?? "";
+        applyName(document, displayName({ name }));
+        out.textContent = name ? "Saved." : "Saved: the app is called memr again."; out.classList.add("ns-ok");
+      } catch (e) {
+        out.textContent = msg(e); out.classList.add("ns-error");
+      } finally { button.disabled = false; }
+    });
   }
 
   /** Open the page, optionally on a given tab. */

@@ -227,6 +227,37 @@ test("memrd · Settings · About: the updates section, and the automatic-upgrade
   assert.deepEqual(page.errors, []);
 });
 
+test("memrd · Settings · About: the install's name becomes the title, is kept, and goes back to memr", { skip }, async () => {
+  const page = await open(DESKTOP);
+  const brand = page.locator("header.bar .home-link");
+  await brand.waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => document.title === "memr", null, { timeout: 4000 });
+  assert.equal((await brand.innerText()).trim(), "memr", "the default when unset");
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=about]").click();
+  const input = page.locator("#settings-dialog input.install-name");
+  await input.waitFor({ timeout: 4000 });
+  const name = `<b>${tag}</b> & home`;
+  await input.fill(name);
+  await page.locator("#settings-dialog form.install-name-form button[type=submit]").click();
+  await page.locator("#settings-dialog .install-name-result", { hasText: "Saved." }).waitFor({ timeout: 4000 });
+  assert.equal(await page.title(), name, "the tab title changes at once");
+  assert.equal((await brand.innerText()).trim(), name, "shown as text, not markup");
+  assert.equal(await brand.locator("b").count(), 0);
+  assert.equal(await brand.locator("img.brand-mark").count(), 1, "the logo stays");
+  await page.reload();
+  await page.waitForFunction((n) => document.title === n, name, { timeout: 4000 });
+  assert.equal((await brand.innerText()).trim(), name, "kept by the service");
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=about]").click();
+  await page.waitForFunction((n) => document.querySelector("#settings-dialog input.install-name")?.value === n, name, { timeout: 4000 });
+  await input.fill("");
+  await page.locator("#settings-dialog form.install-name-form button[type=submit]").click();
+  await page.locator("#settings-dialog .install-name-result", { hasText: "memr again" }).waitFor({ timeout: 4000 });
+  assert.equal(await page.title(), "memr");
+  assert.deepEqual(page.errors, []);
+});
+
 test("memrd · Settings · memr.io: connect shows the code, the license arrives, and disconnecting forgets it", { skip }, async () => {
   const page = await open(DESKTOP);
   const dlg = page.locator("#settings-dialog");

@@ -11,6 +11,8 @@ export interface Capabilities {
   mode: "selfhost" | "cloud" | (string & {});
   /** This build's version, shown in the header and under Settings > About (self-hosted). */
   version?: string | null;
+  /** The install's own name, shown as the app's title (self-hosted; null or absent: "memr"). Set under Settings > About. */
+  name?: string | null;
   /** Entries can have a picture (the client implements `pictureUrl`, `setPicture` and `removePicture`). */
   pictures?: boolean;
   /** Billing, a namespace switcher and an admin area exist (cloud extensions use these; the core only reads `mode`). */

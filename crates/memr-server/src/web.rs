@@ -39,6 +39,9 @@ pub struct WebOptions {
     pub updates: Option<std::sync::Arc<crate::update::Updates>>,
     /// The install's connection to memr.io (activation), for Settings. Without it the `/api/memrio` routes answer 404.
     pub connection: Option<std::sync::Arc<dyn crate::Connection>>,
+    /// The install's name, shown as the app's title (self-hosted only; see `install.rs`). Without it `/api/config` has no
+    /// `name` and `PUT /api/install/name` answers 404.
+    pub install: Option<std::sync::Arc<crate::InstallName>>,
 }
 
 pub(crate) fn routes(opts: WebOptions) -> Router<State> {

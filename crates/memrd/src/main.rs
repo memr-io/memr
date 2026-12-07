@@ -431,6 +431,7 @@ async fn main() -> Result<()> {
                 viewer_dir: viewer_dir.clone(),
                 updates: Some(updates),
                 connection,
+                install: Some(std::sync::Arc::new(memr_server::InstallName::new(&dir))),
             };
             let (app, mcp) = memr_server::build(Db::new(url), services, web);
             // With a license that carries the tunnel, keep a connection to the relay so Claude can reach this install

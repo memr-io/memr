@@ -66,6 +66,7 @@ pub fn build(db: Db, services: Services, web: crate::WebOptions) -> (Router, Mcp
         .merge(crate::api_write::routes())
         .merge(crate::update::routes())
         .merge(crate::connection::routes())
+        .merge(crate::install::routes())
         .route("/api/pictures/{*path}", get(picture_file))
         .layer(axum::extract::DefaultBodyLimit::max(10 << 20))
         .merge(crate::web::routes(web))
@@ -125,7 +126,7 @@ async fn healthz(St(s): St<State>) -> Response {
 }
 
 async fn config(St(s): St<State>) -> Json<Value> {
-    Json(s.svc.capabilities.clone())
+    Json(crate::install::with_name(&s, s.svc.capabilities.clone()))
 }
 
 /// MCP's optional server-to-client stream is not offered: answers come back as JSON on the POST.
