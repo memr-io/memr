@@ -1200,6 +1200,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
+        let Some((mut pg, user, ns)) = setup().await else {
+            return;
+        };
+        let mut cx = Ctx {
+            pg: &mut pg,
+            user,
+            ns,
+            writes: true,
+            pictures: None,
+            embedder: None,
+            resolver: None,
+            session: None,
+        };
+        let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+        let (_, proj) = call_tool(&mut cx, "add", json!({"kind": "project", "name": format!("Numbers {tag}")})).await;
+        let mut ids = vec![];
+        for name in ["One", "Two", "Three"] {
+            let (_, t) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": name, "parent_id": proj["id"]})).await;
+            ids.push(t["id"].clone());
+        }
+        // a chat with no number is given one
+        let (e, first) = call_tool(&mut cx, "claim_task", json!({"id": ids[0]})).await;
+        let by1 = first["by"].as_str().unwrap_or("").to_string();
+        let num = |by: &str| by.strip_prefix("claude-").and_then(|k| k.parse::<i64>().ok());
+        assert!(!e && first["claimed"] == true && num(&by1).is_some(), "{first}");
+        // another chat is given a different one, while the first still holds its to-do
+        let (_, second) = call_tool(&mut cx, "claim_task", json!({"id": ids[1]})).await;
+        let by2 = second["by"].as_str().unwrap_or("").to_string();
+        assert!(second["claimed"] == true && num(&by2).is_some() && by2 != by1, "{second}");
+        // the first chat passes its number back: its second to-do is held under the same id, not a new one
+        let (_, third) = call_tool(&mut cx, "claim_task", json!({"id": ids[2], "n": num(&by1)})).await;
+        assert!(third["claimed"] == true && third["by"] == by1.as_str(), "{third}");
+        // it can still renew the first
+        let (_, again) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "n": num(&by1)})).await;
+        assert!(again["already_yours"] == true, "{again}");
+        // a name the agent picks itself is refused
+        let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
+        assert!(e && v.as_str().unwrap_or("").contains("Unknown argument"), "{v}");
+    }
+
+    #[tokio::test]
     async fn two_assistants_share_a_list_by_claiming() {
         let Some((mut pg, user, ns)) = setup().await else {
             return;
@@ -1231,7 +1273,7 @@ mod tests {
         let (e, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": a["id"], "by": "Claude-1"}),
+            json!({"id": a["id"], "n": 1}),
         )
         .await;
         assert!(
@@ -1242,7 +1284,7 @@ mod tests {
         let (e, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": a["id"], "by": "claude-2"}),
+            json!({"id": a["id"], "n": 2}),
         )
         .await;
         assert!(
@@ -1254,7 +1296,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": a["id"], "by": "claude-1"}),
+            json!({"id": a["id"], "n": 1}),
         )
         .await;
         assert!(v["claimed"] == true && v["already_yours"] == true, "{v}");
@@ -1262,7 +1304,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": c["id"], "by": "claude-2"}),
+            json!({"id": c["id"], "n": 2}),
         )
         .await;
         assert!(
@@ -1376,7 +1418,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": a["id"], "by": "claude-2"}),
+            json!({"id": a["id"], "n": 2}),
         )
         .await;
         assert!(v["claimed"] == true && v["by"] == "claude-2", "{v}");
@@ -1391,14 +1433,14 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": a["id"], "by": "claude-2"}),
+            json!({"id": a["id"], "n": 2}),
         )
         .await;
         assert!(v["claimed"] == false && v["reason"] == "done", "{v}");
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": c["id"], "by": "claude-2"}),
+            json!({"id": c["id"], "n": 2}),
         )
         .await;
         assert!(v["claimed"] == true, "{v}");
@@ -1406,7 +1448,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": b["id"], "by": "claude-1"}),
+            json!({"id": b["id"], "n": 1}),
         )
         .await;
         assert!(v["claimed"] == true, "{v}");
@@ -1444,7 +1486,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": b["id"], "by": "claude-1"}),
+            json!({"id": b["id"], "n": 1}),
         )
         .await;
         assert!(v["already_yours"] == true, "{v}");
@@ -1462,7 +1504,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": b["id"], "by": "claude-2"}),
+            json!({"id": b["id"], "n": 2}),
         )
         .await;
         assert!(v["claimed"] == false && v["reason"] == "in_progress", "{v}");
@@ -1471,7 +1513,7 @@ mod tests {
         let (_, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": b["id"], "by": "claude-2"}),
+            json!({"id": b["id"], "n": 2}),
         )
         .await;
         assert!(
@@ -1482,7 +1524,7 @@ mod tests {
         let (e, v) = call_tool(
             &mut cx,
             "claim_task",
-            json!({"id": "todo:nope-xyz", "by": "claude-1"}),
+            json!({"id": "todo:nope-xyz", "n": 1}),
         )
         .await;
         assert!(

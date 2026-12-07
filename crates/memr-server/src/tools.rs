@@ -1280,11 +1280,12 @@ async fn claim_task(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     let id = s(a, "id").unwrap_or("");
     let ns = cx.ns;
-    let (by, reason) = (s(a, "by"), s(a, "reason"));
+    let by = n(a, "n").map(|k| format!("claude-{k}"));
+    let reason = s(a, "reason");
     let r = cx
         .q(
             "select to_jsonb(public.claim_todo($1, $2, $3, $4))",
-            &[&ns, &id, &by, &reason],
+            &[&ns, &id, &by.as_deref(), &reason],
         )
         .await?;
     let mut o = obj(r.first().ok_or_else(|| format!("not found: to-do {id}"))?);
