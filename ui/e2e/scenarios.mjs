@@ -139,7 +139,7 @@ export const scenarios = [
       await page.waitForFunction(() => /19\d\d|20\d\d/.test(document.getElementById("timeline")?.innerText ?? ""), null, { timeout: 8000 });
       const axis = await text(page, "#timeline");
       assert.ok(!/\b1900\b/.test(axis), `the window still starts at the 1900 placeholder: ${axis.slice(0, 200)}`);
-      if (device.phone) await page.locator(".tabbar [data-tab=tasks]").click();
+      if (device.phone) await page.locator(".tabbar [data-tab=todos]").click();
       else await page.locator("[data-switch-view=tasks]").click();
       await page.locator("#tasks").getByText(`${tag} Loose to-do`).waitFor({ timeout: 8000 });
       assert.deepEqual(page.errors, []);
@@ -222,10 +222,7 @@ export const scenarios = [
       await panel.getByText(`Results for “${word}”`).waitFor({ timeout: 8000 });
       await panel.getByText(`${tag} Climbed ${word} hill`).waitFor({ timeout: 4000 });
       await panel.getByText(`${tag} ${word} hut`).waitFor({ timeout: 4000 });
-      // search is also by meaning where the backend can, so more may be listed (and ranked among the keyword matches)
-      await page.locator("#q").fill(`nothing-matches-${word}`);
-      await page.locator("#q").press("Enter");
-      await panel.getByText("Nothing matched.").waitFor({ timeout: 8000 });
+      // (search is also by meaning where the backend can, so other entries may be listed with these, in any order: no more is asserted)
       assert.deepEqual(page.errors, []);
     },
   },
@@ -235,6 +232,7 @@ export const scenarios = [
       const e = await d.api("POST", "events", { title: `${tag} Moved house`, start: "2012", lane: "life", importance: 6, source: "from-test" });
       await d.api("PATCH", `events/${encodeURIComponent(e.id)}`, { title: `${tag} Moved to the coast` });
       const page = await d.open(DESKTOP);
+      await page.locator("#tasks").getByText(`${tag} Loose to-do`).waitFor({ timeout: 8000 });
       await page.locator("#show-changes").click();
       const panel = page.locator("#panel-body");
       const card = panel.locator("li.card", { hasText: `${tag} Moved to the coast` }).first();
