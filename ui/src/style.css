@@ -945,3 +945,23 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .note-line .note-project { margin-left: auto; border-style: solid; border-color: transparent; color: var(--muted); }
 .note-line .note-project:hover { border-color: var(--axis); color: var(--ink); }
 .tree-line .kind-tag, .tree-compact .kind-tag { font-size: 10.5px; }
+
+/* Settings > About: an upgrade in progress. An indeterminate bar, and the steps ticked off as they happen. */
+.upd-progress { margin: 6px 0 10px; }
+.upd-progress[hidden] { display: none; }
+.upd-bar { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: var(--grid); }
+.upd-bar span { position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 2px; background: var(--accent); animation: upd-slide 1.4s ease-in-out infinite; }
+.upd-progress[data-stage="reloading"] .upd-bar span { width: 100%; left: 0; animation: none; }
+@keyframes upd-slide { from { left: -35%; } to { left: 100%; } }
+.upd-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.upd-step { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.upd-step::before { content: ""; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--grid); }
+.upd-step.todo { opacity: 0.55; }
+.upd-step.active { color: var(--ink); }
+.upd-step.active::before { border-top-color: var(--accent); animation: lg-spin 0.8s linear infinite; }
+.upd-step.done::before { content: "✓"; display: grid; place-items: center; border: none; background: var(--accent); color: var(--raised); font-size: 10px; font-weight: 700; animation: upd-pop 0.25s ease-out; }
+@keyframes upd-pop { from { transform: scale(0.4); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .upd-bar span { animation: none; left: 0; width: 100%; opacity: 0.6; }
+  .upd-step.active::before, .upd-step.done::before { animation: none; }
+}

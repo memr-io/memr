@@ -107,6 +107,22 @@ export function describeUpdates(v: UpdatesView, nowSecs: number) {
   };
 }
 
+/** Where a running upgrade is, as the page can see it: the updater works while the service still answers, the service
+ * stops answering while it is replaced, and it comes back on the new version. */
+export type UpgradeStage = "installing" | "restarting" | "reloading";
+
+const STEPS: { stage: UpgradeStage; label: string }[] = [
+  { stage: "installing", label: "Checking the new version's signature and backing up the database" },
+  { stage: "restarting", label: "Restarting on the new version" },
+  { stage: "reloading", label: "Done. Reloading the page" },
+];
+
+/** The steps of an upgrade, each done, running or still to come (pure, so it can be tested). */
+export function upgradeSteps(stage: UpgradeStage): { label: string; state: "done" | "active" | "todo" }[] {
+  const at = STEPS.findIndex((s) => s.stage === stage);
+  return STEPS.map((s, i) => ({ label: s.label, state: i < at ? "done" : i === at ? "active" : "todo" }));
+}
+
 /** Put a dot on a button while a newer version exists; looks now, then every half hour. Needs no click. */
 export function watchForUpdate(button: HTMLElement) {
   const look = async () => {

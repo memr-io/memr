@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 const { outputFiles } = await build({ entryPoints: ["src/about.ts"], bundle: true, format: "esm", write: false });
-const { describeUpdates } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { describeUpdates, upgradeSteps } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 const view = (over = {}, up = {}) => ({
   current: "0.1.7", latest: "0.1.7", update_available: false, checked_at: 1000, check_error: null, auto: false,
@@ -90,4 +90,12 @@ test("an old updater that could not catch the install up: say how to do it once 
   assert.match(describeUpdates(v, 1010).byHand, /MEMR_VERSION=0\.1\.16/);
   v.upgrader.last = null;
   assert.equal(describeUpdates(v, 1010).byHand, "");
+});
+
+test("upgrade steps: earlier ones done, the current one running, later ones to come", () => {
+  const states = (stage) => upgradeSteps(stage).map((s) => s.state);
+  assert.deepEqual(states("installing"), ["active", "todo", "todo"]);
+  assert.deepEqual(states("restarting"), ["done", "active", "todo"]);
+  assert.deepEqual(states("reloading"), ["done", "done", "active"]);
+  assert.match(upgradeSteps("installing")[0].label, /signature/);
 });
