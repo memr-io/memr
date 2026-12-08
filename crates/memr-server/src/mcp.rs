@@ -213,8 +213,32 @@ fn claim_email(claims: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
+    let user = cx.user;
+    let namespaces = offered_namespaces(cx).await?;
+    let paid = paid_namespaces(cx).await;
+    let first_run = cx.pg.entry_count(user).await.map_err(err)? == 0;
+    // The person's address: from the verified token claims when the call has them (the standard `email` claim; absent
+    // there means absent in the answer), otherwise from the install's own lookup.
+    let email = match cx.pg.claims() {
+        Some(claims) => claim_email(claims).map(Value::from),
+        None => Some(json!(cx.pg.owner_email().await.map_err(err)?)),
+    };
+    let mut out = whoami_next_step(paid, first_run);
+    out.insert("product".into(), json!({"name": "memr.io", "pronounced": "mem'ry'oh (MEM'ree'oh): three syllables, like 'memory' with the middle 'o' dropped, said as one word"}));
+    let mut person = serde_json::Map::new();
+    person.insert("id".into(), json!(user));
+    if let Some(email) = email {
+        person.insert("email".into(), email);
+    }
+    out.insert("user".into(), Value::Object(person));
+    out.insert("connector_client_id".into(), Value::Null);
+    out.insert("namespaces".into(), namespaces);
+    Ok(json!({PRETTY: Value::Object(out)}))
+}
+
+/// The person's namespaces that this deployment offers, each with its limits.
+async fn offered_namespaces(cx: &mut Ctx<'_>) -> Result<Value, String> {
     let user = cx.user;
     let mut namespaces = cx.pg.my_namespaces(user).await.map_err(err)?;
     // only what this deployment's Tenancy offers
@@ -234,14 +258,11 @@ async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
             g["limits"] = cx.pg.namespace_limits(user, id).await.map_err(err)?;
         }
     }
-    let paid = paid_namespaces(cx).await;
-    let first_run = cx.pg.entry_count(user).await.map_err(err)? == 0;
-    // The person's address: from the verified token claims when the call has them (the standard `email` claim; absent
-    // there means absent in the answer), otherwise from the install's own lookup.
-    let email = match cx.pg.claims() {
-        Some(claims) => claim_email(claims).map(Value::from),
-        None => Some(json!(cx.pg.owner_email().await.map_err(err)?)),
-    };
+    Ok(namespaces)
+}
+
+/// The start of the whoami answer: what to do next when there is no plan yet, or nothing saved yet.
+fn whoami_next_step(paid: bool, first_run: bool) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     if !paid {
         out.insert("no_plan".into(), json!(true));
@@ -250,16 +271,7 @@ async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
         out.insert("first_run".into(), json!(true));
         out.insert("next_step".into(), json!("Nothing is saved yet. Offer to start their first project: call start_project and follow it."));
     }
-    out.insert("product".into(), json!({"name": "memr.io", "pronounced": "mem'ry'oh (MEM'ree'oh): three syllables, like 'memory' with the middle 'o' dropped, said as one word"}));
-    let mut person = serde_json::Map::new();
-    person.insert("id".into(), json!(user));
-    if let Some(email) = email {
-        person.insert("email".into(), email);
-    }
-    out.insert("user".into(), Value::Object(person));
-    out.insert("connector_client_id".into(), Value::Null);
-    out.insert("namespaces".into(), namespaces);
-    Ok(json!({PRETTY: Value::Object(out)}))
+    out
 }
 
 /// The three interview scripts (hosted `registerGuide`): any namespace whose plan allows every kind gets one.
@@ -438,7 +450,6 @@ fn collect_ids(v: &Value, depth: usize, is_get: bool, out: &mut Vec<String>) {
     }
 }
 
-#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
     // The call acts in the namespace it names (the guides handle theirs); a non-member gets "not found".
     if let Some(x) = s(a, "namespace")
@@ -452,6 +463,11 @@ async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, Strin
     if let Some(r) = crate::tools::call(cx, name, a).await {
         return r;
     }
+    call_basic(cx, name, a).await
+}
+
+/// The tools the tools module doesn't answer: whoami, the guides, and the basic reads, history and revert.
+async fn call_basic(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
     let (user, ns) = (cx.user, cx.ns);
     let limit = a
         .get("limit")

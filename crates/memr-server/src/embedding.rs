@@ -59,20 +59,45 @@ pub async fn run_worker(url: String, embedder: Arc<dyn Embeds>) {
 }
 
 /// One batch. Returns how many entries it stored.
-#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn step(db: &Db, embedder: &Arc<dyn Embeds>, queued: &mut bool) -> Result<usize, String> {
     // Entries written before the model was ready (or before this worker existed) have no job: queue them once per start.
     if !*queued {
-        let mut pg = db.lock().await.map_err(|e| e.to_string())?;
-        let n: Vec<serde_json::Value> = pg
-            .json_rows_service("select to_jsonb(selfhost.embedding_enqueue_missing())", &[])
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(n) = n.first().and_then(|v| v.as_i64()).filter(|n| *n > 0) {
-            eprintln!("embeddings: {n} entries queued");
-        }
+        enqueue_missing(db).await?;
         *queued = true;
     }
+    let jobs = claim_jobs(db).await?;
+    let mut stored = 0;
+    for j in jobs {
+        if j.model != embedder.model() {
+            eprintln!(
+                "embeddings: {} wants model {}, this install has {}",
+                j.entry,
+                j.model,
+                embedder.model()
+            );
+            continue;
+        }
+        embed_and_store(db, embedder, j).await?;
+        stored += 1;
+    }
+    Ok(stored)
+}
+
+/// Queue a job for every entry that has none.
+async fn enqueue_missing(db: &Db) -> Result<(), String> {
+    let mut pg = db.lock().await.map_err(|e| e.to_string())?;
+    let n: Vec<serde_json::Value> = pg
+        .json_rows_service("select to_jsonb(selfhost.embedding_enqueue_missing())", &[])
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(n) = n.first().and_then(|v| v.as_i64()).filter(|n| *n > 0) {
+        eprintln!("embeddings: {n} entries queued");
+    }
+    Ok(())
+}
+
+/// The next batch of jobs.
+async fn claim_jobs(db: &Db) -> Result<Vec<Job>, String> {
     // `embedding_claim` drops jobs that need nothing (the entry is gone, or already has this text's vector) and may return
     // none although more wait behind them: keep asking before calling the queue empty.
     let mut jobs = Vec::new();
@@ -99,34 +124,26 @@ async fn step(db: &Db, embedder: &Arc<dyn Embeds>, queued: &mut bool) -> Result<
             break;
         }
     }
-    let mut stored = 0;
-    for j in jobs {
-        if j.model != embedder.model() {
-            eprintln!(
-                "embeddings: {} wants model {}, this install has {}",
-                j.entry,
-                j.model,
-                embedder.model()
-            );
-            continue;
-        }
-        let e = embedder.clone();
-        let text = j.content.clone();
-        let vec = match tokio::task::spawn_blocking(move || e.embed(&text)).await {
-            Ok(Ok(v)) => v,
-            Ok(Err(e)) => return Err(format!("{}: {e}", j.entry)),
-            Err(e) => return Err(format!("{}: {e}", j.entry)),
-        };
-        let mut pg = db.lock().await.map_err(|e| e.to_string())?;
-        pg.exec_service(
-            "select selfhost.embedding_store($1::bigint, $2::uuid, $3::text, $4::text, $5::text, $6::text)",
-            &[&j.msg_id, &j.ns, &j.entry, &j.model, &j.hash, &vec],
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        stored += 1;
-    }
-    Ok(stored)
+    Ok(jobs)
+}
+
+/// Embed one job's text off the async threads and store the vector.
+async fn embed_and_store(db: &Db, embedder: &Arc<dyn Embeds>, j: Job) -> Result<(), String> {
+    let e = embedder.clone();
+    let text = j.content.clone();
+    let vec = match tokio::task::spawn_blocking(move || e.embed(&text)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return Err(format!("{}: {e}", j.entry)),
+        Err(e) => return Err(format!("{}: {e}", j.entry)),
+    };
+    let mut pg = db.lock().await.map_err(|e| e.to_string())?;
+    pg.exec_service(
+        "select selfhost.embedding_store($1::bigint, $2::uuid, $3::text, $4::text, $5::text, $6::text)",
+        &[&j.msg_id, &j.ns, &j.entry, &j.model, &j.hash, &vec],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]
