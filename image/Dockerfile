@@ -18,7 +18,7 @@
 # (`docker inspect postgres:17-alpine`). Multi-arch: build with buildx for linux/amd64 and linux/arm64.
 # The base image and both extensions are pinned: the base by digest, the extensions by the commit their release tag points to (a tag can
 # be moved; the build stops if it was).
-ARG PG_IMAGE=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+ARG PG_IMAGE=postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
 
 FROM ${PG_IMAGE} AS build
 ARG PGVECTOR_REF=v0.8.2

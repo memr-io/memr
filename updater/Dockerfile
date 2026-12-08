@@ -5,7 +5,7 @@
 # the Sigstore bundles the release workflow writes (each GitHub release says how to check them).
 FROM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS cosign
 
-FROM docker:cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+FROM docker:cli@sha256:f65e9c50deb9606383e317aabf6ea5336a5e81721ff038de7ec988b998a6336c
 LABEL org.opencontainers.image.title="memr-updater" \
       org.opencontainers.image.description="Optional updater for self-hosted memr: checks the signature on a new release, backs up, switches, and rolls back if it does not start" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
