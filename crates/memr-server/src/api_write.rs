@@ -599,7 +599,6 @@ fn note_data(c: &Map<String, Value>, cur: &Value) -> Map<String, Value> {
     data
 }
 
-#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn edit_entity(
     St(s): St<State>,
     h: HeaderMap,
@@ -610,6 +609,37 @@ async fn edit_entity(
     let c = object(&body)?;
     let cur = current(&mut pg, u, ns, &id).await?;
     let mut row = cur.as_object().unwrap().clone();
+    edit_entity_fields(c, &cur, &mut row);
+    let data = note_data(c, &cur);
+    row.insert("data".into(), Value::Object(data));
+    let text = ["title", "body", "source"]
+        .iter()
+        .map(|k| js_text(row.get(*k).unwrap_or(&Value::Null)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    validate(common_problems(
+        row.get("sensitive").and_then(Value::as_bool),
+        row.get("visibility").and_then(Value::as_str),
+        &text,
+    ))?;
+    let (links, roles) = blocked_by_links(c, &cur)?;
+    // The project field is the note's parent page (any page or to-do can have one).
+    if let Some(p) = given(c, "project") {
+        row.insert(
+            "parent_id".into(),
+            if truthy(Some(p)) {
+                json!(js_text(p))
+            } else {
+                Value::Null
+            },
+        );
+    }
+    save(&mut pg, u, ns, &Value::Object(row), &links, &roles).await?;
+    Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
+}
+
+/// The name, detail, flags, visibility and source an edit gives, applied to the row being saved.
+fn edit_entity_fields(c: &Map<String, Value>, cur: &Value, row: &mut Map<String, Value>) {
     if let Some(v) = given(c, "name") {
         row.insert("title".into(), json!(js_text(v).trim()));
     }
@@ -633,44 +663,23 @@ async fn edit_entity(
             )),
         );
     }
-    let data = note_data(c, &cur);
-    row.insert("data".into(), Value::Object(data));
-    let text = ["title", "body", "source"]
-        .iter()
-        .map(|k| js_text(row.get(*k).unwrap_or(&Value::Null)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    validate(common_problems(
-        row.get("sensitive").and_then(Value::as_bool),
-        row.get("visibility").and_then(Value::as_str),
-        &text,
-    ))?;
+}
+
+/// The blocked_by links an edit gives, with the role they replace; none when it gives none.
+fn blocked_by_links(c: &Map<String, Value>, cur: &Value) -> Result<(Value, Vec<String>), ApiErr> {
     // Links of the roles given are replaced; the others are left alone.
-    let (mut links, mut roles) = (json!([]), Vec::<String>::new());
-    if let Some(list) = c.get("blocked_by").and_then(Value::as_array) {
-        if cur["type"] != "todo" && !list.is_empty() {
-            return Err(bad(vec!["Only a to-do can wait on other to-dos.".into()]));
-        }
-        roles.push("blocked_by".into());
-        links = json!(
-            list.iter()
-                .map(|t| json!({"to_id": t, "role": "blocked_by"}))
-                .collect::<Vec<_>>()
-        );
+    let Some(list) = c.get("blocked_by").and_then(Value::as_array) else {
+        return Ok((json!([]), Vec::new()));
+    };
+    if cur["type"] != "todo" && !list.is_empty() {
+        return Err(bad(vec!["Only a to-do can wait on other to-dos.".into()]));
     }
-    // The project field is the note's parent page (any page or to-do can have one).
-    if let Some(p) = given(c, "project") {
-        row.insert(
-            "parent_id".into(),
-            if truthy(Some(p)) {
-                json!(js_text(p))
-            } else {
-                Value::Null
-            },
-        );
-    }
-    save(&mut pg, u, ns, &Value::Object(row), &links, &roles).await?;
-    Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
+    let links = json!(
+        list.iter()
+            .map(|t| json!({"to_id": t, "role": "blocked_by"}))
+            .collect::<Vec<_>>()
+    );
+    Ok((links, vec!["blocked_by".into()]))
 }
 
 /// The most a picture sent from the web app may weigh (the app shrinks big photos before it sends them).

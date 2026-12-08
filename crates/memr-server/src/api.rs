@@ -494,7 +494,6 @@ async fn entity(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
 }
 
-#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 pub(crate) async fn entity_detail(
     pg: &mut Pg,
     u: Uuid,
@@ -507,53 +506,17 @@ pub(crate) async fn entity_detail(
     }
     let ty = text(&r["type"]).to_string();
     let mut out = to_note(&r);
-    let mut events: Vec<Value> = vec![];
-    if ["person", "place", "org"].contains(&ty.as_str()) {
-        let links = rows(pg, u, &format!("select to_jsonb(l) from (select from_id from public.link where namespace_id = $1 and to_id = $2 and role in {LINKABLE}) l"), &[&ns, &id]).await?;
-        let mut ids: Vec<String> = links
-            .iter()
-            .map(|l| text(&l["from_id"]).to_string())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        if !ids.is_empty() {
-            let mut got = rows(pg, u, &format!("select to_jsonb(e) from (select {SUMMARY_COLS} from public.entry where namespace_id = $1 and kind = 'event' and deleted = false and id = any($2)) e"), &[&ns, &ids]).await?;
-            got.sort_by(|a, b| {
-                a["sort_start"]
-                    .as_str()
-                    .unwrap_or("9999")
-                    .cmp(b["sort_start"].as_str().unwrap_or("9999"))
-            });
-            events = got.iter().map(to_summary).collect();
-        }
-    }
+    let events = if ["person", "place", "org"].contains(&ty.as_str()) {
+        linked_events(pg, u, ns, id).await?
+    } else {
+        vec![]
+    };
     let o = out.as_object_mut().unwrap();
     o.insert("events".into(), json!(events));
     o.insert("mentions".into(), json!({}));
     o.insert("backlinks".into(), json!([]));
     if ty == "todo" {
-        let blockers = todo_refs(pg, u, ns, id, "from_id", "to_id").await?;
-        let blocks = todo_refs(pg, u, ns, id, "to_id", "from_id").await?;
-        // The page it sits in; a deleted parent counts as none.
-        let project = match r["parent_id"].as_str() {
-            None => Value::Null,
-            Some(p) => rows(pg, u, "select to_jsonb(e) from (select id, kind, title from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &p]).await?
-                .first().map(|p| json!({"id": p["id"], "name": p["title"], "kind": if p["kind"] == "event" {"event"} else {"page"}})).unwrap_or(Value::Null),
-        };
-        if project["kind"] == "event" {
-            let sibs = tasks_of(pg, u, ns, text(&project["id"])).await?;
-            if let Some(t) = sibs.iter().find(|t| text(&t["id"]) == id) {
-                o.insert("expired".into(), json!(t["status"] == "expired"));
-                o.insert("due_effective".into(), t["due"].clone());
-            }
-        }
-        o.insert(
-            "blocked_by".into(),
-            json!(blockers.iter().map(|b| b["id"].clone()).collect::<Vec<_>>()),
-        );
-        o.insert("blockers".into(), json!(blockers));
-        o.insert("blocks".into(), json!(blocks));
-        o.insert("project".into(), project);
+        add_todo_detail(pg, u, ns, id, &r, o).await?;
     }
     if ty == "project" {
         let todos = tasks_of(pg, u, ns, id).await?;
@@ -568,6 +531,62 @@ pub(crate) async fn entity_detail(
         );
     }
     Ok(out)
+}
+
+/// The events a person, place or org is linked from, earliest first.
+async fn linked_events(pg: &mut Pg, u: Uuid, ns: Uuid, id: &str) -> Result<Vec<Value>, ApiErr> {
+    let links = rows(pg, u, &format!("select to_jsonb(l) from (select from_id from public.link where namespace_id = $1 and to_id = $2 and role in {LINKABLE}) l"), &[&ns, &id]).await?;
+    let mut ids: Vec<String> = links
+        .iter()
+        .map(|l| text(&l["from_id"]).to_string())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut got = rows(pg, u, &format!("select to_jsonb(e) from (select {SUMMARY_COLS} from public.entry where namespace_id = $1 and kind = 'event' and deleted = false and id = any($2)) e"), &[&ns, &ids]).await?;
+    got.sort_by(|a, b| {
+        a["sort_start"]
+            .as_str()
+            .unwrap_or("9999")
+            .cmp(b["sort_start"].as_str().unwrap_or("9999"))
+    });
+    Ok(got.iter().map(to_summary).collect())
+}
+
+/// A to-do's blockers, what it blocks, the page it sits in, and its effective due date when that page is an event.
+async fn add_todo_detail(
+    pg: &mut Pg,
+    u: Uuid,
+    ns: Uuid,
+    id: &str,
+    r: &Value,
+    o: &mut serde_json::Map<String, Value>,
+) -> Result<(), ApiErr> {
+    let blockers = todo_refs(pg, u, ns, id, "from_id", "to_id").await?;
+    let blocks = todo_refs(pg, u, ns, id, "to_id", "from_id").await?;
+    // The page it sits in; a deleted parent counts as none.
+    let project = match r["parent_id"].as_str() {
+        None => Value::Null,
+        Some(p) => rows(pg, u, "select to_jsonb(e) from (select id, kind, title from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &p]).await?
+            .first().map(|p| json!({"id": p["id"], "name": p["title"], "kind": if p["kind"] == "event" {"event"} else {"page"}})).unwrap_or(Value::Null),
+    };
+    if project["kind"] == "event" {
+        let sibs = tasks_of(pg, u, ns, text(&project["id"])).await?;
+        if let Some(t) = sibs.iter().find(|t| text(&t["id"]) == id) {
+            o.insert("expired".into(), json!(t["status"] == "expired"));
+            o.insert("due_effective".into(), t["due"].clone());
+        }
+    }
+    o.insert(
+        "blocked_by".into(),
+        json!(blockers.iter().map(|b| b["id"].clone()).collect::<Vec<_>>()),
+    );
+    o.insert("blockers".into(), json!(blockers));
+    o.insert("blocks".into(), json!(blocks));
+    o.insert("project".into(), project);
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
