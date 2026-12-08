@@ -12,7 +12,7 @@ import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
 import { SHOWN_ROLES, withoutRoles, type ShownRole } from "./projects.js";
-import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, sidebarHtml, whoTag, type NotesSpec } from "./notes-view.js";
+import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, sidebarHtml, sidePathTo, whoTag, type NotesSpec } from "./notes-view.js";
 import { crumbsHtml } from "./crumbs.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
@@ -137,12 +137,33 @@ function syncChrome() {
 const sideEl: HTMLElement = $("pages-nav") ?? document.createElement("nav");
 let sideData: { pages: NoteRow[]; openTodos: NoteRow[] } | null = null;
 let sideDrawn = "";
-/** The pages whose branch is unfolded in the sidebar (remembered in the browser); the branch of the open page always is. */
+/**
+ * The pages whose branch is unfolded in the sidebar (remembered in the browser). Opening a page unfolds the way to it once;
+ * after that every branch folds freely, the one holding the page in view included.
+ */
 const sideOpen = new Set<string>(JSON.parse(store.get("lt.sideOpen") ?? "[]") as string[]);
+/** The page whose way was last unfolded, so it is unfolded once per visit to the page and not on every redraw. */
+let sideRevealed: string | null = null;
+/** The first load of the sidebar while it is in flight, so redraws in the meantime do not start (and abort) another. */
+let sideFirst: Promise<LoadResult> | null = null;
+/** Set once the start has asked for the first page, so the sidebar never goes ahead of it. */
+let sideStarted = false;
 
 function drawSidebar() {
-  if (!sideData) return;
-  const html = sidebarHtml(outlineOf(sideData.pages, sideData.openTodos), { place: nav.place, pageId: nav.pageId, open: sideOpen, todos: sideData.openTodos.length });
+  if (!sideData) {
+    // Shown but never loaded, e.g. after starting on the Timeline: load it now. The outline of all pages brings its own.
+    if (sideStarted && document.body.classList.contains("has-side") && !sideFirst && !(nav.place === "pages" && !nav.pageId)) {
+      sideFirst = loadSidebar().finally(() => { sideFirst = null; });
+    }
+    return;
+  }
+  const outline = outlineOf(sideData.pages, sideData.openTodos);
+  if (nav.pageId && nav.pageId !== sideRevealed) {
+    const way = sidePathTo(outline, nav.pageId);
+    if (way.length || outline.length) sideRevealed = nav.pageId; // an outline without the page yet (just added) tries again next draw
+    if (way.some((id) => !sideOpen.has(id))) { way.forEach((id) => sideOpen.add(id)); store.set("lt.sideOpen", JSON.stringify([...sideOpen])); }
+  } else if (!nav.pageId) sideRevealed = null;
+  const html = sidebarHtml(outline, { place: nav.place, pageId: nav.pageId, open: sideOpen, todos: sideData.openTodos.length });
   if (html === sideDrawn) return;
   const keep = sideEl.scrollTop;
   sideEl.innerHTML = html;
@@ -166,6 +187,54 @@ function toggleSide(id: string) {
   store.set("lt.sideOpen", JSON.stringify([...sideOpen]));
   drawSidebar();
   sideEl.querySelector<HTMLElement>(`[data-side-toggle="${CSS.escape(id)}"]`)?.focus();
+}
+
+// -- the sidebar's width: drag its edge, or focus the edge and use the arrow keys (remembered in the browser) ----------------
+
+const SIDE_W = { min: 180, max: 520, start: 236, step: 16 };
+const sideResizeEl = $("side-resize");
+/** The width as drawn, kept between the sidebar's limits and never more than half the window. */
+function setSideWidth(px: number, save: boolean) {
+  const w = Math.round(Math.min(SIDE_W.max, Math.max(SIDE_W.min, Math.min(px, window.innerWidth / 2))));
+  document.body.style.setProperty("--side-w", `${w}px`); // a custom property, so the CSP's style-src 'self' allows it
+  sideResizeEl?.setAttribute("aria-valuenow", String(w));
+  if (save) store.set("lt.sideW", String(w));
+}
+function wireSideResize() {
+  const el = sideResizeEl;
+  if (!el) return; // a host page without the handle keeps the fixed width
+  el.setAttribute("aria-valuemin", String(SIDE_W.min));
+  el.setAttribute("aria-valuemax", String(SIDE_W.max));
+  const saved = Number(store.get("lt.sideW"));
+  setSideWidth(saved > 0 ? saved : SIDE_W.start, false);
+  const now = () => sideEl.getBoundingClientRect().width || SIDE_W.start;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const from = e.clientX - now();
+    document.body.classList.add("side-resizing");
+    const move = (m: PointerEvent) => setSideWidth(m.clientX - from, false);
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      document.body.classList.remove("side-resizing");
+      setSideWidth(now(), true);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  });
+  el.addEventListener("dblclick", () => setSideWidth(SIDE_W.start, true));
+  el.addEventListener("keydown", (e) => {
+    const by = e.key === "ArrowLeft" ? -SIDE_W.step : e.key === "ArrowRight" ? SIDE_W.step : 0;
+    if (e.key === "Home") setSideWidth(SIDE_W.min, true);
+    else if (e.key === "End") setSideWidth(SIDE_W.max, true);
+    else if (by) setSideWidth(now() + by, true);
+    else return;
+    e.preventDefault();
+  });
 }
 
 /** Keep the address in step with what is open: a panel's `#event=`/`#entity=`, else the open project. Opening is a step in history; closing replaces it. */
@@ -1479,6 +1548,7 @@ export function startApp() {
   syncChrome();
   wireTabs();
   wire();
+  wireSideResize();
   window.addEventListener("hashchange", openFromHash);
   const openSettings = initSettings(async () => { resetEntityCache(); await loadLanes(); await refresh(); });
   $("open-settings").addEventListener("click", () => openSettings());
@@ -1494,6 +1564,7 @@ export function startApp() {
   const first = loadMain({ quiet: false });
   void loadLanes();
   if (!(nav.place === "pages" && !nav.pageId)) void first.then(() => loadSidebar()); // the outline loads every page itself
+  sideStarted = true; // from now on a sidebar shown without its pages loads them (e.g. after starting on the Timeline)
   if (nav.mode === "timeline") ensureTimelineUi();
   openFromHash();
 

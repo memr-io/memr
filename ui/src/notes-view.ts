@@ -507,16 +507,30 @@ export function insideTreeHtml(nodes: TreeNode[]): string {
 }
 
 /**
+ * The pages to unfold in the sidebar so `pageId` shows: every page above it, and the page itself when something is under it.
+ * Empty when the page is not in the outline.
+ */
+export function sidePathTo(nodes: ProjectNode[], pageId: string): string[] {
+  const find = (ns: ProjectNode[], trail: string[]): string[] | null => {
+    for (const n of ns) {
+      if (n.id === pageId) return n.children.length ? [...trail, n.id] : trail;
+      const hit = find(n.children, [...trail, n.id]);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return find(nodes, []) ?? [];
+}
+
+/**
  * The sidebar beside the Pages mode on wide screens: My to-dos, then every page as a foldable outline. `open` holds the pages
- * whose branch is unfolded; the branch holding the current page always is.
+ * whose branch is unfolded, and only those: the caller unfolds the way to a page when it is opened (sidePathTo), so a branch
+ * stays foldable even while the page in view sits inside it.
  */
 export function sidebarHtml(nodes: ProjectNode[], o: { place: Place; pageId: string | null; open: Set<string>; todos: number }): string {
-  const path = new Set<string>();
-  const find = (ns: ProjectNode[], trail: string[]): boolean => ns.some((n) => n.id === o.pageId ? (trail.forEach((t) => path.add(t)), true) : find(n.children, [...trail, n.id]));
-  if (o.pageId) find(nodes, []);
   const item = (n: ProjectNode): string => {
     const here = n.id === o.pageId;
-    const unfolded = n.children.length > 0 && (o.open.has(n.id) || path.has(n.id) || here);
+    const unfolded = n.children.length > 0 && o.open.has(n.id);
     return `<li class="tree-item${n.children.length && !unfolded ? " collapsed" : ""}" data-side-id="${escapeHtml(n.id)}"><div class="side-line${here ? " here" : ""}">${n.children.length
       ? `<button type="button" class="tree-toggle" data-side-toggle="${escapeHtml(n.id)}" aria-expanded="${unfolded}" aria-label="${unfolded ? "Collapse" : "Expand"} ${escapeHtml(plain(n.name))}">${chevron}</button>`
       : `<span class="tree-toggle-gap"></span>`}<button type="button" class="side-link" data-entity="${escapeHtml(n.id)}"${here ? ' aria-current="page"' : ""} title="${escapeHtml(plain(n.name))}">${escapeHtml(plain(n.name))}</button>${n.open ? `<span class="side-count">${n.open}</span>` : ""}</div>

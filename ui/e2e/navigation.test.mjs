@@ -282,6 +282,59 @@ test("mode switch · desktop · Tasks and Timeline switch in the page", async ()
   assert.equal(await page.evaluate(() => window.__docId), doc);
 });
 
+test("mode switch · desktop · starting on the Timeline, the sidebar fills in when switching to the to-dos, with no reload", async () => {
+  // memrd's flavor: its header switch stays on screen in the Timeline (the hosted app has its own way across)
+  const page = await open(h, { mode: "timeline", device: DESKTOP, query: "flavor=selfhost", wait: true });
+  const doc = await page.evaluate(() => window.__docId);
+  assert.equal(await page.locator("#pages-nav [data-place]").count(), 0, "the Timeline does not load the sidebar");
+  await goto(page, DESKTOP, "tasks-mode");
+  await ready(page, "tasks", 4000);
+  await page.waitForFunction(() => document.querySelector("#pages-nav [data-place=pages]"), null, { timeout: 4000 });
+  assert.equal(await page.evaluate(() => window.__docId), doc, "no page reload");
+});
+
+test("sidebar · desktop · its edge drags wider, keeps the width after a reload, and the arrow keys move it", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  const nav = page.locator("#pages-nav");
+  await nav.locator("[data-place=pages]").waitFor({ timeout: 4000 });
+  const width = async () => Math.round((await nav.boundingBox()).width);
+  const before = await width();
+  const edge = await page.locator("#side-resize").boundingBox();
+  const y = edge.y + 200, x = edge.x + edge.width / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Math.abs(await width() - (before + 60)) <= 2, `dragged 60px wider than ${before}`);
+  const dragged = await width();
+  await page.reload();
+  await nav.locator("[data-place=pages]").waitFor({ timeout: 4000 });
+  assert.ok(Math.abs(await width() - dragged) <= 2, "the width is remembered");
+  await page.locator("#side-resize").focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.ok(Math.abs(await width() - (dragged - 16)) <= 2, "ArrowLeft narrows it");
+  await page.locator("#side-resize").dblclick();
+  assert.equal(await width(), 236, "a double-click resets it");
+});
+
+test("sidebar · desktop · a branch folds even while the page in view is inside it, and its arrow turns with it", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  const parent = page.locator("#pages-nav .side-tree > .tree-item:has(> .side-line > [data-side-toggle])").first();
+  await parent.waitFor({ timeout: 4000 });
+  const toggle = parent.locator("> .side-line > [data-side-toggle]");
+  const arrow = () => toggle.evaluate((b) => getComputedStyle(b.querySelector("svg")).transform);
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  assert.notEqual(await arrow(), "none", "unfolded: the arrow points down");
+  await parent.locator("> .tree .side-link").first().click();
+  await waitKind(page, "page");
+  await page.locator("#pages-nav [aria-current=page]").waitFor({ timeout: 4000 });
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator("#pages-nav [aria-current=page]").count(), 0, "the open page's row is folded away");
+  assert.equal(await arrow(), "none", "folded: the arrow points right");
+  assert.equal(await shownKind(page), "page", "folding does not leave the page");
+});
+
 test("timeline · desktop · the List | Graph switch works on a wide screen, and the choice is remembered", async () => {
   const page = await open(h, { mode: "timeline", device: DESKTOP });
   await page.locator("#timeline svg").first().waitFor({ timeout: 6000 });

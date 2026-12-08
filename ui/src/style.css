@@ -746,7 +746,7 @@ body.no-undo [data-undo] { display: none !important; }
 .tree-toggle, .tree-toggle-gap { flex: none; width: 22px; height: 22px; }
 .tree-toggle { display: inline-grid; place-items: center; padding: 0; margin: 0; background: none; border: 0; box-shadow: none; color: var(--muted); cursor: pointer; border-radius: var(--radius); }
 .tree-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); transition: transform 0.12s ease; }
-.tree-item.collapsed > .tree-line > .tree-toggle svg { transform: none; }
+.tree-item.collapsed > .tree-line > .tree-toggle svg, .tree-item.collapsed > .side-line > .tree-toggle svg { transform: none; }
 .tree-toggle:hover { background: var(--grid); color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .tree-toggle svg { transition: none; } }
 @media (max-width: 760px) { .crumb, #panel .crumb { padding: 5px 4px; } .crumbs ol { row-gap: 0; } #panel .crumbs { padding-right: 0; } .tree-toggle, .tree-toggle-gap { width: 28px; height: 28px; } .tree .tree { margin-left: 13px; } .tree-sub { margin-left: 36px; } }
@@ -893,16 +893,22 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
 .usage-table td.num, .usage-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Pages: the sidebar (wide screens), a page's head with its kind and menu, the add form */
-.pages-nav { display: none; }
+.pages-nav, .side-resize { display: none; }
 @media (min-width: 761px) {
-  body.has-side main { grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  body.has-side main { grid-template-columns: var(--side-w, 236px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   body.has-side .pages-nav { display: block; grid-column: 1; grid-row: 1 / -1; overflow-y: auto; min-height: 0; padding: 12px 8px 32px; border-right: 1px solid var(--grid); background: var(--page); font-size: 13.5px; }
   body.has-side #tasks { grid-column: 2; grid-row: 1; }
-  body.has-side.panel-open main { grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--panel-h); }
+  body.has-side.panel-open main { grid-template-columns: var(--side-w, 236px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--panel-h); }
+  /* The sidebar's right edge: drag (or focus and use the arrow keys) to make it wider or narrower; double-click resets it */
+  body.has-side .side-resize { display: block; grid-column: 1; grid-row: 1 / -1; justify-self: end; z-index: 2; width: 7px; margin-right: -4px; cursor: col-resize; touch-action: none; }
+  body.has-side .side-resize::after { content: ""; display: block; width: 2px; height: 100%; margin-left: 2px; background: transparent; transition: background 0.12s ease; }
+  body.has-side .side-resize:hover::after, body.has-side .side-resize:focus-visible::after, body.side-resizing .side-resize::after { background: var(--accent, var(--ink-2)); }
+  body.has-side .side-resize:focus-visible { outline: none; }
+  body.side-resizing { cursor: col-resize; user-select: none; }
   body.has-side.panel-open #panel { grid-column: 2; }
 }
 @media (min-width: 1100px) {
-  body.has-side.panel-open main { grid-template-columns: 236px minmax(0, 1fr) min(460px, 34vw); grid-template-rows: minmax(0, 1fr); }
+  body.has-side.panel-open main { grid-template-columns: var(--side-w, 236px) minmax(0, 1fr) min(460px, 34vw); grid-template-rows: minmax(0, 1fr); }
   body.has-side.panel-open #panel { grid-column: 3; grid-row: 1; }
 }
 .side-top { display: grid; gap: 1px; margin-bottom: 10px; }

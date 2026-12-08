@@ -81,14 +81,28 @@ test("the outline of all pages nests and folds like the Inside view, labels kind
   assert.doesNotMatch(flat, /data-tree-all|data-tree-toggle|kind-tag/);
 });
 
-test("the sidebar: My to-dos and All pages, the open page lit and its branch unfolded, other branches as left", () => {
+test("the sidebar: My to-dos and All pages, the open page lit, and only the branches in `open` unfolded", () => {
   const n = (id, name, children = [], open = 0) => ({ id, name, snippet: "", kind: "project", direct: open, open, children });
   const nodes = [n("a", "A", [n("b", "B", [n("c", "C")])]), n("d", "D", [n("e", "E")], 2)];
-  const html = m.sidebarHtml(nodes, { place: "pages", pageId: "b", open: new Set(), todos: 5 });
+  const html = m.sidebarHtml(nodes, { place: "pages", pageId: "b", open: new Set(m.sidePathTo(nodes, "b")), todos: 5 });
   assert.match(html, /data-place="todos"[^>]*>.*My to-dos<span class="side-count">5</);
   assert.match(html, /data-entity="b" aria-current="page"/);
   assert.match(html, /data-entity="c"/, "the open page's own branch shows");
   assert.doesNotMatch(html, /data-entity="e"/, "D stays folded");
   assert.match(html, /data-side-toggle="d" aria-expanded="false"/);
   assert.match(m.sidebarHtml(nodes, { place: "pages", pageId: null, open: new Set(["d"]), todos: 0 }), /data-entity="e"/);
+  // Folding the branch that holds the page in view is allowed: A folded hides B, though B is open.
+  const folded = m.sidebarHtml(nodes, { place: "pages", pageId: "b", open: new Set(["b"]), todos: 0 });
+  assert.match(folded, /<li class="tree-item collapsed" data-side-id="a">/);
+  assert.match(folded, /data-side-toggle="a" aria-expanded="false" aria-label="Expand A"/);
+  assert.doesNotMatch(folded, /data-entity="b"/);
+});
+
+test("sidePathTo: the pages above a page, plus the page when something is under it", () => {
+  const n = (id, children = []) => ({ id, name: id, snippet: "", kind: "project", direct: 0, open: 0, children });
+  const nodes = [n("a", [n("b", [n("c")])]), n("d")];
+  assert.deepEqual(m.sidePathTo(nodes, "c"), ["a", "b"]);
+  assert.deepEqual(m.sidePathTo(nodes, "b"), ["a", "b"]);
+  assert.deepEqual(m.sidePathTo(nodes, "d"), []);
+  assert.deepEqual(m.sidePathTo(nodes, "missing"), []);
 });
