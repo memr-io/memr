@@ -13,7 +13,7 @@ case "${1:-}" in
          # The image runs its init scripts on a temporary server, shuts it down and starts for real:
          # wait for that to finish, or the first connections hit "database system is shutting down".
          for i in $(seq 1 90); do
-           if docker logs $C 2>&1 | grep -q "init process complete" && docker exec $C pg_isready -U postgres -q 2>/dev/null \
+           if grep -q "init process complete" <<<"$(docker logs $C 2>&1)" && docker exec $C pg_isready -U postgres -q 2>/dev/null \
               && docker exec $C psql -U postgres -Atqc "select 1" >/dev/null 2>&1; then echo up; exit 0; fi
            sleep 2
          done; echo "did not start"; exit 1 ;;

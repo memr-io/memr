@@ -21,7 +21,7 @@ REG=127.0.0.1:5000/memr-io
 WORK=$(mktemp -d)
 PORT=18788
 URL=http://127.0.0.1:$PORT
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+V=$(sed -n '/^version = /{s/^version = "\(.*\)"/\1/p;q;}' Cargo.toml)
 maj=${V%.*}; patch=${V##*.}
 A=$V; C=$maj.$((patch + 1)); D=$maj.$((patch + 2))
 
@@ -138,15 +138,15 @@ ok "stack up at $A, updater on"
 [ "$(version)" = "$A" ] || die "the service is not $A"
 
 NAME="E2E $RANDOM"
-rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"arguments\":{\"kind\":\"note\",\"name\":\"$NAME\"}}}" | grep -q change || die "could not add a note"
+grep -q change <<<"$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"arguments\":{\"kind\":\"note\",\"name\":\"$NAME\"}}}")" || die "could not add a note"
 DB0=$(dbid)
-note_there() { rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"$NAME\"}}}" | grep -q "$NAME"; }
+note_there() { grep -q -- "$NAME" <<<"$(rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"$NAME\"}}}")"; }
 
 # the service runs as 10001 and has no socket; the request file is the only thing it can hand over
 docker run --rm --user 10001:10001 -v "${COMPOSE_PROJECT_NAME}_updates:/updates" busybox sh -c 'echo x > /updates/probe && rm /updates/probe' || die "the service's user cannot write the updates volume"
 ok "the service's user can write the shared volume"
 docker compose exec -T memr /memrd healthcheck >/dev/null
-docker inspect "$(docker compose ps -q memr)" --format '{{json .Mounts}}' | grep -q docker.sock && die "the service has the Docker socket"
+grep -q docker.sock <<<"$(docker inspect "$(docker compose ps -q memr)" --format '{{json .Mounts}}')" && die "the service has the Docker socket"
 ok "the service does not have the Docker socket"
 
 wait_for "the app sees the updater's heartbeat" 60 is heartbeat True
@@ -163,11 +163,11 @@ ok "back on $A, .env as before"
 note_there || die "the note is gone"
 [ "$(dbid)" = "$DB0" ] || die "the database container was replaced"
 ok "data intact, same database container"
-docker compose run --rm -T --no-deps --entrypoint sh backup -c 'ls /backups' | grep -q 'memr-.*\.dump' || die "no backup was taken"
+grep -q 'memr-.*\.dump' <<<"$(docker compose run --rm -T --no-deps --entrypoint sh backup -c 'ls /backups')" || die "no backup was taken"
 ok "a backup was taken before the switch"
 
 # 2. automatic: a version that just failed is not tried again; a new one is installed
-curl -sS -X PUT -H 'Content-Type: application/json' -d '{"auto":true}' "$URL/api/updates/settings" | grep -q '"auto":true' || die "could not turn auto on"
+grep -q '"auto":true' <<<"$(curl -sS -X PUT -H 'Content-Type: application/json' -d '{"auto":true}' "$URL/api/updates/settings")" || die "could not turn auto on"
 sleep 20
 [ "$(last_version)" = "$C" ] && [ "$(version)" = "$A" ] || die "auto retried the version that failed"
 ok "automatic upgrades leave a failed version alone"
@@ -176,7 +176,7 @@ build_memrd "$D"
 build_pg "$D"
 build_updater "$D"
 UP0=$(docker compose ps -q updater)
-curl -sS -X POST "$URL/api/updates/check" | grep -q "\"latest\":\"$D\"" || die "Check now did not find $D"
+grep -q "\"latest\":\"$D\"" <<<"$(curl -sS -X POST "$URL/api/updates/check")" || die "Check now did not find $D"
 wait_for "$D was installed automatically" 300 is version "$D"
 wait_for "the app reports it" 60 is last_result done
 [ "$(last_version)" = "$D" ] || die "the report is not about $D"
@@ -196,10 +196,10 @@ ok "data intact in the same volume"
 wait_for "the updater was replaced by one running $D" 120 is upver "$D"
 [ "$(docker compose ps -q updater)" != "$UP0" ] || die "the updater container was not replaced"
 wait_for "the new updater heartbeats and reports $D" 90 is heartbeat True
-upd | grep -q "\"updater\":\"$D\"" || die "the app does not see an updater at $D"
-upd_field 'd["stack_behind"]' | grep -q False || die "the app still says the install is behind"
+grep -q "\"updater\":\"$D\"" <<<"$(upd)" || die "the app does not see an updater at $D"
+grep -q False <<<"$(upd_field 'd["stack_behind"]')" || die "the app still says the install is behind"
 [ "$(last_result)" = done ] && [ "$(last_version)" = "$D" ] || die "the report was lost in the hand-over"
-docker ps -a --format '{{.Names}}' | grep -q '^memr-updater-handover$' && die "the helper container is still around"
+grep -q '^memr-updater-handover$' <<<"$(docker ps -a --format '{{.Names}}')" && die "the helper container is still around"
 ok "updater replaced by its $D image; the helper is gone"
 before="$(docker compose ps -q memr)$(docker compose ps -q db)$(docker compose ps -q updater)"
 docker compose up -d >/dev/null 2>&1
