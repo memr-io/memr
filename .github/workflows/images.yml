@@ -1,0 +1,147 @@
+# Keeps the published images free of known, fixable vulnerabilities.
+#   scan       builds each image from this commit (linux/amd64) and scans it with Grype; fails on a CRITICAL or HIGH finding
+#              that has a fix. Runs on pull requests that touch an image, and on the schedule.
+#   published  (schedule only) scans the images people run today, ghcr.io/memr-io/<image>:latest, the same way.
+#   bases      (schedule only) checks each pinned base image against its tag: a new digest means the base was rebuilt
+#              (PostgreSQL, Alpine, Rust, Node or Docker shipped a fix) and the pin in the Dockerfile should move.
+#   report     (schedule only) when any of these failed, opens an issue (or comments on the open one) so it is not missed.
+#
+# The schedule never publishes. Release images are signed as "built from this tag"; quietly rebuilding them on a new base would
+# change what a version number means and what its signature vouches for. A failure here is fixed the normal way instead: merge the
+# Dependabot pull request (or bump the pin by hand), let CI run the compose test on it, and cut a release.
+#
+# Actions are pinned to commit hashes, as in release.yml; Dependabot proposes updates.
+name: images
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - Dockerfile.dockerignore
+      - image/**
+      - updater/**
+      - Cargo.lock
+      - ui/package-lock.json
+      - .github/workflows/images.yml
+      - .grype.yaml
+  schedule:
+    - cron: '17 5 * * *'   # daily, 05:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: memrd
+            context: .
+            file: Dockerfile
+          - image: memr-postgres
+            context: image
+            file: image/Dockerfile
+          - image: memr-updater
+            context: updater
+            file: updater/Dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          load: true
+          tags: ${{ matrix.image }}:scan
+          provenance: false
+          cache-from: type=gha,scope=scan-${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=scan-${{ matrix.image }}
+      - name: Scan (fails on a fixable CRITICAL or HIGH)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ matrix.image }}:scan
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+  published:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [memrd, memr-postgres, memr-updater]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (for .grype.yaml)
+      - name: Scan ghcr.io/memr-io/${{ matrix.image }}:latest (fails on a fixable CRITICAL or HIGH)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ghcr.io/memr-io/${{ matrix.image }}:latest
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+  bases:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Is every pinned base still the current digest of its tag?
+        run: |
+          stale=0
+          for pin in $(grep -hoE '[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' Dockerfile image/Dockerfile updater/Dockerfile | sort -u); do
+            tag="${pin%@*}"; pinned="${pin#*@}"
+            current=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er .digest)
+            if [ "$current" = "$pinned" ]; then
+              echo "ok     $tag"
+            else
+              echo "::error::$tag has a new digest: pinned $pinned, now $current"
+              echo "- \`$tag\`: pinned \`$pinned\`, now \`$current\`" >> "$GITHUB_STEP_SUMMARY"
+              stale=1
+            fi
+          done
+          exit $stale
+
+  report:
+    needs: [scan, published, bases]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCAN: ${{ needs.scan.result }}
+          PUBLISHED: ${{ needs.published.result }}
+          BASES: ${{ needs.bases.result }}
+        run: |
+          title="Image upkeep: the scheduled image check failed"
+          body=$(printf '%s\n' \
+            "The scheduled image check failed: $RUN" \
+            "" \
+            "- scan (images built from main): $SCAN" \
+            "- published (the :latest images): $PUBLISHED" \
+            "- bases (pinned base digests): $BASES" \
+            "" \
+            "Move the base pins (Dependabot's pull request, or by hand), let CI pass, then cut a release." \
+            "Close this issue once the check passes again.")
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
