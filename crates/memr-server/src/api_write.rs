@@ -682,8 +682,7 @@ fn blocked_by_links(c: &Map<String, Value>, cur: &Value) -> Result<(Value, Vec<S
     Ok((links, vec!["blocked_by".into()]))
 }
 
-/// The most a picture sent from the web app may weigh (the app shrinks big photos before it sends them).
-const MAX_PICTURE_BYTES: usize = 8 << 20;
+use crate::pictures::MAX_PICTURE_BYTES;
 
 async fn set_picture(
     St(s): St<State>,

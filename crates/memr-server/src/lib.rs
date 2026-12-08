@@ -11,6 +11,7 @@
 
 pub mod api;
 mod api_write;
+pub mod bundle;
 mod connection;
 mod db;
 pub mod embedding;
