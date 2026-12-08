@@ -579,3 +579,62 @@ async fn search_cost_does_not_grow_with_every_entry_per_match() {
         "search over 4000 entries took {took:?}"
     );
 }
+
+/// The policies ask once per query which namespaces the caller may read or write
+/// (db/migrations/20261209100000_policies_check_namespace_once.sql). Those arrays must hold exactly the namespaces
+/// for which the per-row private.can_read / can_write say yes, for every member role and namespace state.
+#[tokio::test]
+async fn policy_namespace_arrays_match_can_read_and_can_write() {
+    let Some((_pg, user, ns)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (mut c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let tx = c.transaction().await.unwrap(); // rolled back: the role and state changes never stay
+    let agree = |who: Uuid| {
+        format!(
+            "select set_config('request.jwt.claims', '{{\"sub\":\"{who}\",\"role\":\"authenticated\"}}', true); \
+             select (select coalesce(array_agg(id order by id), '{{}}') from public.namespaces where private.can_read(id)) \
+                      = (select coalesce(array_agg(x order by x), '{{}}') from unnest(private.readable_namespaces()) x) \
+                and (select coalesce(array_agg(id order by id), '{{}}') from public.namespaces where private.can_write(id)) \
+                      = (select coalesce(array_agg(x order by x), '{{}}') from unnest(private.writable_namespaces()) x)"
+        )
+    };
+    let check = |what: String| {
+        let tx = &tx;
+        async move {
+            let msgs = tx.simple_query(&what).await.unwrap();
+            let last = msgs
+                .iter()
+                .filter_map(|m| match m {
+                    tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
+                    _ => None,
+                })
+                .last()
+                .unwrap();
+            assert_eq!(last, "t", "{what}");
+        }
+    };
+    check(agree(Uuid::new_v4())).await; // a stranger: both empty
+    for role in ["owner", "admin", "member", "read_only"] {
+        for state in ["active", "read_only", "export_only", "hidden"] {
+            tx.execute(
+                "update public.namespace_members set role = $3 where namespace_id = $1 and user_id = $2",
+                &[&ns, &user, &role],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "update public.namespaces set state = $2 where id = $1",
+                &[&ns, &state],
+            )
+            .await
+            .unwrap();
+            check(agree(user)).await;
+        }
+    }
+    tx.rollback().await.unwrap();
+}
