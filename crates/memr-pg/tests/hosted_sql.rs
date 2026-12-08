@@ -290,44 +290,56 @@ async fn a_tool_call_is_logged_only_for_a_member_and_only_ids_and_sizes() {
     );
 }
 
+/// Add a note with this title and body to `ns`; its id.
+async fn add_note(pg: &mut Pg, user: Uuid, ns: Uuid, title: String, body: String) -> String {
+    let entry = NewEntry {
+        kind: "note".into(),
+        title,
+        body,
+        ..Default::default()
+    };
+    pg.add(user, ns, &entry, Some("test")).await.unwrap().id
+}
+
+/// One logged call in a session: the tool, whether it was an empty search, the ids it returned and any words.
+type LoggedCall = (
+    &'static str,
+    String,
+    bool,
+    Vec<String>,
+    Option<&'static str>,
+);
+
+async fn log_calls(pg: &mut Pg, user: Uuid, ns: Uuid, bytes: i32, calls: Vec<LoggedCall>) {
+    for (tool, session, empty, ids, words) in calls {
+        let n = i32::try_from(ids.len()).unwrap();
+        pg.record_tool_call(
+            user,
+            ns,
+            tool,
+            Some(&session),
+            bytes,
+            n,
+            empty,
+            false,
+            &ids,
+            words,
+        )
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_holding_text() {
     let Some((mut pg, user, ns)) = pg().await else {
         return;
     };
     let name = unique("Report note");
-    let added = pg
-        .add(
-            user,
-            ns,
-            &NewEntry {
-                kind: "note".into(),
-                title: name.clone(),
-                body: "x ".repeat(4000),
-                ..Default::default()
-            },
-            Some("test"),
-        )
-        .await
-        .unwrap();
-    let id = added.id.clone();
+    let id = add_note(&mut pg, user, ns, name.clone(), "x ".repeat(4000)).await;
     let session = unique("rep-sess");
-    for _ in 0..4 {
-        pg.record_tool_call(
-            user,
-            ns,
-            "get",
-            Some(&session),
-            8200,
-            1,
-            false,
-            false,
-            std::slice::from_ref(&id),
-            None,
-        )
-        .await
-        .unwrap();
-    }
+    let reads = (0..4).map(|_| ("get", session.clone(), false, vec![id.clone()], None));
+    log_calls(&mut pg, user, ns, 8200, reads.collect()).await;
     pg.record_tool_call(
         user,
         ns,
@@ -387,76 +399,52 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
     assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(365));
 }
 
+/// Four short notes for the suggestion test: one missed by a search, one slow to find, one never read, and another.
+async fn add_report_notes(pg: &mut Pg, user: Uuid, ns: Uuid) -> [String; 4] {
+    let mut ids = Vec::new();
+    for title in ["Budget sheet", "Deep note", "Ignored note", "Other note"] {
+        ids.push(add_note(pg, user, ns, unique(title), "short".into()).await);
+    }
+    <[String; 4]>::try_from(ids).unwrap()
+}
+
+/// Two visits that read `missed` right after an empty search for "quarterly money"; two that read `slow` after three
+/// searches (each returning `other`); one where five searches return `ignored` and nothing is read.
+fn report_calls(missed: &str, slow: &str, ignored: &str, other: &str) -> Vec<LoggedCall> {
+    let mut calls: Vec<LoggedCall> = Vec::new();
+    for _ in 0..2 {
+        let v = unique("miss");
+        calls.push(("search", v.clone(), true, vec![], Some("quarterly money")));
+        calls.push(("get", v, false, vec![missed.to_string()], None));
+    }
+    for _ in 0..2 {
+        let v = unique("hunt");
+        for _ in 0..3 {
+            calls.push(("search", v.clone(), false, vec![other.to_string()], None));
+        }
+        calls.push(("get", v, false, vec![slow.to_string()], None));
+    }
+    let v = unique("skim");
+    for _ in 0..5 {
+        calls.push(("search", v.clone(), false, vec![ignored.to_string()], None));
+    }
+    calls
+}
+
 #[tokio::test]
 async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_and_unread_notes() {
     let Some((mut pg, user, ns)) = pg().await else {
         return;
     };
-    let mut ids = Vec::new();
-    for title in ["Budget sheet", "Deep note", "Ignored note", "Other note"] {
-        let entry = NewEntry {
-            kind: "note".into(),
-            title: unique(title),
-            body: "short".into(),
-            ..Default::default()
-        };
-        ids.push(pg.add(user, ns, &entry, Some("test")).await.unwrap().id);
-    }
-    let [missed, slow, ignored, other] = <[String; 4]>::try_from(ids).unwrap();
-    let call = |tool: &'static str,
-                session: String,
-                empty: bool,
-                ids: Vec<String>,
-                words: Option<&'static str>| { (tool, session, empty, ids, words) };
-    let mut calls = Vec::new();
-    // retitle: two visits, each an empty search for "quarterly money" and then a read of the note
-    for _ in 0..2 {
-        let v = unique("miss");
-        calls.push(call(
-            "search",
-            v.clone(),
-            true,
-            vec![],
-            Some("quarterly money"),
-        ));
-        calls.push(call("get", v, false, vec![missed.clone()], None));
-    }
-    // hard to find: two visits of three searches (each returning another note) before the read
-    for _ in 0..2 {
-        let v = unique("hunt");
-        for _ in 0..3 {
-            calls.push(call("search", v.clone(), false, vec![other.clone()], None));
-        }
-        calls.push(call("get", v, false, vec![slow.clone()], None));
-    }
-    // unread: returned by five searches, never read
-    let v = unique("skim");
-    for _ in 0..5 {
-        calls.push(call(
-            "search",
-            v.clone(),
-            false,
-            vec![ignored.clone()],
-            None,
-        ));
-    }
-    for (tool, session, empty, ids, words) in calls {
-        let n = i32::try_from(ids.len()).unwrap();
-        pg.record_tool_call(
-            user,
-            ns,
-            tool,
-            Some(&session),
-            50,
-            n,
-            empty,
-            false,
-            &ids,
-            words,
-        )
-        .await
-        .unwrap();
-    }
+    let [missed, slow, ignored, other] = add_report_notes(&mut pg, user, ns).await;
+    log_calls(
+        &mut pg,
+        user,
+        ns,
+        50,
+        report_calls(&missed, &slow, &ignored, &other),
+    )
+    .await;
     let r = pg.usage_report(user, ns, 30).await.unwrap();
     let find = |action: &str, id: &str| {
         r["suggestions"]
