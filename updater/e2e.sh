@@ -12,7 +12,8 @@
 # Checked along the way: the service (uid 10001, no Docker socket) can write the request file, the database container is never
 # replaced before the service is healthy on the new version, a backup is taken, .env agrees with what runs (a later `docker compose up -d` changes nothing).
 # The one stand-in is cosign, which needs a real GitHub workflow identity to verify anything: the test updater image gets a
-# stub that checks it is called with the identity for the right tag and then prints the digest of that image in the registry.
+# stub that checks it is called with the identity for the right tag and then prints the digest of that image in the registry
+# (and accepts the provenance check when it is asked the right way).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -107,6 +108,14 @@ cp updater/updater.sh "$WORK/updater/"
 cat > "$WORK/updater/cosign" <<'STUB'
 #!/bin/sh
 # stand-in for `cosign verify <image>:<version> --certificate-identity <id> ...`
+if [ "$1" = verify-attestation ]; then
+  # the provenance check: by digest, SLSA provenance, an identity for a release tag, a CUE policy
+  args=" $* "
+  case $args in *" --type slsaprovenance1 "*) ;; *) exit 1 ;; esac
+  case $args in *" --policy "*.cue" "*) ;; *) exit 1 ;; esac
+  case $args in *" --certificate-identity https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v"*) ;; *) exit 1 ;; esac
+  case $2 in *@sha256:*) exit 0 ;; *) exit 1 ;; esac
+fi
 img=$2; ver=${img##*:}; repo=${img%:*}
 while [ "$#" -gt 0 ]; do [ "$1" = --certificate-identity ] && id=$2; shift; done
 [ "$id" = "https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v$ver" ] || exit 1

@@ -4,7 +4,9 @@
 # It does nothing on its own. The memr service, when a newer release exists and either "upgrade automatically" is on or a
 # person pressed "Upgrade now", writes a version number into /updates/request. This script then:
 #   1. checks the Sigstore signature on ghcr.io/memr-io/memrd:<version>: it must have been made by the release workflow of
-#      memr-io/memr for exactly the tag v<version>. A failure changes nothing;
+#      memr-io/memr for exactly the tag v<version>, and the SLSA build provenance attested for that same digest: signed by the
+#      same workflow identity, and saying the image was built by release.yml of memr-io/memr from the tag v<version>. Either
+#      failing changes nothing;
 #   2. pulls that exact image by the digest the signature covers (not by the tag), and keeps the running image under its
 #      version tag, so it can go back;
 #   3. backs the database up (the compose file's `backup` service). A failure changes nothing;
@@ -18,6 +20,8 @@
 #      that needs a dump and restore by hand), going back to the old image if it does not report healthy;
 #   7. starts a short-lived helper container from the new updater image that recreates the `updater` service (this container
 #      cannot replace itself). The helper has the same mounts and no more rights than this one.
+# After an upgrade that succeeded, older dumps in the backups volume are pruned: the newest MEMR_BACKUP_KEEP (default 5; 0 keeps
+# them all) stay, and a dump written since this upgrade's backup began is never removed.
 # A request for the version already running is how an install whose service is current but whose database or updater is behind
 # catches up. It writes /updates/status.json (a heartbeat every few seconds, and the result of the last upgrade) for the service to show.
 #
@@ -34,6 +38,7 @@ SIGNER=${MEMR_SIGNER:-memr-io/memr}
 ISSUER=https://token.actions.githubusercontent.com
 POLL=${MEMR_UPDATER_POLL:-5}
 HEALTH_TIMEOUT=${MEMR_HEALTH_TIMEOUT:-120}
+BACKUP_KEEP=${MEMR_BACKUP_KEEP:-5}
 ONCE=${MEMR_UPDATER_ONCE:-}
 SELF=${MEMR_UPDATER_VERSION:-unknown}
 IMAGE="$REGISTRY/memrd"
@@ -42,6 +47,8 @@ UPIMAGE="$REGISTRY/memr-updater"
 DBV=
 HANDING=   # when the helper was started, until this container is replaced (it reports "upgrading" meanwhile, and takes no requests)
 HANDVER=
+BACKUP_SINCE=
+PRUNED=
 # cosign keeps a cache of Sigstore's trust root under $HOME/.sigstore, and this container's filesystem is read-only: with
 # nowhere to write it fails ("mkdir /root/.sigstore: read-only file system") and nothing can ever be verified. /tmp is a tmpfs.
 TUF_ROOT=${TUF_ROOT:-/tmp/tuf}
@@ -167,12 +174,66 @@ fetch() {
     "$img" | "$img:"*) ;;
     *) WHY="The signature is for a different image."; return 1 ;;
   esac
+  provenance "$img" "$fv" "$digest" || return 1
   log "pulling $img@$digest"
   status upgrading
   docker pull "$img@$digest" >/dev/null 2>&1 || { WHY="Could not pull $img."; return 1; }
   [ "$(label_version "$img@$digest")" = "$fv" ] || { WHY="The image $img is not version $fv."; return 1; }
   docker tag "$img@$digest" "$img:$fv" || { WHY="Could not tag $img:$fv."; return 1; }
   return 0
+}
+
+# provenance <image> <version> <digest>: the SLSA build provenance attested for exactly that digest must be signed by the same
+# identity as the image (the release workflow of $SIGNER, for the tag v<version>, through GitHub's OIDC issuer) and must say what
+# the signature says: built by .github/workflows/release.yml of $SIGNER from refs/tags/v<version>, with that digest as its subject.
+# The checks on the statement are a CUE policy cosign evaluates; it is written to /tmp, the one writable place here.
+provenance() {
+  pimg=$1; pv=$2; pd=$3
+  log "verifying the build provenance of $pimg@$pd"
+  pdir=$(mktemp -d) || { WHY="Could not write the provenance policy."; return 1; }
+  pol="$pdir/provenance.cue"   # cosign tells the policy language by the extension
+  cat > "$pol" <<CUE
+predicateType: "https://slsa.dev/provenance/v1"
+subject: [{digest: sha256: "${pd#sha256:}"}]
+predicate: buildDefinition: externalParameters: workflow: {
+	repository: "https://github.com/$SIGNER"
+	path:       ".github/workflows/release.yml"
+	ref:        "refs/tags/v$pv"
+}
+CUE
+  cosign verify-attestation "$pimg@$pd" --type slsaprovenance1 --policy "$pol" \
+    --certificate-identity "https://github.com/$SIGNER/.github/workflows/release.yml@refs/tags/v$pv" \
+    --certificate-oidc-issuer "$ISSUER" \
+    --certificate-github-workflow-repository "$SIGNER" \
+    --certificate-github-workflow-ref "refs/tags/v$pv" >/dev/null 2>&1
+  rc=$?
+  rm -rf "$pdir"
+  [ "$rc" = 0 ] || { WHY="The build provenance of $pimg:$pv could not be verified (it must say the image was built by the release workflow of $SIGNER from the tag v$pv)."; return 1; }
+  return 0
+}
+
+# Runs in the backup service's container (it has the backups volume; this one does not). $1 how many to keep, $2 the time this
+# upgrade's backup began (seconds since 1970; containers share the host's clock), $3 the directory. Newest first by modification time.
+PRUNE_SCRIPT='keep=$1; since=$2; n=0
+ls -1t "$3" 2>/dev/null | grep "^memr-.*\.dump\$" | while IFS= read -r f; do
+  n=$((n + 1))
+  [ "$n" -le "$keep" ] && continue
+  [ "$(stat -c %Y "$3/$f")" -ge "$since" ] && continue
+  rm -f -- "$3/$f" && echo "removed $f"
+done'
+
+# prune_backups <since>: after a successful upgrade, keep the newest BACKUP_KEEP dumps. A failure here is logged, nothing more.
+prune_backups() {
+  [ -n "$PRUNED" ] && return 0
+  PRUNED=1
+  case $BACKUP_KEEP in
+    '' | *[!0-9]*) log "MEMR_BACKUP_KEEP is not a number ($BACKUP_KEEP): keeping the newest 5 backups"; keep=5 ;;
+    *) keep=$BACKUP_KEEP ;;
+  esac
+  [ "$keep" -gt 0 ] || return 0
+  log "keeping the newest $keep backups"
+  dc run --rm -T --no-deps --entrypoint sh backup -c "$PRUNE_SCRIPT" prune "$keep" "$1" /backups >/dev/null 2>&1 \
+    || log "could not prune old backups (the upgrade itself is done)"
 }
 
 pg_major() { docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^PG_MAJOR=//p' | head -n1; }
@@ -207,6 +268,7 @@ bring_along() {
     wait_running "$v" || { MSG="The service did not come back healthy after the database was recreated. Check: docker compose logs memr"; return 1; }
   fi
   if [ "$mup" = 1 ]; then
+    prune_backups "$BACKUP_SINCE"   # before the hand-over: the helper replaces this container a few seconds later
     hand_over "$v" || { MSG="The service and the database run $v, but this updater could not hand over to its $v image. Run: docker compose up -d updater"; return 1; }
   fi
   MSG=
@@ -271,6 +333,7 @@ upgrade() {
 
   log "backing the database up"
   status upgrading
+  BACKUP_SINCE=$(now); PRUNED=
   dc run --rm -T backup >/dev/null 2>&1 \
     || { finish failed "$v" "The database backup failed, so nothing was changed."; return; }
 
@@ -308,6 +371,7 @@ upgrade() {
   if [ "$mdb" = 1 ] || [ "$mup" = 1 ]; then
     if ! bring_along "$v" "$mdb" "$mup"; then finish failed "$v" "$MSG"; return; fi
   fi
+  prune_backups "$BACKUP_SINCE"
   DBV=$(db_version)
   [ "$mup" = 1 ] && { HANDING=$(now); HANDVER=$v; }
   if [ "$swap" = 1 ]; then

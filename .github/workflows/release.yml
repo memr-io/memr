@@ -232,5 +232,13 @@ jobs:
             echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/tags/v' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
             echo '```'
+            echo
+            echo "and its build provenance (the updater checks both before it upgrades):"
+            echo
+            echo '```bash'
+            echo "cosign verify-attestation ghcr.io/memr-io/memrd@$memrd --type slsaprovenance1 \\"
+            echo "  --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/v$v \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
           } > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "memr $v" --notes-file notes.md
