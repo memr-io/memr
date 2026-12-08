@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p memrd \
  && cp target/release/memrd /memrd \
- && mkdir /data /updates
+ && mkdir /data /updates /scratch
 
 # The app's UI (ui/), built against the same-origin /api that memrd serves.
 FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS ui
@@ -32,6 +32,9 @@ COPY --from=build /memrd /memrd
 COPY --from=ui /out /viewer
 # The install key, the license and the bearer token live here (a volume, so they survive upgrades).
 COPY --from=build --chown=10001:10001 /data /data
+# Scratch space (the image has no /tmp otherwise): an import or export bundle (.zip) passes through a file here on its
+# way in or out, unlinked as soon as it is made.
+COPY --from=build --chown=10001:10001 /scratch /tmp
 # Where upgrade requests go, when an updater container shares this directory (a volume in compose.release.yaml; the service
 # uses it only when MEMR_UPDATES_DIR says so). Owned by the service's user, so a fresh volume is writable by it.
 COPY --from=build --chown=10001:10001 /updates /updates

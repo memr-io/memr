@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import crypto from "node:crypto";
 import http from "node:http";
+import zlib from "node:zlib";
 import { chromium } from "playwright-core";
 import { chromePath, DESKTOP } from "./helpers.mjs";
 import { runScenarios } from "./scenarios.mjs";
@@ -224,6 +225,83 @@ test("memrd · Settings · Your data: the export downloads as one file with what
   assert.ok(x.lanes.some((l) => l.key === "life"));
   assert.equal(x.counts.entries, x.entries.length);
   await page.locator("#settings-dialog").getByText(`Downloaded ${x.counts.entries} entries`, { exact: false }).waitFor({ timeout: 4000 });
+  assert.deepEqual(page.errors, []);
+});
+
+const crc32 = (d) => {
+  let c = ~0;
+  for (const b of d) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
+  return ~c >>> 0;
+};
+
+// A .zip of these files, stored (as any zip program may make one).
+function zipOf(files) {
+  const locals = [], centrals = [];
+  let at = 0;
+  for (const [name, data] of Object.entries(files)) {
+    const n = Buffer.from(name), d = Buffer.from(data), crc = crc32(d);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(d.length, 18); local.writeUInt32LE(d.length, 22); local.writeUInt16LE(n.length, 26);
+    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16); central.writeUInt32LE(d.length, 20); central.writeUInt32LE(d.length, 24); central.writeUInt16LE(n.length, 28);
+    central.writeUInt32LE(at, 42);
+    locals.push(local, n, d); centrals.push(central, n);
+    at += 30 + n.length + d.length;
+  }
+  const dir = Buffer.concat(centrals), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(centrals.length / 2, 8); end.writeUInt16LE(centrals.length / 2, 10);
+  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...locals, dir, end]);
+}
+
+// The files of a .zip (stored or deflated), by name.
+function unzip(buf) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+  const files = {};
+  for (let i = 0, p = buf.readUInt32LE(end + 16); i < buf.readUInt16LE(end + 10); i++) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28);
+    const name = buf.toString("utf8", p + 46, p + 46 + nameLen), local = buf.readUInt32LE(p + 42);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28), data = buf.subarray(start, start + size);
+    files[name] = method === 8 ? zlib.inflateRawSync(data) : data;
+    p += 46 + nameLen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+  }
+  return files;
+}
+
+test("memrd · Settings · Your data: a .zip brings its pictures in, and the export with pictures has them", { skip }, async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const id = `note:zipped-${tag.slice(4)}`, title = `${tag} Zipped note`, from = `elsewhere/${id}/p.png`;
+  const dir = mkdtempSync(join(tmpdir(), "memr-zip-e2e-")), file = join(dir, "memr-export.zip");
+  writeFileSync(file, zipOf({
+    "memr-export.json": JSON.stringify({ format: "memr-export", version: 1, links: [], history: [], entries: [
+      { id, kind: "note", type: "note", title, data: { picture: { path: from, mime: "image/png", bytes: png.length } } },
+    ] }),
+    [`pictures/${from}`]: png,
+  }));
+  const page = await open(DESKTOP);
+  await page.locator("#open-settings").click();
+  await page.locator(".settings-tabs [data-tab=data]").click();
+  const dlg = page.locator("#settings-dialog");
+  await dlg.locator("input.data-file").setInputFiles(file);
+  await dlg.getByText("This adds 1 entry, 0 links, 0 lanes and 1 picture.").waitFor({ timeout: 8000 });
+  await dlg.locator("button.data-import").click();
+  await dlg.getByText("Added 1 entry, 0 links, 0 lanes and 1 picture.").waitFor({ timeout: 8000 });
+  // the entry points at its own copy of the file, in this install
+  const picture = (await (await fetch(`${base}/api/export`)).json()).entries.find((e) => e.id === id).data.picture;
+  assert.equal(picture.mime, "image/png");
+  assert.notEqual(picture.path, from);
+  const { url } = await (await fetch(`${base}/api/picture-url?path=${encodeURIComponent(picture.path)}`)).json();
+  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), png);
+
+  const waiting = page.waitForEvent("download");
+  await dlg.locator("button.data-export-zip").click();
+  const download = await waiting;
+  assert.match(download.suggestedFilename(), /^memr-export-\d{4}-\d{2}-\d{2}\.zip$/);
+  const files = unzip(readFileSync(await download.path()));
+  const x = JSON.parse(files["memr-export.json"].toString("utf8"));
+  assert.deepEqual([x.format, x.version], ["memr-export", 1]);
+  assert.ok(x.entries.some((e) => e.id === id));
+  assert.deepEqual(files[`pictures/${picture.path}`], png);
   assert.deepEqual(page.errors, []);
 });
 

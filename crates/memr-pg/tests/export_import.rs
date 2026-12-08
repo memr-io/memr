@@ -98,7 +98,7 @@ async fn import_keeps_ids_dates_parents_and_links_and_runs_once() {
     assert_eq!(
         r,
         json!({"added": 3, "already_here": 0, "links": 1, "links_skipped": 1, "lanes_added": 1,
-            "pictures_dropped": 1, "parents_dropped": 0})
+            "pictures_dropped": 1, "parents_dropped": 0, "pictures_added": 0})
     );
 
     let out = pg.export(user, ns).await.unwrap();

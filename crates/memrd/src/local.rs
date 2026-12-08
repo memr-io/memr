@@ -508,6 +508,12 @@ impl memr_server::pictures::Pictures for FilePictures {
     fn check(&self, path: &str, expires: u64, signature: &str) -> bool {
         expires >= now() && constant_eq(self.sign(path, expires).as_bytes(), signature.as_bytes())
     }
+
+    async fn remove(&self, path: &str) {
+        if let Some(f) = self.file(path) {
+            let _ = std::fs::remove_file(f);
+        }
+    }
 }
 
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {

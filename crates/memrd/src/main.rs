@@ -101,10 +101,16 @@ enum Cmd {
         #[arg(long, env = "MEMR_LISTEN", default_value = "127.0.0.1:8787")]
         listen: String,
     },
-    /// Write everything (entries, links, history, lanes) as JSON to standard output. Picture files are not included.
-    Export,
-    /// Add the contents of an export (from this command, or the download in the memr.io app) to this install. Nothing
-    /// already here is changed. `-` reads standard input.
+    /// Write everything (entries, links, history, lanes) as JSON to standard output. Picture files are not included:
+    /// with --zip, the output is a .zip bundle of that JSON and the pictures (`memrd export --zip > memr-export.zip`).
+    Export {
+        /// Write a .zip bundle with the picture files instead of the JSON alone.
+        #[arg(long)]
+        zip: bool,
+    },
+    /// Add the contents of an export to this install: a .json file (from this command, or the download in the memr.io
+    /// app) or a .zip bundle with pictures (from `export --zip`, or the app's download with pictures). Nothing already here
+    /// is changed. `-` reads standard input.
     Import {
         file: PathBuf,
         /// Report what would happen without keeping any of it.
@@ -275,11 +281,8 @@ async fn main() -> Result<()> {
             };
             serve(&cli, &dir, &opts).await?;
         }
-        Cmd::Export => {
-            let (mut pg, user, ns) = connect(&cli).await?;
-            println!("{}", pg.export(user, ns).await?);
-        }
-        Cmd::Import { file, dry_run } => import(&cli, file, *dry_run).await?,
+        Cmd::Export { zip } => export(&cli, &dir, *zip).await?,
+        Cmd::Import { file, dry_run } => import(&cli, &dir, file, *dry_run).await?,
         Cmd::Add {
             title,
             kind,
@@ -562,16 +565,73 @@ fn spawn_tunnel(dir: &Path, mcp: memr_server::McpHandle) {
     }
 }
 
-/// `memrd import`: add an export's contents to this install (or, with `--dry-run`, say what that would do).
-async fn import(cli: &Cli, file: &Path, dry_run: bool) -> Result<()> {
-    let text = if file.as_os_str() == "-" {
-        std::io::read_to_string(std::io::stdin()).context("reading standard input")?
+/// `memrd export`: the JSON document, or with `zip` the bundle, to standard output.
+async fn export(cli: &Cli, dir: &Path, zip: bool) -> Result<()> {
+    let (mut pg, user, ns) = connect(cli).await?;
+    let doc = pg.export(user, ns).await?;
+    let pictures = memr_server::bundle::picture_paths(&doc).len();
+    if !zip {
+        println!("{doc}");
+        if pictures > 0 {
+            eprintln!(
+                "memrd: {pictures} picture files are not in this JSON; `memrd export --zip` writes a .zip with them"
+            );
+        }
+        return Ok(());
+    }
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() {
+        bail!(
+            "a .zip is not for the terminal: send it to a file, as in `memrd export --zip > {}`",
+            memr_server::bundle::file_name(&doc)
+        );
+    }
+    let store = local::FilePictures::open(dir, "")?;
+    let out = std::io::BufWriter::new(std::io::stdout().lock());
+    let n = memr_server::bundle::write_stream(&doc, Some(&store), out)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    eprintln!(
+        "memrd: wrote {} entries and {n} of {pictures} pictures",
+        doc["counts"]["entries"]
+    );
+    Ok(())
+}
+
+/// `memrd import`: add an export's contents to this install (or, with `--dry-run`, say what that would do). A .zip
+/// (from its first bytes) is a bundle with pictures; anything else is read as the JSON document.
+async fn import(cli: &Cli, dir: &Path, file: &Path, dry_run: bool) -> Result<()> {
+    use std::io::{Read, Seek};
+    let mut f = if file.as_os_str() == "-" {
+        // A bundle is read by seeking around in it: standard input goes to a scratch file first.
+        let mut spool = memr_server::bundle::spool().context("making a scratch file")?;
+        std::io::copy(&mut std::io::stdin().lock(), &mut spool)
+            .context("reading standard input")?;
+        spool.rewind()?;
+        spool
     } else {
-        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+        std::fs::File::open(file).with_context(|| format!("reading {}", file.display()))?
     };
-    let doc = serde_json::from_str(&text).context("not a JSON file")?;
+    let mut head = Vec::new();
+    (&mut f).take(4).read_to_end(&mut head)?;
+    f.rewind()?;
     let (mut pg, ..) = connect(cli).await?;
-    let r = pg.import(&doc, dry_run).await?;
+    let r = if memr_server::bundle::is_zip(&head) {
+        let store = local::FilePictures::open(dir, "")?;
+        memr_server::bundle::import(&mut pg, f, Some(&store), dry_run)
+            .await
+            .map_err(anyhow::Error::msg)?
+    } else {
+        let mut text = String::new();
+        f.read_to_string(&mut text).context("reading the file")?;
+        let doc = serde_json::from_str(&text).context("not a JSON file")?;
+        pg.import(&doc, dry_run).await?
+    };
+    print_import(&r, dry_run);
+    Ok(())
+}
+
+fn print_import(r: &serde_json::Value, dry_run: bool) {
     if dry_run {
         println!("dry run, nothing was kept. It would give:");
     }
@@ -581,7 +641,11 @@ async fn import(cli: &Cli, file: &Path, dry_run: bool) -> Result<()> {
         ("links added", "links"),
         ("links skipped (an end is not here)", "links_skipped"),
         ("lanes added", "lanes_added"),
-        ("pictures not in the file (dropped)", "pictures_dropped"),
+        ("pictures added", "pictures_added"),
+        (
+            "pictures without a usable file (dropped)",
+            "pictures_dropped",
+        ),
         (
             "entries moved to the top (parent not here)",
             "parents_dropped",
@@ -589,7 +653,6 @@ async fn import(cli: &Cli, file: &Path, dry_run: bool) -> Result<()> {
     ] {
         println!("{label}: {}", r[key]);
     }
-    Ok(())
 }
 
 /// `memrd add`.

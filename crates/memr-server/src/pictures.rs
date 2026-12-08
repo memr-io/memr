@@ -17,6 +17,9 @@ pub const PICTURE_TYPES: &[(&str, &str)] = &[
 /// The biggest picture the MCP tool takes (a request body is capped at 1 MiB and base64 adds a third).
 pub const MAX_MCP_PICTURE_BYTES: usize = 760_000;
 
+/// The most a picture may weigh when it comes from the web app or an export bundle (the app shrinks big photos first).
+pub const MAX_PICTURE_BYTES: usize = 8 << 20;
+
 /// Links to a picture last this long (seconds).
 pub const PICTURE_URL_SECONDS: u64 = 3600;
 
@@ -31,6 +34,9 @@ pub trait Pictures: Send + Sync {
     fn link(&self, path: &str, seconds: u64) -> String;
     /// Does `expires` / `signature` belong to `path` and has it not run out?
     fn check(&self, path: &str, expires: u64, signature: &str) -> bool;
+    /// Take back a file that was stored but is not used after all (an import that failed). Best effort; by default a
+    /// store keeps it.
+    async fn remove(&self, _path: &str) {}
 }
 
 /// The mime type a file really is, from its first bytes (never from what the caller claims).

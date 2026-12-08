@@ -9,7 +9,7 @@ use crate::{AuthError, Shared, State};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State as St};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use memr_core::date::{bounds, parse_date, precision};
@@ -749,14 +749,79 @@ async fn usage(St(s): St<State>, h: HeaderMap, Query(q): Query<UsageQ>) -> Res {
     Ok(Json(report))
 }
 
-/// Everything in the namespace as one `memr-export` document, for Settings > Your data (the same as `memrd export`).
-async fn export(St(s): St<State>, h: HeaderMap) -> Res {
-    let (mut pg, u, ns) = who(&s, &h).await?;
-    Ok(Json(pg.export(u, ns).await?))
+#[derive(serde::Deserialize)]
+struct ExportQ {
+    /// A bundle (a .zip with the picture files) instead of the JSON document alone.
+    #[serde(default)]
+    pictures: bool,
 }
 
-/// The biggest export file Settings > Your data may send (the app leaves out the history, which an import ignores).
+/// Everything in the namespace as one `memr-export` document, for Settings > Your data (the same as `memrd export`); with
+/// `?pictures=true`, as a bundle: a .zip of that document and the picture files (the same as `memrd export --zip`).
+async fn export(
+    St(s): St<State>,
+    h: HeaderMap,
+    Query(q): Query<ExportQ>,
+) -> Result<Response, ApiErr> {
+    let doc = {
+        let (mut pg, u, ns) = who(&s, &h).await?;
+        pg.export(u, ns).await?
+    };
+    if !q.pictures {
+        return Ok(Json(doc).into_response());
+    }
+    // Written to a file that has no name, then sent from it: the bundle is never held in memory whole.
+    let failed = |e: String| ApiErr::one(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let file =
+        crate::bundle::spool().map_err(|e| failed(format!("no room for the bundle: {e}")))?;
+    let (mut file, _) = crate::bundle::write(&doc, s.svc.pictures.as_deref(), file)
+        .await
+        .map_err(failed)?;
+    let len = std::io::Seek::rewind(&mut file)
+        .and_then(|()| file.metadata())
+        .map_err(|e| failed(e.to_string()))?
+        .len();
+    let disposition = format!(
+        "attachment; filename=\"{}\"",
+        crate::bundle::file_name(&doc)
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CONTENT_LENGTH, len.to_string()),
+        ],
+        file_body(file),
+    )
+        .into_response())
+}
+
+/// A file as a response body, read a piece at a time.
+fn file_body(file: std::fs::File) -> axum::body::Body {
+    use tokio::io::AsyncReadExt;
+    let pieces =
+        futures_util::stream::unfold(Some(tokio::fs::File::from_std(file)), |f| async move {
+            let mut f = f?;
+            let mut buf = vec![0u8; 256 << 10];
+            match f.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some((Ok(axum::body::Bytes::from(buf)), Some(f)))
+                }
+                Err(e) => Some((Err(e), None)),
+            }
+        });
+    axum::body::Body::from_stream(pieces)
+}
+
+/// The biggest export file Settings > Your data may send as JSON (the app leaves out the history, which an import
+/// ignores). The document is parsed in memory.
 const MAX_IMPORT_BYTES: usize = 64 << 20;
+
+/// The biggest bundle (.zip) it may send. A bundle goes to a file first and is read from there a picture at a time, so it
+/// may be much larger than a document; past this, `memrd import` takes any size.
+pub const MAX_IMPORT_BUNDLE_BYTES: u64 = 2 << 30;
 
 #[derive(serde::Deserialize)]
 struct ImportQ {
@@ -765,8 +830,8 @@ struct ImportQ {
     dry_run: bool,
 }
 
-/// Add a `memr-export` document to the install (the same as `memrd import`). Only where there is one namespace: the
-/// database function behind it loads into the owner's.
+/// Add a `memr-export` document (`application/json`) or bundle (`application/zip`) to the install (the same as
+/// `memrd import`). Only where there is one namespace: the database function behind it loads into the owner's.
 async fn import(
     St(s): St<State>,
     h: HeaderMap,
@@ -778,28 +843,78 @@ async fn import(
     }
     // Who is asking comes first: nobody else gets to send a large body, and the database is not held during the upload.
     drop(who(&s, &h).await?);
-    let json_type = h
-        .get(axum::http::header::CONTENT_TYPE)
+    let kind = h
+        .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("application/json"));
-    if !json_type {
-        return Err(ApiErr::one(
+        .unwrap_or("");
+    if kind.starts_with("application/json") {
+        import_document(&s, &h, body, q.dry_run).await
+    } else if kind.starts_with("application/zip") || kind.starts_with("application/x-zip") {
+        import_bundle(&s, &h, body, q.dry_run).await
+    } else {
+        Err(ApiErr::one(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "send the file as application/json",
-        ));
+            "send the file as application/json, or a .zip export as application/zip",
+        ))
     }
+}
+
+fn too_large() -> ApiErr {
+    ApiErr::one(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "that file is too large to import here: use `memrd import`",
+    )
+}
+
+async fn import_document(s: &Shared, h: &HeaderMap, body: axum::body::Body, dry_run: bool) -> Res {
     let bytes = axum::body::to_bytes(body, MAX_IMPORT_BYTES)
         .await
-        .map_err(|_| {
-            ApiErr::one(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "that file is too large to import here: use `memrd import`",
-            )
-        })?;
+        .map_err(|_| too_large())?;
     let doc: Value = serde_json::from_slice(&bytes)
         .map_err(|_| ApiErr::one(StatusCode::BAD_REQUEST, "not a JSON file"))?;
-    let (mut pg, ..) = who(&s, &h).await?;
-    Ok(Json(pg.import(&doc, q.dry_run).await?))
+    let (mut pg, ..) = who(s, h).await?;
+    Ok(Json(pg.import(&doc, dry_run).await?))
+}
+
+async fn import_bundle(s: &Shared, h: &HeaderMap, body: axum::body::Body, dry_run: bool) -> Res {
+    let file = spool_body(body).await?;
+    let (mut pg, ..) = who(s, h).await?;
+    let report = crate::bundle::import(&mut pg, file, s.svc.pictures.as_deref(), dry_run)
+        .await
+        .map_err(|e| ApiErr::one(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(report))
+}
+
+/// An uploaded bundle, written to a file that has no name (it goes when it is closed), and checked to be a zip file.
+async fn spool_body(body: axum::body::Body) -> Result<std::fs::File, ApiErr> {
+    use futures_util::StreamExt;
+    use std::io::{Read, Seek, Write};
+    let failed = |e: std::io::Error| {
+        ApiErr::one(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("no room for the upload: {e}"),
+        )
+    };
+    let mut file = crate::bundle::spool().map_err(failed)?;
+    let mut pieces = body.into_data_stream();
+    let mut size: u64 = 0;
+    while let Some(piece) = pieces.next().await {
+        let piece =
+            piece.map_err(|_| ApiErr::one(StatusCode::BAD_REQUEST, "the upload broke off"))?;
+        size += piece.len() as u64;
+        if size > MAX_IMPORT_BUNDLE_BYTES {
+            return Err(too_large());
+        }
+        file.write_all(&piece).map_err(failed)?;
+    }
+    let mut head = [0u8; 4];
+    file.rewind()
+        .and_then(|()| file.read_exact(&mut head))
+        .and_then(|()| file.rewind())
+        .ok()
+        .filter(|()| crate::bundle::is_zip(&head))
+        .ok_or_else(|| ApiErr::one(StatusCode::BAD_REQUEST, "not a zip file"))?;
+    Ok(file)
 }
 
 /// A page's ancestors and every page and to-do nested under it (`api-hosted.ts: tree`).

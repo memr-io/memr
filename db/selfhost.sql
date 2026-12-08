@@ -101,15 +101,19 @@ create index if not exists entry_title_lower_idx on public.entry (namespace_id, 
 -- 6. Import: load a `memr-export` v1 file (the app's "download everything" format) into the owner's home namespace.
 --    It only adds. An entry whose id is already here is left as it is, so running it twice changes nothing. Ids, text and
 --    dates are kept, including created/updated times; the file's history is not replayed (each entry gets a new "create"
---    change, by "import"). Picture files are not in an export, so picture pointers are dropped; links that leave the
---    exported namespace are skipped. All or nothing: one bad row and nothing is imported.
+--    change, by "import"). A picture pointer is kept only when its path is one of `p_pictures`: the files the service has
+--    taken from an export bundle (a .zip) and is about to store; any other pointer is dropped and counted, as a plain JSON
+--    export carries no picture files. The kept paths come back as `pictures_kept`. Links that leave the exported
+--    namespace are skipped. All or nothing: one bad row and nothing is imported.
 --    Meant to be called by the service's own role, with no `set role`: the database's triggers then treat it as trusted,
 --    which is what lets the original timestamps stand and keeps an import out of the write counters.
-create or replace function selfhost.import(p_doc jsonb)
+drop function if exists selfhost.import(jsonb);
+create or replace function selfhost.import(p_doc jsonb, p_pictures text[] default '{}')
   returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   uid uuid; ns uuid; n int; k int; bad text; one record; stmt text; purging text := current_setting('memr.purging', true);
   added int := 0; skipped int := 0; links int := 0; links_skipped int := 0; lanes int := 0; pictures int := 0; orphans int := 0;
+  kept jsonb;
 begin
   if p_doc ->> 'format' is distinct from 'memr-export' or p_doc ->> 'version' is distinct from '1'
      or jsonb_typeof(p_doc -> 'entries') is distinct from 'array' then
@@ -145,13 +149,14 @@ begin
   select id into bad from pg_temp.memr_import group by id having count(*) > 1 limit 1;
   if bad is not null then raise exception 'could not import "%": it is in the file twice', bad; end if;
 
-  -- A parent that is neither here nor in the file is dropped from its child. Picture files are not in the file.
+  -- A parent that is neither here nor in the file is dropped from its child. A picture stays only if its file is coming.
   update pg_temp.memr_import t set parent = null, r = t.r - 'parent_id'
    where t.parent is not null
      and not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = t.parent and not h.deleted)
      and not exists (select 1 from pg_temp.memr_import p where p.id = t.parent);
   get diagnostics orphans = row_count;
-  update pg_temp.memr_import t set r = jsonb_set(t.r, '{data}', (t.r -> 'data') - 'picture') where t.r -> 'data' ? 'picture';
+  update pg_temp.memr_import t set r = jsonb_set(t.r, '{data}', (t.r -> 'data') - 'picture')
+   where t.r -> 'data' ? 'picture' and (t.r #>> '{data,picture,path}' = any(coalesce(p_pictures, '{}'))) is not true;
   get diagnostics pictures = row_count;
 
   -- Parents before children: an entry's level is its depth below the nearest parent that is already here (or none).
@@ -237,13 +242,15 @@ begin
           on conflict do nothing returning 1)
   select (select count(*) from ins), (select count(*) from l) - (select count(*) from ok) into links, links_skipped;
 
+  select coalesce(jsonb_agg(t.r #>> '{data,picture,path}' order by t.ord), '[]') into kept
+    from pg_temp.memr_import t where t.r -> 'data' ? 'picture';
   drop table pg_temp.memr_import;
   return jsonb_build_object('added', added, 'already_here', skipped, 'links', links, 'links_skipped', links_skipped,
-    'lanes_added', lanes, 'pictures_dropped', pictures, 'parents_dropped', orphans);
+    'lanes_added', lanes, 'pictures_dropped', pictures, 'parents_dropped', orphans, 'pictures_kept', kept);
 end $$;
-revoke all on function selfhost.import(jsonb) from public;
+revoke all on function selfhost.import(jsonb, text[]) from public;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'memr_app') then
-    grant execute on function selfhost.import(jsonb) to memr_app;
+    grant execute on function selfhost.import(jsonb, text[]) to memr_app;
   end if;
 end $$;

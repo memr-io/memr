@@ -68,6 +68,27 @@ pub struct Pg {
     claims: Option<Value>,
 }
 
+/// An import that has run but is not kept yet (see [`Pg::import_open`]).
+pub struct Importing<'a> {
+    tx: Transaction<'a>,
+    /// What the import did, as [`Pg::import`] reports it.
+    pub report: Value,
+    /// The picture paths that new entries point at: the files the caller must store before it keeps the import.
+    pub pictures: Vec<String>,
+}
+
+impl Importing<'_> {
+    /// Keep the import (`keep`), or roll it back; either way, the report.
+    pub async fn finish(self, keep: bool) -> Result<Value> {
+        if keep {
+            self.tx.commit().await?;
+        } else {
+            self.tx.rollback().await?;
+        }
+        Ok(self.report)
+    }
+}
+
 /// What `add` did.
 #[derive(Debug, Clone)]
 pub struct Added {
@@ -403,16 +424,38 @@ impl Pg {
 
     /// Load a `memr-export` document into the owner's home namespace (see `db/selfhost.sql`, section 6) and say what
     /// happened. With `dry_run`, do all of it and then roll back: the same counts and the same errors, nothing kept.
+    /// Picture pointers are dropped (and counted): a plain document carries no picture files.
     pub async fn import(&mut self, doc: &Value, dry_run: bool) -> Result<Value> {
+        self.import_open(doc, &[]).await?.finish(!dry_run).await
+    }
+
+    /// The start of an import that keeps pictures: the document goes in, and the transaction stays open so the caller can
+    /// store the picture files the database kept ([`Importing::pictures`]) before it [finishes](Importing::finish).
+    /// `pictures` are the paths the caller is about to store: an entry keeps its picture pointer only when the pointer
+    /// names one of them (and is new here); every other pointer is dropped and counted, as [`import`](Self::import) does.
+    pub async fn import_open(&mut self, doc: &Value, pictures: &[String]) -> Result<Importing<'_>> {
         // No `set local role`: the function has to run as the service's own role.
         let tx = self.client.transaction().await?;
-        let report: Value = tx.u_one("select selfhost.import($1)", &[doc]).await?.get(0);
-        if dry_run {
-            tx.rollback().await?;
-        } else {
-            tx.commit().await?;
-        }
-        Ok(report)
+        let mut report: Value = tx
+            .u_one("select selfhost.import($1, $2)", &[doc, &pictures])
+            .await?
+            .get(0);
+        let kept: Vec<String> = match report
+            .as_object_mut()
+            .and_then(|o| o.remove("pictures_kept"))
+        {
+            Some(Value::Array(a)) => a
+                .into_iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect(),
+            _ => Vec::new(),
+        };
+        report["pictures_added"] = json!(kept.len());
+        Ok(Importing {
+            tx,
+            report,
+            pictures: kept,
+        })
     }
 
     // --- the hosted functions ----------------------------------------------------------------------------------

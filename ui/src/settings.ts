@@ -5,7 +5,7 @@ import {
   about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps, type UpdatesView, type UpgradeStage,
 } from "./about.js";
 import { api, ApiError } from "./api.js";
-import { describeImport, exportAll, exportFileName, importAll, readExport, saveFile } from "./export.js";
+import { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, saveFile, saveUrl, type ImportReport } from "./export.js";
 import { caps, ext, type SettingsTab } from "./host.js";
 import { mountLaneManager } from "./lanes-ui.js";
 import { applyName, displayName, MAX_NAME, setInstallName } from "./install-name.js";
@@ -73,16 +73,16 @@ export function initSettings(onLanesChange: () => Promise<void>) {
   // -- your data (self-hosted): export everything as one file, import one ----------------------------------------------------------
   function renderData(pane: HTMLElement) {
     pane.innerHTML = `<div class="settings-form"><h3>Export</h3>
-      <p>Download your entries, links, lanes and change history as one JSON file.</p>
-      <p><button type="button" class="data-export">Download export</button></p>
+      <p>Download your entries, links, lanes and change history as one JSON file, or as a .zip of that file and your pictures.</p>
+      <p><button type="button" class="data-export">Download export</button> <button type="button" class="data-export-zip">Download with pictures (.zip)</button></p>
       <p class="settings-note" role="status" hidden></p>
-      <p class="hint">Picture files are not included, and deleted entries are left out. The file holds everything you have written, so keep it somewhere private.</p>
+      <p class="hint">The JSON file leaves picture files out; the .zip has them. Deleted entries are left out of both. The file holds everything you have written, so keep it somewhere private.</p>
       <h3>Import</h3>
-      <p>Add the contents of an export file to this install, from here or from the memr.io app.</p>
-      <p><input type="file" class="data-file" accept=".json,application/json" aria-label="Export file to import"></p>
+      <p>Add the contents of an export file to this install: a .json file from here or from the memr.io app, or a .zip with pictures from here.</p>
+      <p><input type="file" class="data-file" accept=".json,.zip,application/json,application/zip" aria-label="Export file to import"></p>
       <div class="data-preview" role="status"></div>
       <p><button type="button" class="data-import" hidden>Import</button></p>
-      <p class="hint">Importing only adds: entries already here are not changed. Change history and picture files are not brought over. A large file can take a few minutes, and the app waits until it is done.</p></div>`;
+      <p class="hint">Importing only adds: entries already here are not changed. Change history is not brought over, and pictures only from a .zip. A large file can take a few minutes, and the app waits until it is done.</p></div>`;
     wireImport(pane);
     const button = pane.querySelector<HTMLButtonElement>(".data-export")!;
     button.addEventListener("click", async () => {
@@ -97,6 +97,10 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       }
       button.disabled = false;
     });
+    pane.querySelector<HTMLButtonElement>(".data-export-zip")!.addEventListener("click", () => {
+      saveUrl(BUNDLE_URL);
+      note(pane, "Your browser is downloading the .zip.", true);
+    });
   }
 
   /** Pick a file, see what it would add (a dry run), then confirm. */
@@ -104,12 +108,12 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     const file = pane.querySelector<HTMLInputElement>(".data-file")!;
     const preview = pane.querySelector<HTMLElement>(".data-preview")!;
     const go = pane.querySelector<HTMLButtonElement>(".data-import")!;
-    let doc: Record<string, unknown> | null = null;
+    let send: ((dryRun: boolean) => Promise<ImportReport>) | null = null;
     const say = (lines: string[], bad = false) => {
       preview.innerHTML = lines.map((t) => `<p class="${bad ? "ns-error" : ""}">${escapeHtml(t)}</p>`).join("");
     };
     file.addEventListener("change", async () => {
-      doc = null;
+      send = null;
       go.hidden = true;
       say([]);
       const picked = file.files?.[0];
@@ -117,10 +121,10 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       file.disabled = true;
       say(["Reading the file…"]);
       try {
-        const read = readExport(await picked.text());
-        const r = await importAll(read, true);
+        const importer = await importerFor(picked);
+        const r = await importer(true);
         say(describeImport(r, false));
-        doc = read;
+        send = importer;
         go.hidden = r.added === 0 && r.links === 0;
       } catch (e) {
         say([msg(e)], true);
@@ -128,11 +132,11 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       file.disabled = false;
     });
     go.addEventListener("click", async () => {
-      if (!doc) return;
+      if (!send) return;
       go.disabled = file.disabled = true;
       say(["Importing…"]);
       try {
-        const r = await importAll(doc, false);
+        const r = await send(false);
         say(describeImport(r, true));
         go.hidden = true;
         file.value = "";
