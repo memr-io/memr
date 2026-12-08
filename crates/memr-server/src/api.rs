@@ -743,7 +743,7 @@ pub struct UsageQ {
 async fn usage(St(s): St<State>, h: HeaderMap, Query(q): Query<UsageQ>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     let mut report = pg
-        .usage_report(u, ns, q.days.unwrap_or(30).clamp(1, 365))
+        .usage_report(u, ns, q.days.unwrap_or(30).clamp(1, 45))
         .await?;
     report["recording"] = json!(crate::mcp::stats_enabled());
     Ok(Json(report))

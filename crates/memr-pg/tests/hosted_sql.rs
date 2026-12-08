@@ -244,12 +244,23 @@ async fn a_tool_call_is_logged_only_for_a_member_and_only_ids_and_sizes() {
     };
     let tool = unique("tooltest").replace(' ', "_");
     let ids = vec!["note:a".to_string(), "todo:b".to_string()];
-    pg.record_tool_call(user, ns, &tool, Some("s1"), 120, 2, false, false, &ids)
-        .await
-        .unwrap();
+    pg.record_tool_call(
+        user,
+        ns,
+        &tool,
+        Some("s1"),
+        120,
+        2,
+        false,
+        false,
+        &ids,
+        None,
+    )
+    .await
+    .unwrap();
     // a stranger asking to log into this namespace records nothing, and is told nothing
     let stranger = Uuid::new_v4();
-    pg.record_tool_call(stranger, ns, &tool, None, 1, 0, false, false, &[])
+    pg.record_tool_call(stranger, ns, &tool, None, 1, 0, false, false, &[], None)
         .await
         .unwrap();
     let rows = pg.tool_calls(user, ns, 50).await.unwrap();
@@ -279,46 +290,70 @@ async fn a_tool_call_is_logged_only_for_a_member_and_only_ids_and_sizes() {
     );
 }
 
+/// Add a note with this title and body to `ns`; its id.
+async fn add_note(pg: &mut Pg, user: Uuid, ns: Uuid, title: String, body: String) -> String {
+    let entry = NewEntry {
+        kind: "note".into(),
+        title,
+        body,
+        ..Default::default()
+    };
+    pg.add(user, ns, &entry, Some("test")).await.unwrap().id
+}
+
+/// One logged call in a session: the tool, whether it was an empty search, the ids it returned and any words.
+type LoggedCall = (
+    &'static str,
+    String,
+    bool,
+    Vec<String>,
+    Option<&'static str>,
+);
+
+async fn log_calls(pg: &mut Pg, user: Uuid, ns: Uuid, bytes: i32, calls: Vec<LoggedCall>) {
+    for (tool, session, empty, ids, words) in calls {
+        let n = i32::try_from(ids.len()).unwrap();
+        pg.record_tool_call(
+            user,
+            ns,
+            tool,
+            Some(&session),
+            bytes,
+            n,
+            empty,
+            false,
+            &ids,
+            words,
+        )
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_holding_text() {
     let Some((mut pg, user, ns)) = pg().await else {
         return;
     };
     let name = unique("Report note");
-    let added = pg
-        .add(
-            user,
-            ns,
-            &NewEntry {
-                kind: "note".into(),
-                title: name.clone(),
-                body: "x ".repeat(4000),
-                ..Default::default()
-            },
-            Some("test"),
-        )
-        .await
-        .unwrap();
-    let id = added.id.clone();
+    let id = add_note(&mut pg, user, ns, name.clone(), "x ".repeat(4000)).await;
     let session = unique("rep-sess");
-    for _ in 0..4 {
-        pg.record_tool_call(
-            user,
-            ns,
-            "get",
-            Some(&session),
-            8200,
-            1,
-            false,
-            false,
-            std::slice::from_ref(&id),
-        )
-        .await
-        .unwrap();
-    }
-    pg.record_tool_call(user, ns, "search", Some(&session), 20, 0, true, false, &[])
-        .await
-        .unwrap();
+    let reads = (0..4).map(|_| ("get", session.clone(), false, vec![id.clone()], None));
+    log_calls(&mut pg, user, ns, 8200, reads.collect()).await;
+    pg.record_tool_call(
+        user,
+        ns,
+        "search",
+        Some(&session),
+        20,
+        0,
+        true,
+        false,
+        &[],
+        None,
+    )
+    .await
+    .unwrap();
     let r = pg.usage_report(user, ns, 30).await.unwrap();
     let mine = r["notes"]
         .as_array()
@@ -361,7 +396,149 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
     let other = pg.usage_report(Uuid::new_v4(), ns, 30).await.unwrap();
     assert_eq!(other["totals"]["calls"].as_i64(), Some(0));
     // days is clamped, so asking for nonsense is not an error
-    assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(365));
+    assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(45));
+}
+
+/// Four short notes for the suggestion test: one missed by a search, one slow to find, one never read, and another.
+async fn add_report_notes(pg: &mut Pg, user: Uuid, ns: Uuid) -> [String; 4] {
+    let mut ids = Vec::new();
+    for title in ["Budget sheet", "Deep note", "Ignored note", "Other note"] {
+        ids.push(add_note(pg, user, ns, unique(title), "short".into()).await);
+    }
+    <[String; 4]>::try_from(ids).unwrap()
+}
+
+/// Two visits that read `missed` right after an empty search for "quarterly money"; two that read `slow` after three
+/// searches (each returning `other`); one where five searches return `ignored` and nothing is read.
+fn report_calls(missed: &str, slow: &str, ignored: &str, other: &str) -> Vec<LoggedCall> {
+    let mut calls: Vec<LoggedCall> = Vec::new();
+    for _ in 0..2 {
+        let v = unique("miss");
+        calls.push(("search", v.clone(), true, vec![], Some("quarterly money")));
+        calls.push(("get", v, false, vec![missed.to_string()], None));
+    }
+    for _ in 0..2 {
+        let v = unique("hunt");
+        for _ in 0..3 {
+            calls.push(("search", v.clone(), false, vec![other.to_string()], None));
+        }
+        calls.push(("get", v, false, vec![slow.to_string()], None));
+    }
+    let v = unique("skim");
+    for _ in 0..5 {
+        calls.push(("search", v.clone(), false, vec![ignored.to_string()], None));
+    }
+    calls
+}
+
+#[tokio::test]
+async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_and_unread_notes() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let [missed, slow, ignored, other] = add_report_notes(&mut pg, user, ns).await;
+    log_calls(
+        &mut pg,
+        user,
+        ns,
+        50,
+        report_calls(&missed, &slow, &ignored, &other),
+    )
+    .await;
+    let r = pg.usage_report(user, ns, 30).await.unwrap();
+    let find = |action: &str, id: &str| {
+        r["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["action"] == action && s["ids"][0] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {action} for {id}: {}", r["suggestions"]))
+    };
+    let retitle = find("retitle", &missed);
+    assert_eq!(retitle["words"], json!(["quarterly money"]));
+    assert!(
+        retitle["reason"]
+            .as_str()
+            .unwrap()
+            .contains("\"quarterly money\""),
+        "{retitle}"
+    );
+    assert!(
+        find("hard_to_find", &slow)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("in 2 visits")
+    );
+    assert!(
+        find("unread", &ignored)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("5 searches")
+    );
+    assert_eq!(r["keeps_words"], true);
+    let recent = r["empty_searches"]["recent"].as_array().unwrap();
+    assert!(
+        recent.iter().any(|e| e["words"] == "quarterly money"),
+        "{recent:?}"
+    );
+    // a search that found something keeps no words, even when it is given some
+    pg.record_tool_call(
+        user,
+        ns,
+        "search",
+        None,
+        50,
+        1,
+        false,
+        false,
+        std::slice::from_ref(&other),
+        Some("kept?"),
+    )
+    .await
+    .unwrap();
+    let mine = pg.tool_calls(user, ns, 1).await.unwrap();
+    assert!(
+        mine[0].get("search_words").is_none(),
+        "the log's reader never returns words: {mine}"
+    );
+}
+
+#[tokio::test]
+async fn the_usage_log_keeps_45_days_and_logging_a_call_trims_what_is_older() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let tool = unique("aged");
+    let backdate =
+        "insert into public.tool_calls (namespace_id, tool, result_bytes, result_count, at)
+                    values ($1, $2, 1, 0, now() - make_interval(days => $3))";
+    for days in [46, 44] {
+        c.execute(backdate, &[&ns, &tool, &days]).await.unwrap();
+    }
+    pg.record_tool_call(user, ns, "whoami", None, 1, 0, false, false, &[], None)
+        .await
+        .unwrap();
+    let left: Vec<i32> = c
+        .query(
+            "select extract(day from now() - at)::int from public.tool_calls where tool = $1 order by at",
+            &[&tool],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        left,
+        vec![44],
+        "the 46-day-old row is gone, the 44-day-old one stays"
+    );
 }
 
 /// Search was found taking 8 s in production with a few hundred entries: its last step scanned every readable entry once per

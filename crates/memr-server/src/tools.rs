@@ -1486,7 +1486,7 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         .collect();
     let ready: Vec<&Value> = open
         .iter()
-        .filter(|r| !r["blocked_by"].as_array().is_some_and(|x| !x.is_empty()))
+        .filter(|r| r["blocked_by"].as_array().is_none_or(|x| x.is_empty()))
         .collect();
     let mut out = json!({"today": today});
     if !overdue.is_empty() {
