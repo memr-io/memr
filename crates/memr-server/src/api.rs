@@ -720,7 +720,7 @@ async fn todo_graph(St(s): St<State>, h: HeaderMap) -> Res {
         .map(|t| json!({"id": t["id"], "name": t["title"], "status": or(&t["data"]["status"], json!("open")), "assignee": or(&t["data"]["assignee"], Value::Null), "due": or(&t["data"]["due"], Value::Null)}))
         .filter(|n| n["status"] == "open" || n["status"] == "in_progress" || n["status"] == "done")
         .collect();
-    let known: Vec<&str> = nodes.iter().map(|n| text(&n["id"])).collect();
+    let known: std::collections::HashSet<&str> = nodes.iter().map(|n| text(&n["id"])).collect();
     let edges: Vec<Value> = links
         .iter()
         .filter(|l| known.contains(&text(&l["from_id"])) && known.contains(&text(&l["to_id"])))
