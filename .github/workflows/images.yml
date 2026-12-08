@@ -22,6 +22,7 @@ on:
       - Cargo.lock
       - ui/package-lock.json
       - .github/workflows/images.yml
+      - .grype.yaml
   schedule:
     - cron: '17 5 * * *'   # daily, 05:17 UTC
   workflow_dispatch:
@@ -81,6 +82,7 @@ jobs:
       matrix:
         image: [memrd, memr-postgres, memr-updater]
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (for .grype.yaml)
       - name: Scan ghcr.io/memr-io/${{ matrix.image }}:latest (fails on a fixable CRITICAL or HIGH)
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
