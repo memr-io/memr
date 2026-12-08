@@ -313,4 +313,18 @@ async fn a_large_import_arrives_whole() {
         })
         .count();
     assert_eq!(mentions, 1000);
+    // The database is shared with the tests that run after this one (the app's browser tests among them): 2,000 open
+    // to-dos left behind would make every to-do list they load slow.
+    let admin = std::env::var("MEMR_TEST_PG").unwrap();
+    let (db, conn) = tokio_postgres::connect(&admin, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let big = format!("%:big-{tag}-%");
+    db.execute(
+        "delete from entry where namespace_id = $1 and id like $2",
+        &[&ns, &big],
+    )
+    .await
+    .unwrap();
 }

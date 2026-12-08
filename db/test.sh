@@ -23,7 +23,8 @@ MEMR_TEST_PG_APP="host=127.0.0.1 port=$PORT user=memr_app password=spike-app dbn
 # `npm ci` in ui, and a Chrome; CHROME_PATH names another binary).
 if [ -d ui/node_modules/playwright-core ]; then
   echo "== ui e2e against memrd"
+  cargo build -q -p memrd # cargo test does not build the binary the browser tests serve the app with
   (cd ui && MEMR_TEST_PG="host=127.0.0.1 port=$PORT user=postgres password=spike dbname=postgres" \
     MEMR_TEST_PG_APP="host=127.0.0.1 port=$PORT user=memr_app password=spike-app dbname=postgres" \
-    node --test --test-reporter=tap e2e/memrd.test.mjs 2>&1 | grep -E "^(not ok|ok)|^# (pass|fail|skipped)|error:")
+    node --test --test-reporter=tap e2e/memrd.test.mjs 2>&1 | awk '/^(not )?ok /{d=/^not/} d||/^(ok|not ok) |^# (pass|fail|skipped)/{print}' | grep -v "^  ---$\|^  \.\.\.$")
 fi
