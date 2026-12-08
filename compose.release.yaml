@@ -75,8 +75,10 @@ services:
   # Installs new releases of the service when the app asks it to (a button, or "upgrade automatically" in Settings; that
   # setting is off until you turn it on, and nothing is installed before then without a button press). It has the Docker
   # socket, which is root on this machine, so it is small on purpose: one shell script (updater/updater.sh) that
-  #   - verifies the Sigstore signature on the new image (made by this repository's release workflow for exactly that tag),
-  #   - backs the database up first (the backup service above),
+  #   - verifies the Sigstore signature on the new image (made by this repository's release workflow for exactly that tag), and
+  #     its SLSA build provenance (signed by the same workflow, saying it was built from this repository at that tag),
+  #   - backs the database up first (the backup service above), and after a successful upgrade keeps the newest
+  #     MEMR_BACKUP_KEEP dumps in the backups volume (default 5, yours from `docker compose run --rm backup` included; 0 keeps all),
   #   - recreates only the `memr` service (the database container and its volume are never touched),
   #   - and goes back to the old image if the new one does not report healthy.
   # It only acts on a version number the service writes into the `updates` volume, and only for a version it has verified.
@@ -85,6 +87,7 @@ services:
     environment:
       MEMR_COMPOSE_FILE: ${MEMR_COMPOSE_FILE:-compose.yaml}   # the name of this file, if it is not compose.yaml
       MEMR_REGISTRY: ${MEMR_REGISTRY:-ghcr.io/memr-io}        # where the service's image comes from (a mirror, say)
+      MEMR_BACKUP_KEEP: ${MEMR_BACKUP_KEEP:-5}                # backups kept after an upgrade (0: never remove any)
       TUF_ROOT: /tmp/tuf   # where cosign keeps its trust cache (this container is read-only; /tmp is a tmpfs)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

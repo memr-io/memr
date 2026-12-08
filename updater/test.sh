@@ -22,7 +22,7 @@ count() { [ "$(grep -c -- "$2" "$1")" = "$3" ]; }
 
 mk() { # a fresh sandbox
   SB=$(mktemp -d)
-  mkdir -p "$SB/bin" "$SB/updates" "$SB/project"
+  mkdir -p "$SB/bin" "$SB/updates" "$SB/project" "$SB/backups"
   echo 0.1.7 > "$SB/running"
   : > "$SB/calls"
   printf 'MEMR_DB_PASSWORD=secret\nMEMR_VERSION=latest\n' > "$SB/project/.env"
@@ -62,7 +62,13 @@ case "$1" in
       ps) case "$*" in *" db"*) [ -f "$SB/dbrunning" ] && echo cid-db ;; *) echo "cid-$(cat "$SB/running")" ;; esac ;;
       run)
         case "$*" in
-          *backup*) [ -z "${STUB_BACKUP_FAIL:-}" ]; exit $? ;;
+          *"--entrypoint sh backup"*)
+            [ -z "${STUB_PRUNE_FAIL:-}" ] || exit 1
+            # run --rm -T --no-deps --entrypoint sh backup -c <script> prune <keep> <since> /backups: run it on the sandbox's backups
+            while [ "$1" != -c ]; do shift; done
+            sh -c "$2" "$3" "$4" "$5" "$SB/backups"; exit $? ;;
+          *backup*) [ -z "${STUB_BACKUP_FAIL:-}" ] || exit 1
+            touch "$SB/backups/memr-new-$(date +%s).dump"; exit 0 ;;
           *init*) [ -z "${STUB_INIT_FAIL:-}" ]; exit $? ;;
         esac ;;
       up)
@@ -83,6 +89,20 @@ echo "cosign $*" >> "$SB/calls"
 [ -n "${TUF_ROOT:-}" ] || { echo "Error: getting Rekor public keys: creating cached local store: mkdir /root/.sigstore: read-only file system" >&2; exit 1; }
 echo "TUF_ROOT=$TUF_ROOT" >> "$SB/calls"
 [ -z "${STUB_COSIGN_FAIL:-}" ] || exit 1
+if [ "$1" = verify-attestation ]; then
+  # stand-in for the provenance check: the same identity as the signature, the SLSA v1 type, and a policy that pins the statement
+  img=$2; ver=$(cat "$SB/pulled_version"); args=" $* "; pol=
+  while [ "$#" -gt 0 ]; do [ "$1" = --policy ] && pol=$2; shift; done
+  { echo "$pol"; tr '\n\t' '  ' < "$pol"; echo; } >> "$SB/policies"   # not in calls: "Definition" would read as "init"
+  [ -z "${STUB_ATT_FAIL:-}" ] || exit 1
+  case $args in *" --type slsaprovenance1 "*) ;; *) exit 1 ;; esac
+  case $args in *" --certificate-identity https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v$ver "*) ;; *) exit 1 ;; esac
+  case $args in *" --certificate-oidc-issuer https://token.actions.githubusercontent.com "*) ;; *) exit 1 ;; esac
+  case $pol in *.cue) ;; *) exit 1 ;; esac
+  grep -q "ref: *\"refs/tags/v$ver\"" "$pol" && grep -q 'repository: *"https://github.com/memr-io/memr"' "$pol" || exit 1
+  grep -q "sha256: \"${img##*@sha256:}\"" "$pol" || exit 1
+  exit 0
+fi
 img=$2; ver=${img##*:}
 id=
 while [ "$#" -gt 0 ]; do [ "$1" = --certificate-identity ] && id=$2; shift; done
@@ -99,7 +119,7 @@ STUB
 run() {
   printf '%s\n' "$1" > "$SB/updates/request"
   SB=$SB PATH="$SB/bin:$PATH" MEMR_UPDATES_DIR="$SB/updates" MEMR_PROJECT_DIR="$SB/project" \
-    MEMR_UPDATER_ONCE=1 MEMR_HEALTH_TIMEOUT=3 MEMR_HEALTH_STEP=1 MEMR_UPDATER_VERSION=${UPV:-unknown} \
+    MEMR_BACKUP_KEEP=${KEEP-} MEMR_UPDATER_ONCE=1 MEMR_HEALTH_TIMEOUT=3 MEMR_HEALTH_STEP=1 MEMR_UPDATER_VERSION=${UPV:-unknown} \
     $SH "$HERE/updater.sh" > "$SB/out" 2>&1
 }
 last() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("last") or {}).get(sys.argv[2],""))' "$SB/updates/status.json" "$1"; }
@@ -123,6 +143,13 @@ check "the image is pulled by the signed digest, not the tag" has "$SB/calls" "d
 check "the running image is kept under its version" has "$SB/calls" "docker tag sha256:oldimage ghcr.io/memr-io/memrd:0.1.7"
 check "cosign is given a place to keep its trust cache (the container is read-only)" has "$SB/calls" "TUF_ROOT=/tmp/tuf"
 check "order: verify before pull" before "$SB/calls" 'cosign verify' 'docker pull'
+check "the build provenance of the signed digest is checked" has "$SB/calls" "cosign verify-attestation ghcr.io/memr-io/memrd@sha256:aaaa"
+check "...as SLSA provenance, signed by the same identity" has "$SB/calls" "verify-attestation .* --type slsaprovenance1 .* --certificate-identity https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v0.1.8 --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+check "...and the policy pins the predicate type" has "$SB/policies" 'predicateType: "https://slsa.dev/provenance/v1"'
+check "...the subject (the signed digest)" has "$SB/policies" "subject: \[{digest: sha256: \"aaaa"
+check "...and the workflow, repository and tag it was built from" has "$SB/policies" 'workflow: {  repository: "https://github.com/memr-io/memr"  path: *".github/workflows/release.yml"  ref: *"refs/tags/v0.1.8"'
+check "the policy file is removed afterwards" [ ! -e "$(head -n1 "$SB/policies")" ]
+check "order: provenance before pull" before "$SB/calls" 'cosign verify-attestation' 'docker pull'
 check "order: pull before backup" before "$SB/calls" 'docker pull' 'run --rm -T backup'
 check "order: backup before the schema step" before "$SB/calls" 'run --rm -T backup' 'run --rm -T --no-deps init'
 check "order: schema step before the swap" before "$SB/calls" 'run --rm -T --no-deps init' 'up -d --no-deps memr'
@@ -140,6 +167,14 @@ check "failed" [ "$(last result)" = failed ]
 check "the old version still runs" [ "$(running)" = 0.1.7 ]
 check "nothing was pulled, backed up or started" hasnt "$SB/calls" "docker pull"
 check "no pin was written" [ -z "$(pin)" ]
+
+echo "# the build provenance does not verify"
+mk; STUB_ATT_FAIL=1 run 0.1.8
+check "failed" [ "$(last result)" = failed ]
+check "it says it was the provenance" has "$SB/updates/last.json" "build provenance of ghcr.io/memr-io/memrd:0.1.8 could not be verified"
+check "nothing was pulled, backed up or started" hasnt "$SB/calls" "docker pull" && hasnt "$SB/calls" backup
+check "the old version still runs, no pin" [ "$(running)" = 0.1.7 ] && [ -z "$(pin)" ]
+check "the policy file is removed afterwards" [ ! -e "$(head -n1 "$SB/policies")" ]
 
 echo "# a signature for another image"
 mk; STUB_REF=ghcr.io/evil/memrd run 0.1.8
@@ -207,6 +242,38 @@ mk; STUB_BAD="0.1.8 0.1.7" run 0.1.8
 check "failed, and says so" [ "$(last result)" = failed ]
 check "the message tells what to look at" has "$SB/updates/last.json" "docker compose logs memr"
 
+old_dumps() { # old_dumps <n>: n dumps from earlier days, oldest first
+  i=1
+  while [ "$i" -le "$1" ]; do touch -t "2026010${i}1200" "$SB/backups/memr-2026010$i-120000.dump"; i=$((i + 1)); done
+}
+dumps() { ls "$SB/backups" | grep -c '\.dump$'; }
+
+echo "# old backups are pruned after a successful upgrade"
+mk; old_dumps 7; run 0.1.8
+check "done" [ "$(last result)" = done ]
+check "five are kept by default" [ "$(dumps)" = 5 ]
+check "the one just taken is kept" [ -n "$(ls "$SB/backups" | grep '^memr-new-')" ]
+check "the oldest went, the newest old ones stay" [ ! -e "$SB/backups/memr-20260101-120000.dump" ] && [ -e "$SB/backups/memr-20260107-120000.dump" ] && [ -e "$SB/backups/memr-20260104-120000.dump" ] && [ ! -e "$SB/backups/memr-20260103-120000.dump" ]
+check "pruning comes after the new version is healthy" before "$SB/calls" 'up -d --no-deps memr' 'entrypoint sh backup'
+mk; old_dumps 4; KEEP=2 run 0.1.8
+check "MEMR_BACKUP_KEEP=2 keeps two" [ "$(dumps)" = 2 ] && [ -e "$SB/backups/memr-20260104-120000.dump" ]
+mk; old_dumps 4; KEEP=1 run 0.1.8
+check "MEMR_BACKUP_KEEP=1 keeps only the one just taken" [ "$(dumps)" = 1 ] && [ -n "$(ls "$SB/backups" | grep '^memr-new-')" ]
+mk; old_dumps 3; touch -t 203001011200 "$SB/backups/memr-20300101-120000.dump"; KEEP=1 run 0.1.8
+check "a dump written since the backup began is never removed, even past the count" [ -n "$(ls "$SB/backups" | grep '^memr-new-')" ] && [ "$(dumps)" = 2 ]
+mk; old_dumps 7; KEEP=0 run 0.1.8
+check "MEMR_BACKUP_KEEP=0 keeps them all" [ "$(dumps)" = 8 ] && hasnt "$SB/calls" "entrypoint sh backup"
+mk; old_dumps 7; KEEP=lots run 0.1.8
+check "a value that is not a number keeps the default five" [ "$(dumps)" = 5 ]
+mk; touch "$SB/backups/notes.txt"; old_dumps 7; KEEP=1 run 0.1.8
+check "only memr-*.dump files are touched" [ -e "$SB/backups/notes.txt" ]
+mk; old_dumps 7; STUB_PRUNE_FAIL=1 run 0.1.8
+check "a pruning failure does not fail the upgrade" [ "$(last result)" = done ] && has "$SB/out" "could not prune"
+mk; old_dumps 7; STUB_BAD=0.1.8 run 0.1.8
+check "nothing is pruned after a rollback" [ "$(last result)" = rolled_back ] && [ "$(dumps)" = 8 ]
+mk; old_dumps 7; STUB_INIT_FAIL=1 run 0.1.8
+check "nothing is pruned after a failure" [ "$(dumps)" = 8 ]
+
 echo "# Docker is not reachable"
 mk; STUB_NO_DOCKER=1 run 0.1.8
 check "the request is answered with a failure" [ "$(last result)" = failed ]
@@ -239,6 +306,9 @@ check "a helper from the new updater image replaces the updater" has "$SB/calls"
 check "the helper has the updater's mounts and no more rights" has "$SB/calls" "--volumes-from .*--cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true"
 check "the helper gives compose the host's project path, not its own" has "$SB/calls" " /srv/memr $SB/project compose.yaml"
 check "the helper starts after the database is done" before "$SB/calls" 'up -d --no-deps db' 'docker run -d'
+check "old backups are pruned before the hand-over (the helper replaces this container)" before "$SB/calls" 'entrypoint sh backup' 'docker run -d'
+check "and only once" count "$SB/calls" 'entrypoint sh backup' 1
+check "the database and updater images' provenance is checked too" has "$SB/calls" "verify-attestation ghcr.io/memr-io/memr-postgres@" && has "$SB/calls" "verify-attestation ghcr.io/memr-io/memr-updater@"
 check "while the helper replaces it the updater says upgrading, not idle" [ "$(state)" = upgrading ]
 check "status.json names the database version" has "$SB/updates/status.json" '"db":"0.1.8"'
 
@@ -251,6 +321,10 @@ check "the schema step is not run again" hasnt "$SB/calls" "init"
 check "the service image is not fetched again" hasnt "$SB/calls" "cosign verify ghcr.io/memr-io/memrd"
 check "still backed up first" before "$SB/calls" 'run --rm -T backup' 'up -d --no-deps db'
 check "the updater hands over" has "$SB/calls" "docker run -d"
+
+echo "# the database image's provenance does not verify"
+full; UPV=0.1.7 STUB_ATT_FAIL=1 run 0.1.8
+check "failed, nothing changed" [ "$(last result)" = failed ] && [ "$(running)" = 0.1.7 ] && [ "$(dbv)" = 0.1.7 ] && hasnt "$SB/calls" backup
 
 echo "# a request for the running version when nothing is behind"
 full; echo 0.1.8 > "$SB/running"; echo 0.1.8 > "$SB/dbrunning"; UPV=0.1.8 run 0.1.8
