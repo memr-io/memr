@@ -1,5 +1,5 @@
 // The real app against a real memrd (no sign-in mode) on a real database: what the fixture-backed tests cannot say, that the Rust /api answers
-// the way the app expects. Needs a database and the memrd binary, so it is skipped unless both are named:
+// the way the app expects. Needs a database and the memrd binary: it is skipped unless the database is named, and fails if memrd is not built:
 //   MEMR_TEST_PG       admin connection string (as db/test.sh sets it), used once for `memrd init`
 //   MEMR_TEST_PG_APP   the service's own role, used to serve
 //   MEMRD_BIN          path to memrd (default ../target/debug/memrd)
@@ -19,7 +19,7 @@ import { runScenarios } from "./scenarios.mjs";
 
 const ADMIN = process.env.MEMR_TEST_PG, APP = process.env.MEMR_TEST_PG_APP;
 const BIN = process.env.MEMRD_BIN ?? new URL("../../target/debug/memrd", import.meta.url).pathname;
-const skip = !ADMIN || !APP || !existsSync(BIN) ? "needs MEMR_TEST_PG, MEMR_TEST_PG_APP and a built memrd" : false;
+const skip = !ADMIN || !APP ? "needs MEMR_TEST_PG and MEMR_TEST_PG_APP" : false;
 
 
 // A stand-in for memr.io's activation endpoints: it approves any code at once and signs a license (for the key it was
@@ -55,6 +55,8 @@ const contexts = [];
 // Started once, by whichever `before` asks first (node:test may run this file's hooks and the scenarios' at the same time).
 let started = null;
 const start = () => (started ??= (async () => {
+  // A missing binary is a failure, not a skip: a skip reads as a pass in a summary, and once hid that these tests never ran in CI.
+  assert.ok(existsSync(BIN), `no memrd at ${BIN} (cargo build -p memrd, or set MEMRD_BIN)`);
   const home = mkdtempSync(join(tmpdir(), "memrd-e2e-"));
   const dist = mkdtempSync(join(tmpdir(), "memr-ui-e2e-"));
   execFileSync("node", ["build.mjs", `--out=${dist}`], { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" });

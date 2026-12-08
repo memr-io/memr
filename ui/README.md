@@ -25,6 +25,8 @@ npm run build        # type-check, then bundle the self-hosted app into dist/ (m
 npm run watch
 npm test             # unit tests
 npm run test:e2e     # browser tests (Chrome through playwright-core; set CHROME_PATH to use another binary), against a fixture-backed client
+../db/test.sh        # Rust tests, then e2e/memrd.test.mjs: the built app against a real memrd and a fresh database
+                     # (MEMR_DB_CONTAINER=name MEMR_DB_PORT=port to run beside another copy)
 ```
 
 `harness/` holds the fixture-backed client the browser tests use (latency, hung and failing requests, a fake live update) and a graph renderer for
