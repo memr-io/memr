@@ -2,7 +2,7 @@
 // spaces and members, connected apps, your data, plan and billing) through `Extensions.settingsTabs`. Every write goes through
 // `api`; the service enforces who may do what, and its message is shown as is.
 import {
-  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, type UpdatesView,
+  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps, type UpdatesView, type UpgradeStage,
 } from "./about.js";
 import { api, ApiError } from "./api.js";
 import { describeImport, exportAll, exportFileName, importAll, readExport, saveFile } from "./export.js";
@@ -251,6 +251,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       <h3>Updates</h3>
       <p class="upd-headline" role="status">Looking…</p>
       <p class="upd-detail hint"></p>
+      <div class="upd-progress" hidden><div class="upd-bar" aria-hidden="true"><span></span></div><ol class="upd-steps"></ol></div>
       <p class="upd-problem ns-error" hidden></p>
       <p><button type="button" class="upd-check">Check now</button> <button type="button" class="upd-now" hidden>Upgrade now</button></p>
       <label class="toggle"><input type="checkbox" class="upd-auto"> Upgrade automatically</label>
@@ -273,8 +274,22 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");
     const autoBox = q<HTMLInputElement>(".upd-auto"), autoHint = q(".upd-auto-hint");
     const manual = q(".upd-manual"), why = q(".upd-why");
+    const progress = q(".upd-progress"), steps = q("ol.upd-steps");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let before: string | null = null;
+
+    // the animation while an upgrade runs: a moving bar and the steps, ticked off as the page sees them happen
+    const showStage = (stage: UpgradeStage | null) => {
+      progress.hidden = !stage;
+      if (!stage) return;
+      progress.dataset.stage = stage;
+      steps.replaceChildren(...upgradeSteps(stage).map((s) => {
+        const li = document.createElement("li");
+        li.className = `upd-step ${s.state}`;
+        li.textContent = s.label;
+        return li;
+      }));
+    };
 
     const paint = (v: UpdatesView) => {
       const d = describeUpdates(v, Math.floor(Date.now() / 1000));
@@ -291,15 +306,21 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       why.textContent = d.noUpdater;
       // while an upgrade runs, follow it: the service restarts, so the page loads again once it is back on the new version
       clearTimeout(timer);
+      showStage(d.busy ? "installing" : null);
       if (d.busy) timer = setTimeout(follow, 3000);
     };
     async function follow() {
       if (!pane.isConnected) return;
       try {
         const v = await updatesView();
-        if (before !== null && v.current !== before) { location.reload(); return; }
+        if (before !== null && v.current !== before) {
+          headline.textContent = `Upgraded to ${v.current}.`;
+          showStage("reloading");
+          setTimeout(() => location.reload(), 1200); // long enough to see the last step ticked
+          return;
+        }
         paint(v);
-      } catch { headline.textContent = "Restarting…"; timer = setTimeout(follow, 3000); }
+      } catch { headline.textContent = "Restarting…"; showStage("restarting"); timer = setTimeout(follow, 3000); }
     }
     const act = async (btn: HTMLButtonElement, run: () => Promise<UpdatesView>) => {
       btn.disabled = true; problem.hidden = true;
@@ -308,7 +329,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       finally { btn.disabled = false; }
     };
     checkBtn.addEventListener("click", () => { headline.textContent = "Checking…"; void act(checkBtn, checkNow); });
-    nowBtn.addEventListener("click", () => void act(nowBtn, upgradeNow));
+    nowBtn.addEventListener("click", () => { showStage("installing"); void act(nowBtn, upgradeNow); });
     autoBox.addEventListener("change", async () => {
       const on = autoBox.checked; autoBox.disabled = true; problem.hidden = true;
       try { paint(await setAutoUpgrade(on)); }
