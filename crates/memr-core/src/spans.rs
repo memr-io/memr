@@ -66,15 +66,14 @@ pub fn normalize_spans(input: &Value, out: &mut Vec<String>) -> NormalizedSpans 
                 "spans[{i}]: only the last span can be open; give an end"
             ));
         }
-        if i > 0 {
-            if let Some(pe) = &list[i - 1].end {
-                if bounds(&s.start).1 < bounds(pe).0 {
-                    problems.push(format!(
-                        "spans[{i}] {} starts before the span before it ends ({pe})",
-                        s.start
-                    ));
-                }
-            }
+        if i > 0
+            && let Some(pe) = &list[i - 1].end
+            && bounds(&s.start).1 < bounds(pe).0
+        {
+            problems.push(format!(
+                "spans[{i}] {} starts before the span before it ends ({pe})",
+                s.start
+            ));
         }
     }
     if !problems.is_empty() {
@@ -185,21 +184,21 @@ pub fn effective_spans(rows: &[SpanRow]) -> HashMap<String, Span> {
         }
         for &c in kids.get(r.id.as_str()).into_iter().flatten() {
             let k = walk(c, rows, kids, out, seen);
-            if let Some(ks) = some(&k.start) {
-                if some(&span.start).is_none_or(|ss| bounds(ks).0 < bounds(ss).0) {
-                    span.start = k.start.clone();
-                }
+            if let Some(ks) = some(&k.start)
+                && some(&span.start).is_none_or(|ss| bounds(ks).0 < bounds(ss).0)
+            {
+                span.start = k.start.clone();
             }
             if k.ongoing {
                 span.ongoing = true;
                 span.end = None;
             } else {
                 let k_end = some(&k.end).or(some(&k.start));
-                if let Some(ke) = k_end {
-                    if !span.ongoing && some(&span.end).is_none_or(|se| bounds(ke).1 > bounds(se).1)
-                    {
-                        span.end = Some(ke.to_string());
-                    }
+                if let Some(ke) = k_end
+                    && !span.ongoing
+                    && some(&span.end).is_none_or(|se| bounds(ke).1 > bounds(se).1)
+                {
+                    span.end = Some(ke.to_string());
                 }
             }
         }

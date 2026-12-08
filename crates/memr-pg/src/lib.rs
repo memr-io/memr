@@ -348,7 +348,7 @@ impl Pg {
 
     /// Run a statement as the connection's own role; returns the rows it changed.
     pub async fn exec_service(&mut self, sql: &str, params: &[&dyn Arg]) -> Result<u64> {
-        Ok(self.client.u_exec(sql, params).await?)
+        self.client.u_exec(sql, params).await
     }
 
     // --- export and import ---------------------------------------------------------------------------------------

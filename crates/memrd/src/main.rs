@@ -236,6 +236,7 @@ async fn connect(cli: &Cli) -> Result<(Pg, uuid::Uuid, uuid::Uuid)> {
     Ok((pg, user, ns))
 }
 
+#[expect(clippy::too_many_lines, reason = "not split yet")]
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();

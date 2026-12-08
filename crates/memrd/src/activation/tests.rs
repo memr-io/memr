@@ -29,8 +29,11 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
+/// The (path, body) of each request the stub saw.
+type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
 /// A one-thread stub of memr.io: answers each request from `answers` (path -> JSON), records the bodies.
-fn stub(answers: Vec<(&'static str, u16, String)>) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+fn stub(answers: Vec<(&'static str, u16, String)>) -> (String, Seen) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));

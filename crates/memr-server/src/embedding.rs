@@ -59,6 +59,7 @@ pub async fn run_worker(url: String, embedder: Arc<dyn Embeds>) {
 }
 
 /// One batch. Returns how many entries it stored.
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn step(db: &Db, embedder: &Arc<dyn Embeds>, queued: &mut bool) -> Result<usize, String> {
     // Entries written before the model was ready (or before this worker existed) have no job: queue them once per start.
     if !*queued {

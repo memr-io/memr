@@ -213,6 +213,7 @@ fn claim_email(claims: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn whoami(cx: &mut Ctx<'_>) -> Result<Value, String> {
     let user = cx.user;
     let mut namespaces = cx.pg.my_namespaces(user).await.map_err(err)?;
@@ -437,6 +438,7 @@ fn collect_ids(v: &Value, depth: usize, is_get: bool, out: &mut Vec<String>) {
     }
 }
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, String> {
     // The call acts in the namespace it names (the guides handle theirs); a non-member gets "not found".
     if let Some(x) = s(a, "namespace")

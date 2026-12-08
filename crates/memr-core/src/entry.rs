@@ -105,6 +105,11 @@ impl Checked {
     }
 }
 
+/// The parts of an entry's text, as one string to check.
+fn join_words(parts: &[&str]) -> String {
+    parts.join(" ")
+}
+
 /// Source given to a note that has none (hosted: `fromWho`).
 pub const DEFAULT_NOTE_SOURCE: &str = "from-assistant";
 
@@ -114,75 +119,84 @@ impl NewEntry {
     }
 
     pub fn validate(&self) -> Result<Checked, ValidationError> {
-        if let Some(i) = self.importance {
-            if !(1..=10).contains(&i) {
-                return Err(ValidationError::one(format!(
-                    "importance must be 1 to 10, got {i}"
-                )));
-            }
+        if let Some(i) = self.importance
+            && !(1..=10).contains(&i)
+        {
+            return Err(ValidationError::one(format!(
+                "importance must be 1 to 10, got {i}"
+            )));
         }
-        let join = |parts: &[&str]| parts.join(" ");
-        if !self.is_event() {
-            if !NOTE_KINDS.contains(&self.kind.as_str()) {
-                return Err(ValidationError::one(format!(
-                    "kind {:?} is not event or one of {}",
-                    self.kind,
-                    NOTE_KINDS.join(", ")
-                )));
-            }
-            if self.title.trim().is_empty() {
-                return Err(ValidationError::one("name is required"));
-            }
-            let source = self
-                .source
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(DEFAULT_NOTE_SOURCE)
-                .to_string();
-            let problems = common_problems(
-                Some(self.sensitive),
-                None,
-                &join(&[
-                    &self.title,
-                    &self.body,
-                    self.source.as_deref().unwrap_or(""),
-                ]),
-            );
-            if !problems.is_empty() {
-                return Err(ValidationError(problems));
-            }
-            let confidence = self
-                .confidence
-                .clone()
-                .unwrap_or_else(|| "confirmed".into());
-            if !CONFIDENCES.contains(&confidence.as_str()) {
-                return Err(ValidationError::one(format!(
-                    "confidence must be one of {}",
-                    CONFIDENCES.join(", ")
-                )));
-            }
-            return Ok(Checked {
-                kind: Kind::Note,
-                type_: self.kind.clone(),
-                dates: NormalizedDates {
-                    start: None,
-                    start_precision: None,
-                    end: None,
-                    end_precision: None,
-                    ongoing: false,
-                    sort_start: None,
-                    sort_end: None,
-                },
-                status: DateStatus::NeedsDate,
-                id_base: format!("{}:{}", self.kind, slug(self.title.trim())),
-                importance: self.importance.unwrap_or(6),
-                confidence,
-                source,
-                unique_by_name: LINKABLE_KINDS.contains(&self.kind.as_str()),
-            });
+        if self.is_event() {
+            self.validate_event()
+        } else {
+            self.validate_note()
         }
-        // An event.
+    }
+
+    /// The rules for a note: a known kind, a name, clean text and a known confidence.
+    fn validate_note(&self) -> Result<Checked, ValidationError> {
+        if !NOTE_KINDS.contains(&self.kind.as_str()) {
+            return Err(ValidationError::one(format!(
+                "kind {:?} is not event or one of {}",
+                self.kind,
+                NOTE_KINDS.join(", ")
+            )));
+        }
+        if self.title.trim().is_empty() {
+            return Err(ValidationError::one("name is required"));
+        }
+        let source = self
+            .source
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_NOTE_SOURCE)
+            .to_string();
+        let problems = common_problems(
+            Some(self.sensitive),
+            None,
+            &join_words(&[
+                &self.title,
+                &self.body,
+                self.source.as_deref().unwrap_or(""),
+            ]),
+        );
+        if !problems.is_empty() {
+            return Err(ValidationError(problems));
+        }
+        let confidence = self
+            .confidence
+            .clone()
+            .unwrap_or_else(|| "confirmed".into());
+        if !CONFIDENCES.contains(&confidence.as_str()) {
+            return Err(ValidationError::one(format!(
+                "confidence must be one of {}",
+                CONFIDENCES.join(", ")
+            )));
+        }
+        Ok(Checked {
+            kind: Kind::Note,
+            type_: self.kind.clone(),
+            dates: NormalizedDates {
+                start: None,
+                start_precision: None,
+                end: None,
+                end_precision: None,
+                ongoing: false,
+                sort_start: None,
+                sort_end: None,
+            },
+            status: DateStatus::NeedsDate,
+            id_base: format!("{}:{}", self.kind, slug(self.title.trim())),
+            importance: self.importance.unwrap_or(6),
+            confidence,
+            source,
+            unique_by_name: LINKABLE_KINDS.contains(&self.kind.as_str()),
+        })
+    }
+
+    /// The rules for an event: title, lane, source and confidence, clean text and valid dates.
+    fn validate_event(&self) -> Result<Checked, ValidationError> {
         let lane = self.lane.as_deref().unwrap_or("");
         if self.title.is_empty() || lane.is_empty() {
             return Err(ValidationError::one(
@@ -198,7 +212,7 @@ impl NewEntry {
         let mut problems = common_problems(
             Some(self.sensitive),
             None,
-            &join(&[&self.title, &self.summary, &self.body, source]),
+            &join_words(&[&self.title, &self.summary, &self.body, source]),
         );
         if !CONFIDENCES.contains(&self.confidence.as_deref().unwrap_or("")) {
             problems.push(format!(
