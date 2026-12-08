@@ -10,3 +10,8 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Keep functions small enough to read: thresholds in clippy.toml. CI runs clippy with -D warnings.
+[workspace.lints.clippy]
+cognitive_complexity = "warn"
+too_many_lines = "warn"

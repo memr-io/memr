@@ -275,10 +275,11 @@ async fn write_event(
         );
     }
     copy_event_fields(&mut row, e, cur);
-    if let Some(c) = cur {
-        if row.get("parent_id") == Some(&c["id"]) && !c["id"].is_null() {
-            problems.push("an event can't be its own parent".into());
-        }
+    if let Some(c) = cur
+        && row.get("parent_id") == Some(&c["id"])
+        && !c["id"].is_null()
+    {
+        problems.push("an event can't be its own parent".into());
     }
     set_event_dates(&mut row, e, cur, &mut problems);
     let text = ["title", "summary", "body", "source"]
@@ -598,6 +599,7 @@ fn note_data(c: &Map<String, Value>, cur: &Value) -> Map<String, Value> {
     data
 }
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn edit_entity(
     St(s): St<State>,
     h: HeaderMap,

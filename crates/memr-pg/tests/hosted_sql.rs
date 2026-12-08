@@ -311,7 +311,7 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
             1,
             false,
             false,
-            &[id.clone()],
+            std::slice::from_ref(&id),
         )
         .await
         .unwrap();

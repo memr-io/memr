@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (edition 2024 needs 1.85 or newer)
-        run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: actions/cache@v6
         with:
           path: |
@@ -56,6 +56,8 @@ jobs:
           restore-keys: memr-${{ runner.os }}-
       - name: Formatting
         run: cargo fmt --check
+      - name: Lints (function size and complexity limits in clippy.toml)
+        run: cargo clippy --all-targets -- -D warnings
       - name: Updater script (against stand-ins for docker and cosign)
         run: sh updater/test.sh
       - uses: actions/setup-node@v6

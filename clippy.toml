@@ -1,0 +1,3 @@
+# Enforced through [workspace.lints.clippy] in Cargo.toml.
+cognitive-complexity-threshold = 12
+too-many-lines-threshold = 80

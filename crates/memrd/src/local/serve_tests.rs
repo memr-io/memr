@@ -1,3 +1,6 @@
+// Tests read best as one story each, so they may be long.
+#![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+
 use super::*;
 use async_trait::async_trait;
 use axum::body::Body;
@@ -37,7 +40,7 @@ async fn tool(app: &axum::Router, name: &str, args: Value) -> Value {
     serde_json::from_str(
         v["result"]["content"][0]["text"]
             .as_str()
-            .expect(&v.to_string()),
+            .unwrap_or_else(|| panic!("{}", v.to_string())),
     )
     .unwrap()
 }

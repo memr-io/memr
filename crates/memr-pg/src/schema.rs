@@ -77,27 +77,51 @@ pub(crate) async fn migrate(c: &mut Client) -> Result<Vec<String>> {
     // One migrator at a time; held for the session, released below (or when the connection ends).
     c.execute("select pg_advisory_lock(7734002)", &[]).await?;
 
-    let have: HashSet<String> = c
-        .query("select name from selfhost.schema_applied", &[])
-        .await?
-        .iter()
-        .map(|r| r.get(0))
-        .collect();
+    let have = recorded_migrations(c).await?;
     let present: bool = c
         .query_one("select to_regclass('public.entry') is not null", &[])
         .await?
         .get(0);
-    let all = std::iter::once(("prelude", PRELUDE)).chain(MIGRATIONS.iter().copied());
 
     // A database prepared by db/apply.sh already has the schema but no record of it: take it as current.
     let adopt = have.is_empty() && present;
-    // An install from before the baseline has every old migration recorded: its schema is the baseline's, so the baseline is
-    // recorded without running. A database in between (some of them) would lose changes silently: refuse.
-    let legacy = LEGACY.iter().filter(|n| have.contains(**n)).count();
-    if present && !adopt && !have.contains("baseline") && legacy != LEGACY.len() {
+    if present && !adopt && is_between_legacy_and_baseline(&have) {
         c.execute("select pg_advisory_unlock(7734002)", &[]).await?;
         return Err(crate::PgError::Internal("this database is from before the baseline schema but is not at its last old migration: run memrd 0.1.4 against it first".into()));
     }
+    let applied = apply_pending(c, &have, adopt, present).await?;
+    let tx = c.transaction().await?;
+    tx.batch_execute(GUARDS).await?;
+    tx.commit().await?;
+    c.execute("select pg_advisory_unlock(7734002)", &[]).await?;
+    Ok(applied)
+}
+
+/// The names of the migrations this database has recorded as done.
+async fn recorded_migrations(c: &mut Client) -> Result<HashSet<String>> {
+    Ok(c.query("select name from selfhost.schema_applied", &[])
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
+}
+
+/// An install from before the baseline has every old migration recorded: its schema is the baseline's, so the baseline is
+/// recorded without running. A database in between (some of them) would lose changes silently, so it is refused.
+fn is_between_legacy_and_baseline(have: &HashSet<String>) -> bool {
+    let legacy = LEGACY.iter().filter(|n| have.contains(**n)).count();
+    !have.contains("baseline") && legacy != LEGACY.len()
+}
+
+/// Run and record each migration not yet recorded, one transaction each; an adopted schema (or a baseline over a present
+/// schema) is recorded without running. Returns the names that ran.
+async fn apply_pending(
+    c: &mut Client,
+    have: &HashSet<String>,
+    adopt: bool,
+    present: bool,
+) -> Result<Vec<String>> {
+    let all = std::iter::once(("prelude", PRELUDE)).chain(MIGRATIONS.iter().copied());
     let mut applied = Vec::new();
     for (name, sql) in all {
         if have.contains(name) {
@@ -116,9 +140,5 @@ pub(crate) async fn migrate(c: &mut Client) -> Result<Vec<String>> {
         .await?;
         tx.commit().await?;
     }
-    let tx = c.transaction().await?;
-    tx.batch_execute(GUARDS).await?;
-    tx.commit().await?;
-    c.execute("select pg_advisory_unlock(7734002)", &[]).await?;
     Ok(applied)
 }

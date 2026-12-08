@@ -371,10 +371,11 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
                 .collect();
             for l in &links {
                 let (f, t) = (text(&l["from_id"]), text(&l["to_id"]));
-                if ids.iter().any(|i| i == f) && !org_of.contains_key(f) {
-                    if let Some(n) = name.get(t) {
-                        org_of.insert(f.into(), json!({"id": t, "name": n}));
-                    }
+                if ids.iter().any(|i| i == f)
+                    && !org_of.contains_key(f)
+                    && let Some(n) = name.get(t)
+                {
+                    org_of.insert(f.into(), json!({"id": t, "name": n}));
                 }
             }
         }
@@ -493,6 +494,7 @@ async fn entity(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
 }
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 pub(crate) async fn entity_detail(
     pg: &mut Pg,
     u: Uuid,

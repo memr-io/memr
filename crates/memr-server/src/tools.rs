@@ -536,6 +536,7 @@ impl Ctx<'_> {
 
 // -- the tools ------------------------------------------------------------------------------------------------------------
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
     Some(match name {
         "get" => get(cx, a).await,
@@ -574,6 +575,7 @@ async fn get(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
 }
 
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     // A task inside an event is due with the event and reads as expired once it has passed.
     let mut eff = json!({});
@@ -590,17 +592,17 @@ async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
                 None,
             )
             .await?;
-        if let Some(row) = sibs.iter().find(|x| txt(&x["id"]) == id) {
-            if row["parent"]["kind"] == "event" {
-                eff["status"] = row["status"].clone();
-                if truthy(&row["due"]) {
-                    eff["due"] = row["due"].clone();
-                }
+        if let Some(row) = sibs.iter().find(|x| txt(&x["id"]) == id)
+            && row["parent"]["kind"] == "event"
+        {
+            eff["status"] = row["status"].clone();
+            if truthy(&row["due"]) {
+                eff["due"] = row["due"].clone();
             }
         }
     }
     let events: Vec<Value> = cx.events_for(id).await?.iter().map(brief).collect();
-    let mut out = merge(to_note(&r), eff);
+    let mut out = merge(to_note(r), eff);
     out["events"] = json!(events);
     if r["type"] == "todo" {
         out = merge(out, cx.todo_links(id).await?);
@@ -652,7 +654,7 @@ async fn get_event(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
         .unwrap_or_else(
             || json!({"start": r["start_date"], "end": r["end_date"], "ongoing": r["ongoing"]}),
         );
-    let mut out = to_event(&r);
+    let mut out = to_event(r);
     out["links"] = json!(
         links
             .iter()
@@ -937,6 +939,7 @@ async fn search_text(
 }
 
 /// The no-argument search: lanes, the overall span, life chapters and counts.
+#[expect(clippy::too_many_lines, reason = "not split yet")]
 async fn overview(cx: &mut Ctx<'_>) -> R {
     let all = cx.live_events().await?;
     let mut counts: Vec<(String, i64)> = vec![];
@@ -1201,9 +1204,9 @@ async fn list_projects(cx: &mut Ctx<'_>, pages: &str) -> R {
             .is_empty();
         projects.push(json!({"id": p["id"], "name": p["title"], "open_todos": open.iter().filter(|t| t["parent"]["id"] == p["id"]).count(), "has_rules": has_rules}));
     }
-    return Ok(
+    Ok(
         json!({"projects": projects, "next": "Call open_project with one of these ids to see its rules, to-dos, log and decisions."}),
-    );
+    )
 }
 
 enum Found {
@@ -1246,6 +1249,7 @@ async fn find_project(cx: &mut Ctx<'_>, pages: &str, project: &str) -> Result<Fo
     Ok(Found::One(proj.unwrap()))
 }
 
+#[expect(clippy::too_many_lines, reason = "not split yet")]
 async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     if !cx.plan_allows("project").await? {
         return Err(NOT_ON_PLAN.into());
@@ -1386,81 +1390,116 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
     let limit = n(a, "limit").unwrap_or(15) as usize;
     let assignee = s(a, "assignee");
     let today = cx.today().await?;
-    let horizon = txt(&cx
-        .q(
-            "select to_jsonb(to_char(((now() at time zone 'utc')::date + $1::int), 'YYYY-MM-DD'))",
-            &[&(days as i32)],
-        )
-        .await?[0])
-    .to_string();
-    let open = cx
-        .notes_of(
-            "todo",
-            Some(vec!["open".into()]),
-            None,
-            assignee,
-            false,
-            false,
-            100,
-            None,
-        )
-        .await?;
-    let expired = cx
-        .notes_of(
-            "todo",
-            Some(vec!["expired".into()]),
-            None,
-            assignee,
-            false,
-            false,
-            100,
-            None,
-        )
-        .await?;
-    let taken = cx
-        .notes_of(
-            "todo",
-            Some(vec!["in_progress".into()]),
-            None,
-            assignee,
-            false,
-            false,
-            100,
-            None,
-        )
-        .await?;
-    let first =
-        |rows: &[&Value]| -> Vec<Value> { rows.iter().take(limit).map(|r| task_row(r)).collect() };
-    let due = |r: &Value| {
-        r["due"]
-            .as_str()
-            .filter(|d| !d.is_empty())
-            .map(String::from)
-    };
+    let horizon = cx.date_in_days(days).await?;
+    let open = cx.todos_with_status("open", assignee).await?;
+    let expired = cx.todos_with_status("expired", assignee).await?;
+    let taken = cx.todos_with_status("in_progress", assignee).await?;
     let overdue: Vec<&Value> = open
         .iter()
-        .filter(|r| due(r).is_some_and(|d| bounds(&d).1 < today))
+        .filter(|r| due_of(r).is_some_and(|d| bounds(&d).1 < today))
         .collect();
     let soon: Vec<&Value> = open
         .iter()
-        .filter(|r| due(r).is_some_and(|d| bounds(&d).1 >= today && bounds(&d).0 <= horizon))
+        .filter(|r| due_of(r).is_some_and(|d| bounds(&d).1 >= today && bounds(&d).0 <= horizon))
         .collect();
     let ready: Vec<&Value> = open
         .iter()
         .filter(|r| !r["blocked_by"].as_array().is_some_and(|x| !x.is_empty()))
         .collect();
-    let by_event = |rows: &[Value]| -> Vec<Value> {
-        let mut groups: Vec<Value> = vec![];
-        for r in rows.iter().filter(|x| x["parent"]["kind"] == "event") {
-            let pid = &r["parent"]["id"];
-            match groups.iter_mut().find(|g| g["event"]["id"] == *pid) {
-                Some(g) => g["tasks"].as_array_mut().unwrap().push(task_row(r)),
-                None => groups.push(json!({"event": r["parent"], "tasks": [task_row(r)]})),
+    let mut out = json!({"today": today});
+    if !overdue.is_empty() {
+        out["overdue"] = json!(first_tasks(&overdue, limit));
+    }
+    if !taken.is_empty() {
+        out["in_progress"] = json!(in_progress_rows(&taken, limit));
+    }
+    out["due_soon"] = json!(first_tasks(&soon, limit));
+    out["ready_now"] = json!(first_tasks(&ready, limit));
+    out["coming_up"] = json!(coming_up(&open, limit));
+    out["needs_cleanup"] = needs_cleanup(&expired);
+    out["totals"] = json!({"open": open.len(), "in_progress": taken.len(), "ready": ready.len(), "expired": expired.len()});
+    if open.len() >= 100 {
+        out["note"] = json!("Showing the first 100 open to-dos; narrow with assignee.");
+    }
+    Ok(out)
+}
+
+impl Ctx<'_> {
+    /// Up to 100 to-dos in one status, as `list_notes` gives them.
+    async fn todos_with_status(
+        &mut self,
+        status: &str,
+        assignee: Option<&str>,
+    ) -> Result<Vec<Value>, String> {
+        self.notes_of(
+            "todo",
+            Some(vec![status.into()]),
+            None,
+            assignee,
+            false,
+            false,
+            100,
+            None,
+        )
+        .await
+    }
+
+    /// The UTC date `days` from today, as YYYY-MM-DD.
+    async fn date_in_days(&mut self, days: i64) -> Result<String, String> {
+        Ok(txt(&self
+            .q(
+                "select to_jsonb(to_char(((now() at time zone 'utc')::date + $1::int), 'YYYY-MM-DD'))",
+                &[&(days as i32)],
+            )
+            .await?[0])
+        .to_string())
+    }
+}
+
+/// A to-do's due date, when it has one.
+fn due_of(r: &Value) -> Option<String> {
+    r["due"]
+        .as_str()
+        .filter(|d| !d.is_empty())
+        .map(String::from)
+}
+
+/// The first `limit` tasks, shown as task rows.
+fn first_tasks(rows: &[&Value], limit: usize) -> Vec<Value> {
+    rows.iter().take(limit).map(|r| task_row(r)).collect()
+}
+
+/// The first `limit` claimed tasks, marked stale when their claim is.
+fn in_progress_rows(taken: &[Value], limit: usize) -> Vec<Value> {
+    taken
+        .iter()
+        .take(limit)
+        .map(|r| {
+            let mut o = task_row(r);
+            if r["claimed"]["stale"] == true {
+                o["stale"] = json!(true);
             }
+            o
+        })
+        .collect()
+}
+
+/// Tasks under an event, grouped by that event in the order the events first appear.
+fn by_event(rows: &[Value]) -> Vec<Value> {
+    let mut groups: Vec<Value> = vec![];
+    for r in rows.iter().filter(|x| x["parent"]["kind"] == "event") {
+        let pid = &r["parent"]["id"];
+        match groups.iter_mut().find(|g| g["event"]["id"] == *pid) {
+            Some(g) => g["tasks"].as_array_mut().unwrap().push(task_row(r)),
+            None => groups.push(json!({"event": r["parent"], "tasks": [task_row(r)]})),
         }
-        groups
-    };
-    let mut coming = by_event(&open);
+    }
+    groups
+}
+
+/// Open tasks grouped by event, earliest event first (undated last), at most `limit` events.
+fn coming_up(open: &[Value], limit: usize) -> Vec<Value> {
+    let mut coming = by_event(open);
     coming.sort_by(|x, y| {
         let (sx, sy) = (
             x["event"]["start"].as_str().unwrap_or("9999"),
@@ -1473,40 +1512,18 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         }
     });
     coming.truncate(limit);
-    let mut out = json!({"today": today});
-    if !overdue.is_empty() {
-        out["overdue"] = json!(first(&overdue));
-    }
-    if !taken.is_empty() {
-        out["in_progress"] = json!(
-            taken
-                .iter()
-                .take(limit)
-                .map(|r| {
-                    let mut o = task_row(r);
-                    if r["claimed"]["stale"] == true {
-                        o["stale"] = json!(true);
-                    }
-                    o
-                })
-                .collect::<Vec<_>>()
-        );
-    }
-    out["due_soon"] = json!(first(&soon));
-    out["ready_now"] = json!(first(&ready));
-    out["coming_up"] = json!(coming);
-    out["needs_cleanup"] = if expired.is_empty() {
+    coming
+}
+
+/// To-dos of past events that were never closed, grouped by event, with what to ask the person.
+fn needs_cleanup(expired: &[Value]) -> Value {
+    if expired.is_empty() {
         json!({"count": 0})
     } else {
         json!({"count": expired.len(),
             "for_the_person": "These tasks belong to events that have passed and were never marked done. They are kept, not deleted. Ask what to do with them: mark done, move the due date or the event, archive, or delete. Offer to go event by event.",
-            "events": by_event(&expired)})
-    };
-    out["totals"] = json!({"open": open.len(), "in_progress": taken.len(), "ready": ready.len(), "expired": expired.len()});
-    if open.len() >= 100 {
-        out["note"] = json!("Showing the first 100 open to-dos; narrow with assignee.");
+            "events": by_event(expired)})
     }
-    Ok(out)
 }
 
 // -- add and update -------------------------------------------------------------------------------------------------------
@@ -1560,15 +1577,15 @@ fn percent_decode(s: &str) -> String {
     let mut out: Vec<u8> = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3])
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3])
                 .ok()
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-            {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;
@@ -1845,6 +1862,7 @@ async fn add_entry(cx: &mut Ctx<'_>, a: &Value) -> R {
 }
 
 /// Everything but an event: a person, place, org, note, to-do and the rest.
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn add_note(cx: &mut Ctx<'_>, a: &Value) -> R {
     use memr_core::text::{common_problems, slug};
     let kind = s(a, "kind").unwrap_or("");
@@ -1859,13 +1877,13 @@ async fn add_note(cx: &mut Ctx<'_>, a: &Value) -> R {
             "only a to-do can be blocked by other to-dos".into(),
         ]));
     }
-    if kind == "todo" && !truthy(&a["due"]) {
-        if let Some(ask) = cx
+    if kind == "todo"
+        && !truthy(&a["due"])
+        && let Some(ask) = cx
             .needs_due_question(s(a, "parent_id").or(s(a, "project")), None)
             .await?
-        {
-            return Err(problems_err(vec![ask]));
-        }
+    {
+        return Err(problems_err(vec![ask]));
     }
     let problems = common_problems(
         Some(sensitive),
@@ -1922,6 +1940,7 @@ async fn add_note(cx: &mut Ctx<'_>, a: &Value) -> R {
     Ok(out)
 }
 
+#[expect(clippy::too_many_lines, reason = "not split yet")]
 async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
     use memr_core::date::{date_status, normalize_dates};
     use memr_core::spans::normalize_spans;
@@ -2012,7 +2031,6 @@ async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
 }
 
 pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
-    use memr_core::text::common_problems;
     let id = s(a, "id").unwrap_or("");
     let cur = cx
         .raw(id, false)
@@ -2020,32 +2038,12 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         .ok_or_else(|| format!("not found: entry {id}"))?;
     let c = a.get("changes").cloned().unwrap_or_else(|| json!({}));
     let is_note = cur["kind"] == "note";
-    check_fields_fit(&c, is_note)?;
-    if !is_note && !truthy(&a["source"]) {
-        return Err(problems_err(vec![
-            "source is required to update an event".into(),
-        ]));
-    }
     let blocked_by = str_list(&c, "blocked_by");
-    if blocked_by.as_ref().is_some_and(|v| !v.is_empty()) && cur["type"] != "todo" {
-        return Err(problems_err(vec![
-            "only a to-do can be blocked by other to-dos".into(),
-        ]));
-    }
+    check_update_fits(a, &c, &cur, blocked_by.as_deref())?;
 
     // Log, decision and result lines go to the project's notes; check they can before changing anything.
     let lines = project_lines(a, &c, &cur)?;
-    let project = if lines.is_empty() {
-        None
-    } else {
-        cx.chain_of(id)
-            .await?
-            .into_iter()
-            .find(|p| p["type"] == "project")
-    };
-    if !lines.is_empty() && project.is_none() {
-        return Err(problems_err(vec!["log, decision and result need a project: this entry is not in one (move it into a project first)".into()]));
-    }
+    let project = cx.project_for_lines(id, &lines).await?;
 
     let mut row = Ctx::saveable(&cur);
     let reason = s(a, "reason");
@@ -2054,7 +2052,78 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         let change = cx.save(&row, &json!([]), &[], reason).await?;
         return Ok(done(id, change, json!({})));
     }
-    if let Some(body) = new_detail(a, &c, &cur)? {
+    apply_shared_changes(a, &c, &cur, &mut row)?;
+    let problems = apply_kind_changes(cx, id, &cur, &c, &mut row).await?;
+    if !problems.is_empty() {
+        return Err(problems_err(problems));
+    }
+    // Only the roles given are replaced (save_entry leaves the others alone).
+    let (links, roles) = note_links(blocked_by);
+    let change = cx.save(&row, &links, &roles, reason).await?;
+    let logged = cx
+        .log_project_lines(project.as_ref(), &lines, &log_author(a), reason)
+        .await?;
+    let mut out = cx.done_with_links(id, change, json!({})).await?;
+    if !logged.is_empty() {
+        out["logged"] = json!(logged);
+    }
+    if is_note {
+        out = merge(out, cx.rules_echo(id).await?);
+    }
+    Ok(out)
+}
+
+/// Refuse an update that doesn't fit the entry: a field its kind lacks, an event change without a source, or
+/// blockers on something that isn't a to-do.
+fn check_update_fits(
+    a: &Value,
+    c: &Value,
+    cur: &Value,
+    blocked_by: Option<&[String]>,
+) -> Result<(), String> {
+    let is_note = cur["kind"] == "note";
+    check_fields_fit(c, is_note)?;
+    if !is_note && !truthy(&a["source"]) {
+        return Err(problems_err(vec![
+            "source is required to update an event".into(),
+        ]));
+    }
+    if blocked_by.is_some_and(|v| !v.is_empty()) && cur["type"] != "todo" {
+        return Err(problems_err(vec![
+            "only a to-do can be blocked by other to-dos".into(),
+        ]));
+    }
+    Ok(())
+}
+
+/// The changes for the entry's kind (note or event), then the text checks every entry gets; the problems found.
+async fn apply_kind_changes(
+    cx: &mut Ctx<'_>,
+    id: &str,
+    cur: &Value,
+    c: &Value,
+    row: &mut Value,
+) -> Result<Vec<String>, String> {
+    use memr_core::text::common_problems;
+    let mut data = obj(&cur["data"]);
+    let mut problems: Vec<String> = vec![];
+    if cur["kind"] == "note" {
+        edit_note(cx, id, cur, c, row, &mut data, &mut problems).await?;
+    } else {
+        edit_event(cx, id, cur, c, row, &mut data, &mut problems).await?;
+    }
+    row["data"] = Value::Object(data);
+    problems.extend(common_problems(
+        row["sensitive"].as_bool(),
+        row["visibility"].as_str(),
+        &join_text(&[&row["title"], &row["summary"], &row["body"], &row["source"]]),
+    ));
+    Ok(problems)
+}
+
+/// The changes every kind of entry takes: detail, source, flags and visibility.
+fn apply_shared_changes(a: &Value, c: &Value, cur: &Value, row: &mut Value) -> Result<(), String> {
+    if let Some(body) = new_detail(a, c, cur)? {
         row["body"] = json!(body);
     }
     if let Some(src) = s(a, "source").filter(|x| !x.is_empty()) {
@@ -2072,45 +2141,52 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
             v.clone()
         };
     }
-    let mut data = obj(&cur["data"]);
-    let mut problems: Vec<String> = vec![];
-    if is_note {
-        edit_note(cx, id, &cur, &c, &mut row, &mut data, &mut problems).await?;
-    } else {
-        edit_event(cx, id, &cur, &c, &mut row, &mut data, &mut problems).await?;
-    }
-    row["data"] = Value::Object(data);
-    problems.extend(common_problems(
-        row["sensitive"].as_bool(),
-        row["visibility"].as_str(),
-        &join_text(&[&row["title"], &row["summary"], &row["body"], &row["source"]]),
-    ));
-    if !problems.is_empty() {
-        return Err(problems_err(problems));
-    }
-    // Only the roles given are replaced (save_entry leaves the others alone).
-    let (links, roles) = note_links(blocked_by);
-    let change = cx.save(&row, &links, &roles, reason).await?;
-    let by = log_author(a);
-    let mut logged: Vec<Value> = vec![];
-    for (role, text_) in &lines {
-        let (nid, ch) = cx
-            .append_role_line(project.as_ref().unwrap(), role, text_, &by, reason)
-            .await?;
-        let mut o = json!({"role": role, "id": nid});
-        if let Some(ch) = ch {
-            o["change"] = json!(ch);
+    Ok(())
+}
+
+impl Ctx<'_> {
+    /// The project that log, decision and result lines go to: none when there are no lines, an error when there are
+    /// lines but the entry is in no project.
+    async fn project_for_lines(
+        &mut self,
+        id: &str,
+        lines: &[(&'static str, String)],
+    ) -> Result<Option<Value>, String> {
+        if lines.is_empty() {
+            return Ok(None);
         }
-        logged.push(o);
+        let project = self
+            .chain_of(id)
+            .await?
+            .into_iter()
+            .find(|p| p["type"] == "project");
+        if project.is_none() {
+            return Err(problems_err(vec!["log, decision and result need a project: this entry is not in one (move it into a project first)".into()]));
+        }
+        Ok(project)
     }
-    let mut out = cx.done_with_links(id, change, json!({})).await?;
-    if !logged.is_empty() {
-        out["logged"] = json!(logged);
+
+    /// Append each line to the project's note for its role; what was logged where.
+    async fn log_project_lines(
+        &mut self,
+        project: Option<&Value>,
+        lines: &[(&'static str, String)],
+        by: &str,
+        reason: Option<&str>,
+    ) -> Result<Vec<Value>, String> {
+        let mut logged: Vec<Value> = vec![];
+        for (role, text_) in lines {
+            let (nid, ch) = self
+                .append_role_line(project.unwrap(), role, text_, by, reason)
+                .await?;
+            let mut o = json!({"role": role, "id": nid});
+            if let Some(ch) = ch {
+                o["change"] = json!(ch);
+            }
+            logged.push(o);
+        }
+        Ok(logged)
     }
-    if is_note {
-        out = merge(out, cx.rules_echo(id).await?);
-    }
-    Ok(out)
 }
 
 /// Refuse a change to a field the entry's kind doesn't have (a note has no lane, an event no due date).
@@ -2224,6 +2300,7 @@ fn new_detail(a: &Value, c: &Value, cur: &Value) -> Result<Option<String>, Strin
 }
 
 /// Apply the note-only fields of an update's changes to the row being saved.
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn edit_note(
     cx: &mut Ctx<'_>,
     id: &str,
@@ -2291,6 +2368,7 @@ async fn edit_note(
 }
 
 /// Apply the event-only fields of an update's changes (title, lane, dates, spans) to the row being saved.
+#[expect(clippy::cognitive_complexity, reason = "not split yet")]
 async fn edit_event(
     cx: &mut Ctx<'_>,
     id: &str,

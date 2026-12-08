@@ -128,10 +128,10 @@ pub fn parse_date(value: &Value) -> Result<String, DateError> {
         if !(1..=12).contains(&mo) {
             return Err(DateError(format!("bad month: {quoted}")));
         }
-        if let Some(d) = d {
-            if d < 1 || d > days_in_month(y, mo) {
-                return Err(DateError(format!("bad day: {quoted}")));
-            }
+        if let Some(d) = d
+            && (d < 1 || d > days_in_month(y, mo))
+        {
+            return Err(DateError(format!("bad day: {quoted}")));
         }
     }
     Ok(text.to_string())
@@ -219,10 +219,10 @@ pub fn normalize_dates(
     if e.is_some() && on {
         problems.push("an ongoing event can't have an end".to_string());
     }
-    if let (Some(s), Some(e)) = (&s, &e) {
-        if bounds(e).1 < bounds(s).0 {
-            problems.push(format!("end {e} is before start {s}"));
-        }
+    if let (Some(s), Some(e)) = (&s, &e)
+        && bounds(e).1 < bounds(s).0
+    {
+        problems.push(format!("end {e} is before start {s}"));
     }
     NormalizedDates {
         start_precision: s.as_deref().map(precision),

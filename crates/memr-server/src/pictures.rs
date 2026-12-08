@@ -52,12 +52,12 @@ pub fn sniff_image(b: &[u8]) -> Option<&'static str> {
 /// Decode base64 (optionally a `data:image/...;base64,` URL, with line breaks), standard or URL-safe alphabet.
 pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut s: String = input.split_whitespace().collect();
-    if let Some(rest) = s.to_ascii_lowercase().strip_prefix("data:") {
-        if let Some(at) = rest.find(',') {
-            let cut = s.len() - rest.len() + at + 1;
-            if rest[..at].ends_with(";base64") {
-                s = s[cut..].to_string();
-            }
+    if let Some(rest) = s.to_ascii_lowercase().strip_prefix("data:")
+        && let Some(at) = rest.find(',')
+    {
+        let cut = s.len() - rest.len() + at + 1;
+        if rest[..at].ends_with(";base64") {
+            s = s[cut..].to_string();
         }
     }
     if s.is_empty() {

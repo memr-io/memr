@@ -1,3 +1,6 @@
+// Tests read best as one story each, so they may be long.
+#![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+
 use super::*;
 
 fn rpc(method: &str, params: Value) -> Value {
