@@ -511,7 +511,7 @@ async fn call_basic(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, St
                 .get("days")
                 .and_then(Value::as_i64)
                 .unwrap_or(30)
-                .clamp(1, 365) as i32;
+                .clamp(1, 45) as i32;
             let mut report = cx.pg.usage_report(user, ns, days).await.map_err(err)?;
             // an install that keeps no log says so, instead of showing a report that looks like nobody used it
             report["recording"] = json!(stats_enabled());

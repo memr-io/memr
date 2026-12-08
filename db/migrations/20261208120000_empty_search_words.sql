@@ -1,6 +1,10 @@
--- Empty-search words (Kyle, 2026-12-08): the usage log keeps what a search looked for when it found nothing, so the report can
--- say which words a note is missing instead of only that a search missed. Replaces "no query text" for empty searches only.
+-- Empty-search words and a 45-day log (Kyle, 2026-12-08): the usage log keeps what a search looked for when it found nothing, so
+-- the report can say which words a note is missing instead of only that a search missed (replaces "no query text" for empty
+-- searches only); and the log is kept for 45 days.
 --
+--  * Retention: a row older than 45 days is deleted, words and all. Logging a call purges the oldest expired rows of every
+--    namespace, at most 500 at a time (skipping rows another call is already deleting), so the log trims itself wherever
+--    the service runs, with no scheduler. usage_report looks back at most 45 days.
 --  * search_words: the query of a search that came back empty, at most 200 characters; null for every other call (a search
 --    that found something keeps no words, nor does a search with only filters). words_by is the member who searched.
 --  * Words are as private as a note: a member sees only their own. Members keep reading the rest of the log (ids, counts,
@@ -16,6 +20,17 @@ alter table public.tool_calls
   add column search_words text check (length(search_words) <= 200),
   add column words_by uuid,
   add constraint tool_calls_words_only_when_empty check (search_words is null or (empty_search and words_by is not null));
+
+create index tool_calls_at on public.tool_calls (at);
+
+-- Delete up to 500 rows older than 45 days, oldest first. Only the logging functions call it.
+create function public.purge_tool_calls()
+returns void language sql security definer set search_path = '' as $$
+  delete from public.tool_calls where id in (
+    select id from public.tool_calls where at < now() - interval '45 days' order by at limit 500 for update skip locked)
+$$;
+
+revoke execute on function public.purge_tool_calls() from public, anon, authenticated;
 
 -- every column but the words stays readable by members (row-level security still limits the rows)
 revoke select on public.tool_calls from authenticated;
@@ -35,10 +50,19 @@ begin
   values (p_namespace, left(p_tool, 64), nullif(left(p_session, 128), ''), greatest(p_bytes, 0), greatest(p_count, 0),
           coalesce(p_empty, false), coalesce(p_error, false), coalesce(p_ids[1:200], '{}'),
           w, case when w is not null then auth.uid() end);
+  perform public.purge_tool_calls();
 end $$;
 
 revoke execute on function public.record_tool_call(uuid, text, text, integer, integer, boolean, boolean, text[], text) from public, anon;
 grant execute on function public.record_tool_call(uuid, text, text, integer, integer, boolean, boolean, text[], text) to authenticated;
+
+-- The old signature (no words) purges too, for a caller that has not moved to the new one.
+create or replace function public.record_tool_call(p_namespace uuid, p_tool text, p_session text, p_bytes integer, p_count integer,
+                                                   p_empty boolean, p_error boolean, p_ids text[])
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.record_tool_call(p_namespace, p_tool, p_session, p_bytes, p_count, p_empty, p_error, p_ids, null);
+end $$;
 
 -- The caller's own empty-search words in a namespace they belong to, since a time: the only way the words are read.
 create function public.usage_my_search_words(p_namespace uuid, p_since timestamptz)
@@ -54,7 +78,7 @@ grant execute on function public.usage_my_search_words(uuid, timestamptz) to aut
 create or replace function public.usage_report(p_namespace uuid, p_days integer default 30)
 returns jsonb language sql stable security invoker set search_path = '' as $$
   with params as (
-    select least(greatest(coalesce(p_days, 30), 1), 365) as days,
+    select least(greatest(coalesce(p_days, 30), 1), 45) as days,
            5 as promote_reads, 2000 as promote_max_bytes,
            3 as split_reads, 6000 as split_min_bytes,
            3 as merge_visits, 3000 as merge_max_bytes,

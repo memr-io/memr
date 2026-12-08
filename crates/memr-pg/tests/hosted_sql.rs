@@ -396,7 +396,7 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
     let other = pg.usage_report(Uuid::new_v4(), ns, 30).await.unwrap();
     assert_eq!(other["totals"]["calls"].as_i64(), Some(0));
     // days is clamped, so asking for nonsense is not an error
-    assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(365));
+    assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(45));
 }
 
 /// Four short notes for the suggestion test: one missed by a search, one slow to find, one never read, and another.
@@ -501,6 +501,43 @@ async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_an
     assert!(
         mine[0].get("search_words").is_none(),
         "the log's reader never returns words: {mine}"
+    );
+}
+
+#[tokio::test]
+async fn the_usage_log_keeps_45_days_and_logging_a_call_trims_what_is_older() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let tool = unique("aged");
+    let backdate =
+        "insert into public.tool_calls (namespace_id, tool, result_bytes, result_count, at)
+                    values ($1, $2, 1, 0, now() - make_interval(days => $3))";
+    for days in [46, 44] {
+        c.execute(backdate, &[&ns, &tool, &days]).await.unwrap();
+    }
+    pg.record_tool_call(user, ns, "whoami", None, 1, 0, false, false, &[], None)
+        .await
+        .unwrap();
+    let left: Vec<i32> = c
+        .query(
+            "select extract(day from now() - at)::int from public.tool_calls where tool = $1 order by at",
+            &[&tool],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        left,
+        vec![44],
+        "the 46-day-old row is gone, the 44-day-old one stays"
     );
 }
 

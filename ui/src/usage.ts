@@ -55,7 +55,7 @@ export function describeUsage(r: UsageReport) {
     /** What your recent empty searches asked for, newest first, each once. */
     missedWords: [...new Set(r.empty_searches.recent.map((e) => e.words ?? "").filter(Boolean))],
     privacy: r.keeps_words
-      ? "The log keeps ids, counts and sizes, never note text. For a search that found nothing it also keeps the words searched for, and only you see your own."
+      ? "The log keeps 45 days of ids, counts and sizes, never note text. For a search that found nothing it also keeps the words searched for, and only you see your own."
       : "The log keeps ids, counts and sizes only, never note text or what was searched for, so a missed search shows up as a count and a time, not as its words.",
     visits: r.visits.map((v) => ({
       who: v.client_session ? v.visit : `${v.visit.replace("visit-", "Visit ")} (no session id)`,

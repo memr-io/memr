@@ -973,15 +973,15 @@
  {
   "name": "usage_report",
   "title": "Usage report",
-  "description": "How the notes are being found, from the log of tool calls (ids and sizes only, never text): reads per note, note size against reads, empty searches, calls per visit, and suggested actions (promote a small note that is read often into the core notes, split a big one, merge notes read together, retitle one found only after a missed search). Use it before reorganising notes.",
+  "description": "How the notes are being found, from the log of tool calls (kept 45 days; ids and sizes, and the words of your own searches that found nothing): reads per note, note size against reads, empty searches, calls per visit, and suggested actions (promote a small note that is read often into the core notes, split a big one, merge notes read together, retitle one found only after a missed search, with the words searched, make findable one read only after many searches, clarify or drop one that comes up in searches but is never read). Use it before reorganising notes.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "days": {
-     "description": "How many days back to look, 1 to 365 (default 30)",
+     "description": "How many days back to look, 1 to 45 (default 30; the log keeps 45 days)",
      "type": "integer",
      "minimum": 1,
-     "maximum": 365
+     "maximum": 45
     },
     "namespace": {
      "description": "A namespace id from whoami; default: the person's private namespace",
