@@ -174,3 +174,143 @@ async fn a_bad_row_imports_nothing() {
         .unwrap_err();
     assert!(err.to_string().contains("not a memr export"), "{err}");
 }
+
+#[tokio::test]
+async fn import_writes_history_once_and_links_entries_already_here_by_title() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let (here, later, title) = (
+        format!("note:here-{tag}"),
+        format!("note:later-{tag}"),
+        format!("Later page {tag}"),
+    );
+    let doc = |e: Value| json!({"format": "memr-export", "version": 1, "entries": [e]});
+    // An entry already here names one that is not here yet: its [[link]] resolves once the import brings it.
+    pg.import(
+        &doc(
+            json!({"id": here, "kind": "note", "type": "note", "title": format!("Here {tag}"),
+            "body": format!("Waiting for [[{title}]].")}),
+        ),
+        false,
+    )
+    .await
+    .unwrap();
+    pg.import(
+        &doc(json!({"id": later, "kind": "note", "type": "note", "title": title})),
+        false,
+    )
+    .await
+    .unwrap();
+
+    let out = pg.export(user, ns).await.unwrap();
+    assert!(
+        out["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["from_id"] == here.as_str()
+                && l["to_id"] == later.as_str()
+                && l["role"] == "mention"),
+        "no mention link from {here} to {later}"
+    );
+    for id in [&here, &later] {
+        let changes: Vec<_> = out["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["row_id"] == id.as_str())
+            .collect();
+        assert_eq!(changes.len(), 1, "{id}: {changes:?}");
+        assert_eq!(
+            (changes[0]["action"].as_str(), changes[0]["actor"].as_str()),
+            (Some("create"), Some("import"))
+        );
+        assert_eq!(changes[0]["after"]["id"], id.as_str());
+    }
+}
+
+#[tokio::test]
+async fn import_names_a_bad_entry_deep_in_a_tree_and_finds_circles() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let page = |id: &str, parent: Option<&str>| json!({"id": id, "kind": "note", "type": "page", "title": format!("T {id}"), "parent_id": parent});
+    let (a, b, c) = (
+        format!("page:a-{tag}"),
+        format!("page:b-{tag}"),
+        format!("page:c-{tag}"),
+    );
+    // A child of a child, listed first, that the database refuses (an event inside a page).
+    let mut bad = page(&c, Some(&b));
+    bad["kind"] = json!("event");
+    bad["type"] = json!("event");
+    let doc = json!({"format": "memr-export", "version": 1,
+        "entries": [bad, page(&b, Some(&a)), page(&a, None)]});
+    let err = pg.import(&doc, false).await.unwrap_err().to_string();
+    assert!(err.contains(&c), "{err}");
+    assert!(row(&pg.export(user, ns).await.unwrap(), &a).is_none());
+
+    let circle = json!({"format": "memr-export", "version": 1,
+        "entries": [page(&a, Some(&b)), page(&b, Some(&a)), page(&c, None)]});
+    let err = pg.import(&circle, false).await.unwrap_err().to_string();
+    assert!(err.contains("circle"), "{err}");
+
+    let twice =
+        json!({"format": "memr-export", "version": 1, "entries": [page(&a, None), page(&a, None)]});
+    let err = pg.import(&twice, false).await.unwrap_err().to_string();
+    assert!(err.contains(&a), "{err}");
+}
+
+/// Thousands of entries in one file, nested three deep, with links: all of it arrives, in one go.
+#[tokio::test]
+async fn a_large_import_arrives_whole() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let mut entries = Vec::new();
+    let mut links = Vec::new();
+    for p in 0..50 {
+        let project = format!("project:big-{tag}-{p}");
+        entries.push(json!({"id": project, "kind": "note", "type": "project", "title": format!("Big {tag} {p}")}));
+        for t in 0..20 {
+            let todo = format!("todo:big-{tag}-{p}-{t}");
+            // Children before their parents, and text that names other entries.
+            entries.insert(0, json!({"id": format!("{todo}-x"), "kind": "note", "type": "todo", "title": format!("Sub {todo}"),
+                "parent_id": todo, "data": {"status": "open"}}));
+            entries.push(json!({"id": todo, "kind": "note", "type": "todo", "title": format!("Do {todo}"),
+                "parent_id": project, "body": format!("For [[Big {tag} {p}]]"), "data": {"status": "open"}}));
+            links.push(json!({"namespace_id": "x", "to_namespace_id": "x", "from_id": todo, "to_id": format!("project:big-{tag}-{}", (p + 1) % 50), "role": "related"}));
+        }
+    }
+    let n = entries.len();
+    let doc = json!({"format": "memr-export", "version": 1, "entries": entries, "links": links});
+    let r = pg.import(&doc, false).await.unwrap();
+    assert_eq!(
+        (
+            r["added"].as_u64(),
+            r["links"].as_u64(),
+            r["parents_dropped"].as_u64()
+        ),
+        (Some(n as u64), Some(1000), Some(0))
+    );
+    let out = pg.export(user, ns).await.unwrap();
+    let sub = row(&out, &format!("todo:big-{tag}-7-3-x")).unwrap();
+    assert_eq!(sub["parent_id"], format!("todo:big-{tag}-7-3"));
+    let mentions = out["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| {
+            l["role"] == "mention"
+                && l["from_id"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(&format!("todo:big-{tag}"))
+        })
+        .count();
+    assert_eq!(mentions, 1000);
+}

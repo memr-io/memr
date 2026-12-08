@@ -94,6 +94,10 @@ begin
   return old;
 end $$;
 
+-- 5b. [[Links]] resolve by title (private.resolve_wikilink): an index on it, so that is one lookup and not a read of every
+--     entry. Only makes things faster; a large import used to spend most of its time there.
+create index if not exists entry_title_lower_idx on public.entry (namespace_id, lower(title)) where not deleted;
+
 -- 6. Import: load a `memr-export` v1 file (the app's "download everything" format) into the owner's home namespace.
 --    It only adds. An entry whose id is already here is left as it is, so running it twice changes nothing. Ids, text and
 --    dates are kept, including created/updated times; the file's history is not replayed (each entry gets a new "create"
@@ -104,7 +108,7 @@ end $$;
 create or replace function selfhost.import(p_doc jsonb)
   returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  uid uuid; ns uuid; r jsonb; e public.entry; todo jsonb; later jsonb; n int;
+  uid uuid; ns uuid; n int; k int; bad text; one record; stmt text; purging text := current_setting('memr.purging', true);
   added int := 0; skipped int := 0; links int := 0; links_skipped int := 0; lanes int := 0; pictures int := 0; orphans int := 0;
 begin
   if p_doc ->> 'format' is distinct from 'memr-export' or p_doc ->> 'version' is distinct from '1'
@@ -128,65 +132,112 @@ begin
   on conflict (namespace_id, key) do nothing;
   get diagnostics lanes = row_count;
 
-  -- Entries, parents before children. A parent that is neither here nor in the file is dropped from its child.
-  select coalesce(jsonb_agg(x), '[]') into todo from jsonb_array_elements(p_doc -> 'entries') x
-   where not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = x ->> 'id');
-  skipped := jsonb_array_length(p_doc -> 'entries') - jsonb_array_length(todo);
-  while jsonb_array_length(todo) > 0 loop
-    later := '[]';
-    n := 0;
-    for r in select * from jsonb_array_elements(todo) loop
-      if r ->> 'parent_id' is not null
-         and not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'parent_id' and not h.deleted) then
-        if exists (select 1 from jsonb_array_elements(todo) t where t ->> 'id' = r ->> 'parent_id') then
-          later := later || jsonb_build_array(r);
-          continue;
-        end if;
-        r := r - 'parent_id';
-        orphans := orphans + 1;
-      end if;
-      if r -> 'data' ? 'picture' then
-        r := jsonb_set(r, '{data}', (r -> 'data') - 'picture');
-        pictures := pictures + 1;
-      end if;
-      e := jsonb_populate_record(null::public.entry,
-        jsonb_build_object('summary', '', 'body', '', 'data', '{}'::jsonb, 'importance', 6, 'ongoing', false,
-          'date_status', 'needs_date', 'confidence', 'confirmed', 'source', '', 'visibility', 'private', 'sensitive', false,
-          'created_at', now(), 'updated_at', now())
-        || r || jsonb_build_object('namespace_id', ns, 'deleted', false, 'private_to', null, 'created_by', uid, 'updated_by', uid));
-      begin
-        insert into public.entry (namespace_id, id, kind, type, title, summary, body, data, lane, importance, start_date, start_prec,
-          end_date, end_prec, ongoing, sort_start, sort_end, date_status, parent_id, confidence, source, visibility, sensitive,
-          deleted, created_at, updated_at, created_by, updated_by, private_to)
-        values (e.namespace_id, e.id, e.kind, e.type, e.title, e.summary, e.body, e.data, e.lane, e.importance, e.start_date, e.start_prec,
-          e.end_date, e.end_prec, e.ongoing, e.sort_start, e.sort_end, e.date_status, e.parent_id, e.confidence, e.source, e.visibility,
-          e.sensitive, e.deleted, e.created_at, e.updated_at, e.created_by, e.updated_by, e.private_to);
-      exception when others then
-        raise exception 'could not import "%": %', e.id, sqlerrm;
-      end;
-      added := added + 1;
-      n := n + 1;
-    end loop;
-    if n = 0 then raise exception 'entries are inside each other in a circle (for example "%")', later -> 0 ->> 'id'; end if;
-    todo := later;
-  end loop;
+  -- The entries that are new here, worked on as a set (a large file is thousands of rows): one row each, in file order.
+  if to_regclass('pg_temp.memr_import') is not null then drop table pg_temp.memr_import; end if;
+  create temp table memr_import (ord bigint primary key, id text not null, parent text, lvl int, r jsonb not null) on commit drop;
+  insert into pg_temp.memr_import (ord, id, parent, r)
+  select x.ord, x.e ->> 'id', x.e ->> 'parent_id', x.e from jsonb_array_elements(p_doc -> 'entries') with ordinality x(e, ord)
+   where not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = x.e ->> 'id');
+  get diagnostics n = row_count;
+  skipped := jsonb_array_length(p_doc -> 'entries') - n;
+  create index on pg_temp.memr_import (id);
+  analyze pg_temp.memr_import;
+  select id into bad from pg_temp.memr_import group by id having count(*) > 1 limit 1;
+  if bad is not null then raise exception 'could not import "%": it is in the file twice', bad; end if;
 
-  -- Links. "mention" links come from the text, and the entry triggers have already made them.
-  for r in select * from jsonb_array_elements(coalesce(p_doc -> 'links', '[]')) loop
-    continue when r ->> 'role' = 'mention';
-    if r ->> 'to_namespace_id' is distinct from r ->> 'namespace_id'
-       or not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'from_id')
-       or not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = r ->> 'to_id') then
-      links_skipped := links_skipped + 1;
-      continue;
-    end if;
-    insert into public.link (namespace_id, from_id, to_namespace_id, to_id, role, created_at, created_by)
-    values (ns, r ->> 'from_id', ns, r ->> 'to_id', coalesce(r ->> 'role', 'related'), coalesce((r ->> 'created_at')::timestamptz, now()), uid)
-    on conflict do nothing;
-    get diagnostics n = row_count;
-    links := links + n;
-  end loop;
+  -- A parent that is neither here nor in the file is dropped from its child. Picture files are not in the file.
+  update pg_temp.memr_import t set parent = null, r = t.r - 'parent_id'
+   where t.parent is not null
+     and not exists (select 1 from public.entry h where h.namespace_id = ns and h.id = t.parent and not h.deleted)
+     and not exists (select 1 from pg_temp.memr_import p where p.id = t.parent);
+  get diagnostics orphans = row_count;
+  update pg_temp.memr_import t set r = jsonb_set(t.r, '{data}', (t.r -> 'data') - 'picture') where t.r -> 'data' ? 'picture';
+  get diagnostics pictures = row_count;
 
+  -- Parents before children: an entry's level is its depth below the nearest parent that is already here (or none).
+  -- One that no level reaches is inside a circle.
+  with recursive lv (id, d) as (
+    select t.id, 0 from pg_temp.memr_import t
+     where t.parent is null or not exists (select 1 from pg_temp.memr_import p where p.id = t.parent)
+    union all
+    select t.id, lv.d + 1 from pg_temp.memr_import t join lv on t.parent = lv.id)
+  update pg_temp.memr_import t set lvl = lv.d from lv where lv.id = t.id;
+  select id into bad from pg_temp.memr_import where lvl is null order by ord limit 1;
+  if bad is not null then raise exception 'entries are inside each other in a circle (for example "%")', bad; end if;
+
+  -- One statement per level; the triggers still see every row. $4 picks out a single entry, used only to name a bad one.
+  stmt := $q$insert into public.entry (namespace_id, id, kind, type, title, summary, body, data, lane, importance, start_date,
+      start_prec, end_date, end_prec, ongoing, sort_start, sort_end, date_status, parent_id, confidence, source, visibility,
+      sensitive, deleted, created_at, updated_at, created_by, updated_by, private_to)
+    select e.namespace_id, e.id, e.kind, e.type, e.title, e.summary, e.body, e.data, e.lane, e.importance, e.start_date,
+      e.start_prec, e.end_date, e.end_prec, e.ongoing, e.sort_start, e.sort_end, e.date_status, e.parent_id, e.confidence,
+      e.source, e.visibility, e.sensitive, e.deleted, e.created_at, e.updated_at, e.created_by, e.updated_by,
+      -- inside a private page: private to the same person (the entry_private trigger's rule)
+      (select p.private_to from public.entry p where p.namespace_id = $1 and p.id = e.parent_id)
+    from pg_temp.memr_import t
+    cross join lateral jsonb_populate_record(null::public.entry,
+      jsonb_build_object('summary', '', 'body', '', 'data', '{}'::jsonb, 'importance', 6, 'ongoing', false,
+        'date_status', 'needs_date', 'confidence', 'confirmed', 'source', '', 'visibility', 'private', 'sensitive', false,
+        'created_at', now(), 'updated_at', now())
+      || t.r || jsonb_build_object('namespace_id', $1, 'deleted', false, 'private_to', null, 'created_by', $2, 'updated_by', $2)) e
+    where t.lvl = $3 and ($4::text is null or t.id = $4)
+    order by t.ord$q$;
+  -- The per-row history, [[mention]] and private-page triggers are held off while the rows go in (`memr.purging`); their
+  -- work is done here instead, once for the lot: row by row, each mention check read every entry, and a large import took
+  -- minutes.
+  perform set_config('memr.purging', 'on', true);
+  for k in select distinct t.lvl from pg_temp.memr_import t order by 1 loop
+    begin
+      execute stmt using ns, uid, k, null::text;
+    exception when others then
+      -- Something in this level was refused: try its entries one at a time to name the bad one (nothing is kept either way).
+      for one in select t.id from pg_temp.memr_import t where t.lvl = k order by t.ord loop
+        begin
+          execute stmt using ns, uid, k, one.id;
+        exception when others then
+          raise exception 'could not import "%": %', one.id, sqlerrm;
+        end;
+      end loop;
+      raise;
+    end;
+  end loop;
+  perform set_config('memr.purging', coalesce(purging, ''), true);
+  select count(*) into added from pg_temp.memr_import;
+
+  -- Each new entry's "create" change, as the entry_history trigger writes it.
+  insert into public.history (namespace_id, actor, action, tbl, row_id, batch_id, reason, before, after, private_to)
+  select e.namespace_id, private.history_actor(),
+         case when private.is_trusted() and coalesce(current_setting('memr.action', true), '') <> ''
+              then current_setting('memr.action', true) else 'create' end,
+         case when e.kind = 'event' then 'event' else 'entity' end, e.id, private.history_batch(), private.history_reason(),
+         null, to_jsonb(e) - 'fts', e.private_to
+    from pg_temp.memr_import t join public.entry e on e.namespace_id = ns and e.id = t.id
+   order by t.lvl, t.ord;
+
+  -- Mentions, as the entry_mentions trigger keeps them: for the new entries, and for those already here whose text
+  -- names one of them (by id, or by a title, which may now resolve or, shared, stop resolving).
+  perform private.sync_mentions(ns, array(
+    select t.id from pg_temp.memr_import t
+    union
+    select s.id from public.entry s, lateral private.wikilink_targets(s.summary || E'\n' || s.body) w
+     where s.namespace_id = ns and not s.deleted and position('[[' in s.summary || s.body) > 0
+       and not exists (select 1 from pg_temp.memr_import t where t.id = s.id)
+       and (btrim(w) in (select t.id from pg_temp.memr_import t)
+            or lower(btrim(w)) in (select lower(t.r ->> 'title') from pg_temp.memr_import t))));
+
+  -- Links. "mention" links come from the text, and were made just above.
+  with l as (select y from jsonb_array_elements(coalesce(p_doc -> 'links', '[]')) y where y ->> 'role' is distinct from 'mention'),
+  ok as (select y from l
+          where y ->> 'to_namespace_id' is not distinct from y ->> 'namespace_id'
+            and exists (select 1 from public.entry h where h.namespace_id = ns and h.id = y ->> 'from_id')
+            and exists (select 1 from public.entry h where h.namespace_id = ns and h.id = y ->> 'to_id')),
+  ins as (insert into public.link (namespace_id, from_id, to_namespace_id, to_id, role, created_at, created_by)
+          select ns, y ->> 'from_id', ns, y ->> 'to_id', coalesce(y ->> 'role', 'related'),
+                 coalesce((y ->> 'created_at')::timestamptz, now()), uid from ok
+          on conflict do nothing returning 1)
+  select (select count(*) from ins), (select count(*) from l) - (select count(*) from ok) into links, links_skipped;
+
+  drop table pg_temp.memr_import;
   return jsonb_build_object('added', added, 'already_here', skipped, 'links', links, 'links_skipped', links_skipped,
     'lanes_added', lanes, 'pictures_dropped', pictures, 'parents_dropped', orphans);
 end $$;
