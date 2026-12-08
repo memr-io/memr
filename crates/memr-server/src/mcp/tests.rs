@@ -164,6 +164,34 @@ fn summary_keeps_ids_and_counts_never_text() {
 fn an_empty_search_is_a_search_that_looked_for_something_and_found_nothing() {
     let none = json!({"results": []});
     assert!(summarize("search", &json!({"query": "zzz"}), Some(&none)).empty_search);
+    // an empty search keeps its words (squeezed and capped); a search that found something, or had no query, keeps none
+    assert_eq!(
+        summarize(
+            "search",
+            &json!({"query": "  quarterly \n money "}),
+            Some(&none)
+        )
+        .words
+        .as_deref(),
+        Some("quarterly money")
+    );
+    assert_eq!(
+        summarize("search", &json!({"query": "x".repeat(500)}), Some(&none))
+            .words
+            .map(|w| w.chars().count()),
+        Some(MAX_LOGGED_WORDS)
+    );
+    let found = json!({"results": [{"id": "note:a"}]});
+    assert!(
+        summarize("search", &json!({"query": "needle"}), Some(&found))
+            .words
+            .is_none()
+    );
+    assert!(
+        summarize("search", &json!({"kind": "note"}), Some(&none))
+            .words
+            .is_none()
+    );
     assert!(
         summarize(
             "search",

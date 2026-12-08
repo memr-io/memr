@@ -37,7 +37,7 @@ test("a visit without a client session says so; suggestions get a label and the 
   const d = describeUsage(report());
   assert.equal(d.visits[0].who, "sess-1");
   assert.equal(d.visits[1].who, "Visit 2 (no session id)");
-  assert.deepEqual(d.suggestions[0], { label: "Merge", names: "A + B", reason: "read together in 3 visits" });
+  assert.deepEqual(d.suggestions[0], { label: "Merge", names: "A + B", reason: "read together in 3 visits", words: [] });
   assert.equal(d.notes[0].name, "<b>Core</b>"); // kept as text; the page sets it with textContent
   assert.equal(d.notes[0].size, "800 B");
 });
@@ -48,4 +48,21 @@ test("an install with the log switched off says so, and an unused one has nothin
   assert.equal(none.empty, true);
   assert.equal(none.headline, "No tool calls in the last 30 days.");
   assert.equal(none.searches, "No searches yet.");
+});
+
+test("missed searches show their words once each, and the new suggestions get labels", () => {
+  const d = describeUsage(report({
+    keeps_words: true,
+    empty_searches: { count: 3, of_searches: 10, recent: [{ at: "b", visit: "v", words: "quarterly money" }, { at: "a", visit: "v" }, { at: "c", visit: "w", words: "quarterly money" }] },
+    suggestions: [
+      { action: "retitle", ids: ["note:a"], names: ["Budget"], words: ["quarterly money"], reason: "r" },
+      { action: "hard_to_find", ids: ["note:b"], names: ["Deep"], words: [], reason: "h" },
+      { action: "unread", ids: ["note:c"], names: ["Skimmed"], words: [], reason: "u" },
+    ],
+  }));
+  assert.deepEqual(d.missedWords, ["quarterly money"]);
+  assert.deepEqual(d.suggestions.map((s) => s.label), ["Retitle", "Make easier to find", "Clarify or drop"]);
+  assert.deepEqual(d.suggestions[0].words, ["quarterly money"]);
+  assert.match(d.privacy, /only you see your own/);
+  assert.match(describeUsage(report()).privacy, /never note text or what was searched for/, "an older service keeps no words and says so");
 });

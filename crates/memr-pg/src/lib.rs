@@ -252,8 +252,9 @@ impl Pg {
         Ok(n)
     }
 
-    /// Log one tool call (the `record_tool_call` of db/migrations/20261206120000_tool_call_stats.sql): sizes and entry ids
-    /// only, never text. A caller that is not a member of `ns` records nothing.
+    /// Log one tool call (the `record_tool_call` of db/migrations/20261208120000_empty_search_words.sql): sizes and entry ids,
+    /// and for a search that found nothing, the words it looked for (`words`, kept only then and shown only to the caller).
+    /// A caller that is not a member of `ns` records nothing.
     #[allow(clippy::too_many_arguments)]
     pub async fn record_tool_call(
         &mut self,
@@ -266,11 +267,14 @@ impl Pg {
         empty: bool,
         error: bool,
         ids: &[String],
+        words: Option<&str>,
     ) -> Result<()> {
         let tx = self.tx_as(user).await?;
         tx.u_exec(
-            "select public.record_tool_call($1, $2, $3, $4, $5, $6, $7, $8)",
-            &[&ns, &tool, &session, &bytes, &count, &empty, &error, &ids],
+            "select public.record_tool_call($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            &[
+                &ns, &tool, &session, &bytes, &count, &empty, &error, &ids, &words,
+            ],
         )
         .await?;
         tx.commit().await?;

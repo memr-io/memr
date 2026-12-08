@@ -170,6 +170,7 @@ pub async fn handle(cx: &mut Ctx<'_>, req: &Value) -> Value {
                 s.empty_search,
                 result.is_err(),
                 &s.ids,
+                s.words.as_deref(),
             )
             .await;
     }
@@ -388,13 +389,18 @@ fn stats_switched_off(setting: &str) -> bool {
     )
 }
 
-/// What the usage log keeps of one call: how many entries it returned, whether a search came back empty, and their ids.
-/// Never any text: not a name, a detail, a snippet or the query.
+/// What the usage log keeps of one call: how many entries it returned, whether a search came back empty, and their ids;
+/// for a search that found nothing, also the words it looked for. Never any other text: not a name, a detail or a snippet,
+/// nor the query of a search that found something.
 struct CallSummary {
     count: i32,
     empty_search: bool,
     ids: Vec<String>,
+    words: Option<String>,
 }
+
+/// The most of an empty search's words the log keeps.
+const MAX_LOGGED_WORDS: usize = 200;
 
 const MAX_LOGGED_IDS: usize = 200;
 
@@ -407,10 +413,17 @@ fn summarize(tool: &str, args: &Value, answer: Option<&Value>) -> CallSummary {
     ids.truncate(MAX_LOGGED_IDS);
     // a search that was given something to look for (or filters) and found nothing; an error is not an empty search
     let empty_search = tool == "search" && answer.is_some() && count == 0 && has_search_terms(args);
+    let words = empty_search
+        .then(|| args.get("query").and_then(Value::as_str))
+        .flatten()
+        .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|q| !q.is_empty())
+        .map(|q| q.chars().take(MAX_LOGGED_WORDS).collect());
     CallSummary {
         count: i32::try_from(count).unwrap_or(i32::MAX),
         empty_search,
         ids,
+        words,
     }
 }
 
