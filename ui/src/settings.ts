@@ -258,7 +258,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       <div class="upd-progress" hidden><div class="upd-bar" aria-hidden="true"><span></span></div><ol class="upd-steps"></ol></div>
       <p class="upd-problem ns-error" hidden></p>
       <p><button type="button" class="upd-check">Check now</button> <button type="button" class="upd-now" hidden>Upgrade now</button></p>
-      <label class="toggle"><input type="checkbox" class="upd-auto"> Upgrade automatically</label>
+      <label class="toggle"><input type="checkbox" class="upd-auto" disabled> Upgrade automatically</label>
       <p class="hint upd-auto-hint"></p>
       <div class="upd-manual" hidden>
         <p class="hint upd-why"></p>
@@ -340,7 +340,8 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       catch (e) { autoBox.checked = !on; problem.textContent = (e as Error).message; problem.hidden = false; }
       finally { autoBox.disabled = false; }
     });
-    try { const v = await updatesView(); before = v.current; paint(v); }
+    // the box stays disabled until the saved setting is in, so it never shows "off" for an install that has it on
+    try { const v = await updatesView(); before = v.current; paint(v); autoBox.disabled = false; }
     catch (e) { headline.textContent = `Couldn't read the update status: ${(e as Error).message}`; }
   }
 
