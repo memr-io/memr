@@ -471,6 +471,15 @@ fn report_calls(n: &[String; 6]) -> Vec<LoggedCall> {
     calls
 }
 
+fn assert_no_suggestion(report: &serde_json::Value, action: &str, id: &str, why: &str) {
+    let found = report["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["action"] == action && s["ids"][0] == id);
+    assert!(!found, "{why}: {}", report["suggestions"]);
+}
+
 #[tokio::test]
 async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_and_unread_notes() {
     let Some((mut pg, user, ns)) = pg().await else {
@@ -517,28 +526,17 @@ async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_an
             .contains("took 3.0 searches on average"),
         "only the searches that looked for it count"
     );
-    let none = |action: &str, id: &str| {
-        !r["suggestions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["action"] == action && s["ids"][0] == id)
-    };
-    assert!(
-        none("retitle", &other),
-        "a probe or a duplicate check is not a miss: {}",
-        r["suggestions"]
-    );
-    assert!(
-        none("unread", &served),
-        "open_project served it: {}",
-        r["suggestions"]
-    );
-    assert!(
-        none("unread", &todo),
-        "an open to-do's title is its status: {}",
-        r["suggestions"]
-    );
+    for (action, id, why) in [
+        (
+            "retitle",
+            &other,
+            "a probe or a duplicate check is not a miss",
+        ),
+        ("unread", &served, "open_project served it"),
+        ("unread", &todo, "an open to-do's title is its status"),
+    ] {
+        assert_no_suggestion(&r, action, id, why);
+    }
     assert_eq!(r["keeps_words"], true);
     let recent = r["empty_searches"]["recent"].as_array().unwrap();
     assert!(
