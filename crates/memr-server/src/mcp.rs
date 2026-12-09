@@ -407,7 +407,11 @@ const MAX_LOGGED_IDS: usize = 200;
 fn summarize(tool: &str, args: &Value, answer: Option<&Value>) -> CallSummary {
     let mut ids: Vec<String> = Vec::new();
     if let Some(v) = answer {
-        collect_ids(v, 0, tool == "get", &mut ids);
+        if tool == "open_project" {
+            served_by_open_project(v, &mut ids);
+        } else {
+            collect_ids(v, 0, tool == "get", &mut ids);
+        }
     }
     let count = ids.len();
     ids.truncate(MAX_LOGGED_IDS);
@@ -424,6 +428,22 @@ fn summarize(tool: &str, args: &Value, answer: Option<&Value>) -> CallSummary {
         empty_search,
         ids,
         words,
+    }
+}
+
+/// What open_project serves in full, so the usage report can count it as read: the project page, then its rules (and
+/// those of the projects above it), log, decisions and scratch notes. The to-dos and pages it only lists are left out.
+fn served_by_open_project(v: &Value, out: &mut Vec<String>) {
+    let ids = std::iter::once(&v["project"]).chain(
+        ["rules", "log", "decisions", "scratch"]
+            .iter()
+            .filter_map(|k| v[*k].as_array())
+            .flatten(),
+    );
+    for id in ids.filter_map(|o| o["id"].as_str()) {
+        if id.contains(':') && !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
+        }
     }
 }
 

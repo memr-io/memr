@@ -399,34 +399,74 @@ async fn the_usage_report_counts_reads_and_suggests_changes_without_the_log_hold
     assert!(pg.usage_report(user, ns, 100000).await.unwrap()["days"].as_i64() == Some(45));
 }
 
-/// Four short notes for the suggestion test: one missed by a search, one slow to find, one never read, and another.
-async fn add_report_notes(pg: &mut Pg, user: Uuid, ns: Uuid) -> [String; 4] {
+/// The notes of the suggestion test: one missed by a search, one slow to find, one never read, one other, one that
+/// open_project serves, and an open to-do (its title is its status, so it is not opened).
+async fn add_report_notes(pg: &mut Pg, user: Uuid, ns: Uuid) -> [String; 6] {
     let mut ids = Vec::new();
-    for title in ["Budget sheet", "Deep note", "Ignored note", "Other note"] {
+    for title in [
+        "Budget sheet",
+        "Deep note",
+        "Ignored note",
+        "Other note",
+        "Project log",
+    ] {
         ids.push(add_note(pg, user, ns, unique(title), "short".into()).await);
     }
-    <[String; 4]>::try_from(ids).unwrap()
+    let todo = NewEntry {
+        kind: "todo".into(),
+        title: unique("Fix the thing: merged; left: Kyle tries it"),
+        ..Default::default()
+    };
+    ids.push(pg.add(user, ns, &todo, Some("test")).await.unwrap().id);
+    <[String; 6]>::try_from(ids).unwrap()
 }
 
-/// Two visits that read `missed` right after an empty search for "quarterly money"; two that read `slow` after three
-/// searches (each returning `other`); one where five searches return `ignored` and nothing is read.
-fn report_calls(missed: &str, slow: &str, ignored: &str, other: &str) -> Vec<LoggedCall> {
+/// The calls the suggestion test logs, each visit its own client session:
+///  * two visits miss `missed` with an empty search for "quarterly money", find it with another search, then read it;
+///  * two visits read `slow` after three searches for it (two empty, one returning it), beside three searches that
+///    returned only `other` (another chat's, or a listing) and do not count;
+///  * five searches return `ignored`, `served` and `todo`; nothing reads them, but open_project served `served`;
+///  * `other` is read after an empty probe with no search finding it, and after an empty duplicate check followed by an add:
+///    neither is a miss.
+fn report_calls(n: &[String; 6]) -> Vec<LoggedCall> {
+    let [missed, slow, ignored, other, served, todo] = n.clone();
     let mut calls: Vec<LoggedCall> = Vec::new();
     for _ in 0..2 {
         let v = unique("miss");
         calls.push(("search", v.clone(), true, vec![], Some("quarterly money")));
-        calls.push(("get", v, false, vec![missed.to_string()], None));
+        calls.push(("search", v.clone(), false, vec![missed.clone()], None));
+        calls.push(("get", v, false, vec![missed.clone()], None));
     }
     for _ in 0..2 {
         let v = unique("hunt");
         for _ in 0..3 {
-            calls.push(("search", v.clone(), false, vec![other.to_string()], None));
+            calls.push(("search", v.clone(), false, vec![other.clone()], None));
         }
-        calls.push(("get", v, false, vec![slow.to_string()], None));
+        calls.push(("search", v.clone(), true, vec![], None));
+        calls.push(("search", v.clone(), true, vec![], None));
+        calls.push(("search", v.clone(), false, vec![slow.clone()], None));
+        calls.push(("get", v, false, vec![slow.clone()], None));
     }
     let v = unique("skim");
+    calls.push(("open_project", v.clone(), false, vec![served.clone()], None));
     for _ in 0..5 {
-        calls.push(("search", v.clone(), false, vec![ignored.to_string()], None));
+        calls.push((
+            "search",
+            v.clone(),
+            false,
+            vec![ignored.clone(), served.clone(), todo.clone()],
+            None,
+        ));
+    }
+    for _ in 0..2 {
+        let v = unique("probe");
+        calls.push(("search", v.clone(), true, vec![], Some("zzqx probe")));
+        calls.push(("get", v, false, vec![other.clone()], None));
+        let v = unique("dup");
+        calls.push(("search", v.clone(), true, vec![], Some("new thing")));
+        calls.push(("add", v.clone(), false, vec![], None));
+        calls.push(("search", v.clone(), false, vec![other.clone()], None));
+        calls.push(("get", v, false, vec![other.clone()], None));
     }
     calls
 }
@@ -436,15 +476,9 @@ async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_an
     let Some((mut pg, user, ns)) = pg().await else {
         return;
     };
-    let [missed, slow, ignored, other] = add_report_notes(&mut pg, user, ns).await;
-    log_calls(
-        &mut pg,
-        user,
-        ns,
-        50,
-        report_calls(&missed, &slow, &ignored, &other),
-    )
-    .await;
+    let notes = add_report_notes(&mut pg, user, ns).await;
+    let [missed, slow, ignored, other, served, todo] = notes.clone();
+    log_calls(&mut pg, user, ns, 50, report_calls(&notes)).await;
     let r = pg.usage_report(user, ns, 30).await.unwrap();
     let find = |action: &str, id: &str| {
         r["suggestions"]
@@ -475,6 +509,35 @@ async fn the_usage_report_names_the_words_a_note_was_missed_by_and_finds_slow_an
             .as_str()
             .unwrap()
             .contains("5 searches")
+    );
+    assert!(
+        find("hard_to_find", &slow)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("took 3.0 searches on average"),
+        "only the searches that looked for it count"
+    );
+    let none = |action: &str, id: &str| {
+        !r["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["action"] == action && s["ids"][0] == id)
+    };
+    assert!(
+        none("retitle", &other),
+        "a probe or a duplicate check is not a miss: {}",
+        r["suggestions"]
+    );
+    assert!(
+        none("unread", &served),
+        "open_project served it: {}",
+        r["suggestions"]
+    );
+    assert!(
+        none("unread", &todo),
+        "an open to-do's title is its status: {}",
+        r["suggestions"]
     );
     assert_eq!(r["keeps_words"], true);
     let recent = r["empty_searches"]["recent"].as_array().unwrap();
