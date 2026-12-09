@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 const { outputFiles } = await build({ entryPoints: ["src/about.ts"], bundle: true, format: "esm", write: false });
-const { describeUpdates, upgradeSteps } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { describeUpdates, upgradeSteps, manualImagesCommand } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 const view = (over = {}, up = {}) => ({
   current: "0.1.7", latest: "0.1.7", update_available: false, checked_at: 1000, check_error: null, auto: false,
@@ -98,4 +98,13 @@ test("upgrade steps: earlier ones done, the current one running, later ones to c
   assert.deepEqual(states("restarting"), ["done", "active", "todo"]);
   assert.deepEqual(states("reloading"), ["done", "done", "active"]);
   assert.match(upgradeSteps("installing")[0].label, /signature/);
+});
+
+test("the hand upgrade moves a pinned version to the newest one first, and takes only a plain version", () => {
+  assert.equal(
+    manualImagesCommand("0.1.26"),
+    "sed -i.bak -E 's/^(MEMR_(APP_)?VERSION)=.*/\\1=0.1.26/' .env && docker compose pull && docker compose up -d",
+  );
+  assert.equal(manualImagesCommand(null), "docker compose pull && docker compose up -d");
+  assert.equal(manualImagesCommand("0.1.26'; rm -rf ~; '"), "docker compose pull && docker compose up -d");
 });

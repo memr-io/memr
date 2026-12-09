@@ -2,7 +2,7 @@
 // spaces and members, connected apps, your data, plan and billing) through `Extensions.settingsTabs`. Every write goes through
 // `api`; the service enforces who may do what, and its message is shown as is.
 import {
-  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps, type UpdatesView, type UpgradeStage,
+  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, manualImagesCommand, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps, type UpdatesView, type UpgradeStage,
 } from "./about.js";
 import { api, ApiError } from "./api.js";
 import { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, saveFile, saveUrl, type ImportReport } from "./export.js";
@@ -262,8 +262,8 @@ export function initSettings(onLanesChange: () => Promise<void>) {
       <p class="hint upd-auto-hint"></p>
       <div class="upd-manual" hidden>
         <p class="hint upd-why"></p>
-        <p class="hint">Upgrade by hand. Installed from the published images:</p>
-        <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.images)}</pre>
+        <p class="hint">Upgrade by hand. Installed from the published images (run it in the folder of your <code>.env</code>; it first moves any version pinned there, by an earlier upgrade, to the newest one):</p>
+        <pre class="about-cmd upd-images-cmd">${escapeHtml(MANUAL_COMMANDS.images)}</pre>
         <p class="hint">Running from a clone of the repository:</p>
         <pre class="about-cmd">${escapeHtml(MANUAL_COMMANDS.clone)}</pre>
         <p class="hint">To let the app install new versions instead, get the current published compose file (it includes the updater) and start it. This keeps your <code>.env</code> and your data:</p>
@@ -277,7 +277,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
     const headline = q("p.upd-headline"), detail = q("p.upd-detail"), problem = q("p.upd-problem");
     const checkBtn = q<HTMLButtonElement>(".upd-check"), nowBtn = q<HTMLButtonElement>(".upd-now");
     const autoBox = q<HTMLInputElement>(".upd-auto"), autoHint = q(".upd-auto-hint");
-    const manual = q(".upd-manual"), why = q(".upd-why");
+    const manual = q(".upd-manual"), why = q(".upd-why"), imagesCmd = q(".upd-images-cmd");
     const progress = q(".upd-progress"), steps = q("ol.upd-steps");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let before: string | null = null;
@@ -308,6 +308,7 @@ export function initSettings(onLanesChange: () => Promise<void>) {
         : v.auto ? "On: a new version is installed as soon as it is found." : "Off: you press the button when you want a new version.";
       manual.hidden = v.upgrader.available || v.upgrader.busy; // the commands, for an install with nobody to install it
       why.textContent = d.noUpdater;
+      imagesCmd.textContent = manualImagesCommand(v.latest);
       // while an upgrade runs, follow it: the service restarts, so the page loads again once it is back on the new version
       clearTimeout(timer);
       showStage(d.busy ? "installing" : null);
