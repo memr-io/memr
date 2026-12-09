@@ -1487,3 +1487,61 @@ async fn a_call_naming_a_namespace_acts_there_and_a_non_member_is_refused() {
     assert!(ids.contains(&home.to_string().as_str()), "{ids:?}");
     assert!(!ids.contains(&stranger_ns.to_string().as_str()), "{ids:?}");
 }
+
+/// A to-do list longer than a page reads to the end with offset and next_offset, and a page that happens to be full
+/// but last says nothing about more.
+#[tokio::test]
+async fn search_pages_a_long_to_do_list_with_next_offset() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let (_, proj) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "project", "name": format!("Long list {tag}")}),
+    )
+    .await;
+    for i in 0..130 {
+        let (e, _) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "todo", "name": format!("Step {i:03} {tag}"), "parent_id": proj["id"]}),
+        )
+        .await;
+        assert!(!e);
+    }
+    let page = |offset: i64, limit: i64| json!({"kind": "todo", "project": proj["id"], "limit": limit, "offset": offset});
+    let ids = |v: &Value| -> Vec<String> {
+        v["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, first) = call_tool(&mut cx, "search", page(0, 100)).await;
+    assert_eq!(ids(&first).len(), 100, "{first}");
+    assert_eq!(first["next_offset"], 100, "{first}");
+    let (_, rest) = call_tool(&mut cx, "search", page(100, 100)).await;
+    assert_eq!(ids(&rest).len(), 30, "{rest}");
+    assert!(rest.get("next_offset").is_none(), "{rest}");
+    let mut all: Vec<String> = ids(&first).into_iter().chain(ids(&rest)).collect();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 130, "the two pages hold every to-do once");
+    // exactly one full page and nothing after it: no promise of more
+    let (_, last) = call_tool(&mut cx, "search", page(30, 100)).await;
+    assert_eq!(ids(&last).len(), 100);
+    assert!(last.get("next_offset").is_none(), "{last}");
+}

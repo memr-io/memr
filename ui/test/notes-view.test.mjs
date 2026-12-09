@@ -99,6 +99,26 @@ test("render escapes names, lights the right kind and shows the plan bar from th
   assert.match(html, /Ready to start <span class="count">1<\/span>/);
 });
 
+test("a long section shows its first 100 rows and a Show more button; each press shows 100 more", () => {
+  const rows = Array.from({ length: 250 }, (_, i) => row(`t${String(i).padStart(3, "0")}`, `Task ${i}`));
+  const shown = (html) => (html.match(/<li class="note-row/g) ?? []).length;
+  nv.shownRows.clear();
+  let html = nv.renderNotes(derive(data({ rows })), spec());
+  assert.equal(shown(html), 100);
+  assert.match(html, /data-show-more="ready">Show 100 more <span class="hint">150 not shown</);
+  nv.shownRows.set("ready", 200);
+  html = nv.renderNotes(derive(data({ rows })), spec());
+  assert.equal(shown(html), 200);
+  assert.match(html, /Show 50 more <span class="hint">50 not shown</);
+  nv.shownRows.set("ready", 300);
+  html = nv.renderNotes(derive(data({ rows })), spec());
+  assert.equal(shown(html), 250);
+  assert.doesNotMatch(html, /data-show-more/);
+  // a short section has no button at all
+  nv.shownRows.clear();
+  assert.doesNotMatch(nv.renderNotes(derive(data({ rows: rows.slice(0, 5) })), spec()), /data-show-more/);
+});
+
 test("render is the same for the same data (so a refresh can tell nothing changed)", () => {
   const d = data({ rows: [row("a", "A"), row("b", "B", { due: "2026-12-01" })] });
   const a = nv.renderNotes(derive(d), spec());

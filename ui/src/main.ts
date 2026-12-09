@@ -12,7 +12,7 @@ import { laneLabel, laneOrder, setLanes } from "./lanes.js";
 import { escapeHtml, plain, renderMarkdown } from "./markdown.js";
 import { pictureHtml, preparePicture } from "./picture.js";
 import { SHOWN_ROLES, withoutRoles, type ShownRole } from "./projects.js";
-import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, sidebarHtml, sidePathTo, whoTag, type NotesSpec } from "./notes-view.js";
+import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, ROW_PAGE, shownRows, sidebarHtml, sidePathTo, whoTag, type NotesSpec, type NotesView } from "./notes-view.js";
 import { crumbsHtml } from "./crumbs.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
@@ -350,6 +350,8 @@ function loadTasks(o: { quiet: boolean }): Promise<LoadResult> {
         return;
       }
       const v = deriveNotes(data, spec, today());
+      if (key !== shownFor) { shownRows.clear(); shownFor = key; } // another list: start again from the first rows
+      lastNotes = { v, spec, key };
       notesRows = new Map(v.rows.map((r) => [r.id, r]));
       projectName = data.scope?.name ?? "";
       mainState = "ok";
@@ -360,6 +362,21 @@ function loadTasks(o: { quiet: boolean }): Promise<LoadResult> {
     },
     fail: (e) => { mainState = "error"; setTasksPlaceholder(errorHtml(spec.pageId ? "the page" : spec.place === "pages" ? "the pages" : "the to-dos", e)); },
   });
+}
+
+// The list on screen, so "Show more" can draw more of it without asking the server again.
+let lastNotes: { v: NotesView; spec: NotesSpec; key: string } | null = null;
+let shownFor = "";
+
+function showMoreRows(section: string) {
+  if (!lastNotes) return;
+  const { v, spec, key } = lastNotes;
+  shownRows.set(section, (shownRows.get(section) ?? ROW_PAGE) + ROW_PAGE);
+  const html = renderNotes(v, spec);
+  tasksCache.set(key, html);
+  setTasksHtml(html, key, true);
+  // Keep the keyboard where it was: on the section's button while it has more to show.
+  tasksEl.querySelector<HTMLElement>(`[data-show-more="${CSS.escape(section)}"]`)?.focus();
 }
 
 function applyLimits(limits: { allowed_kinds?: string[] }) {
@@ -1506,6 +1523,7 @@ function wire() {
     }
     else if (d.treeDone !== undefined) void notesGo({ treeShowDone: !nav.treeShowDone });
     else if (d.todoWho !== undefined) void notesGo({ todoWho: d.todoWho });
+    else if (d.showMore) showMoreRows(d.showMore);
     else if (d.place) void go(tabPatch(d.place as "todos" | "pages"), { reload: true });
     else if (d.pagesHome !== undefined) void go({ place: "pages", pageId: null }, { closePanel: false });
     else if (d.sideToggle) toggleSide(d.sideToggle);
