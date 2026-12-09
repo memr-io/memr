@@ -19,12 +19,20 @@ use rustls_pki_types::pem::PemObject;
 /// Where the compose file mounts the extra authorities (read-only).
 pub const DEFAULT_FILE: &str = "/etc/memr/extra-ca.pem";
 
-/// The certificates in a PEM file (other PEM sections, such as keys, are skipped). An empty file is no certificates.
+/// The certificates in a PEM file (other PEM sections, such as keys, are skipped). An empty file is no certificates; a file
+/// with something in it but no certificate (a binary DER export, say) is an error, so it is not silently ignored.
 pub fn load(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    CertificateDer::pem_slice_iter(&bytes)
+    let certs = CertificateDer::pem_slice_iter(&bytes)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{} is not a PEM certificate file: {e}", path.display()))
+        .map_err(|e| format!("{} is not a PEM certificate file: {e}", path.display()))?;
+    if certs.is_empty() && !bytes.trim_ascii().is_empty() {
+        return Err(format!(
+            "{} holds no PEM certificate (a binary .cer export? convert it with: openssl x509 -inform der -in it.cer -out extra-ca.pem)",
+            path.display()
+        ));
+    }
+    Ok(certs)
 }
 
 /// The extra authorities of this process, read once. Problems are written to stderr the first time.
