@@ -17,9 +17,9 @@ language sql stable security definer set search_path = '' as $$
   select coalesce(max(substr(b, 8)::int), 0) from (
     select lower(e.data ->> 'claimed_by') b from public.entry e where e.namespace_id = g
     union all
-    select lower(h.after -> 'data' ->> 'claimed_by') from public.history h where h.namespace_id = g and h.tbl = 'entry'
+    select lower(h.after -> 'data' ->> 'claimed_by') from public.history h where h.namespace_id = g and h.tbl in ('entity', 'event')
     union all
-    select lower(h.before -> 'data' ->> 'claimed_by') from public.history h where h.namespace_id = g and h.tbl = 'entry'
+    select lower(h.before -> 'data' ->> 'claimed_by') from public.history h where h.namespace_id = g and h.tbl in ('entity', 'event')
   ) s where b ~ '^claude-[0-9]{1,9}$'
 $$;
 

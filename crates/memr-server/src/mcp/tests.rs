@@ -821,7 +821,35 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
     )
     .await;
     let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t6["id"]})).await;
-    assert!(num(v["by"].as_str().unwrap_or("")) > Some(picked), "{v}");
+    let by6 = v["by"].as_str().unwrap_or("").to_string();
+    assert!(num(&by6) > Some(picked), "{v}");
+    // a namespace with no counter yet (numbered before this change) starts above every number in its history,
+    // also those only finished to-dos ever showed
+    for id in [&t5["id"], &t6["id"]] {
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": id, "changes": {"status": "done"}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+    }
+    let ns = cx.ns;
+    cx.pg
+        .exec_service(
+            "delete from private.claim_numbers where namespace_id = $1",
+            &[&ns],
+        )
+        .await
+        .unwrap();
+    let (_, t7) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Seven", "parent_id": proj["id"]}),
+    )
+    .await;
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t7["id"]})).await;
+    assert!(num(v["by"].as_str().unwrap_or("")) > num(&by6), "{v}");
     // a name the agent picks itself is refused
     let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
     assert!(
