@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 candle-core = "0.9"
 candle-nn = "0.9"
-candle-transformers = "0.9"
+candle-transformers = "0.11"
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 serde_json = "1"
 sha2 = "0.11"
