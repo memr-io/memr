@@ -165,7 +165,7 @@ impl<R: Read + Seek> Bundle<R> {
         let mut declared: u64 = 0;
         for i in 0..zip.len() {
             let f = zip.by_index_raw(i).map_err(|e| e.to_string())?;
-            let name = f.name().to_string();
+            let name = f.name().map_err(|e| e.to_string())?.into_owned();
             if !safe_name(&name) || f.enclosed_name().is_none() || f.is_symlink() {
                 return Err(format!(
                     "the zip file holds {name:?}, which could lead outside a folder"

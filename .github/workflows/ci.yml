@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
@@ -63,7 +63,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Updater script (against stand-ins for docker and cosign)
         run: sh updater/test.sh
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install the app (its browser tests run against memrd at the end of db/test.sh)
