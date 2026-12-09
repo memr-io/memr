@@ -54,6 +54,17 @@ export const MANUAL_COMMANDS = {
   images: "docker compose pull && docker compose up -d",
   clone: "git pull && docker compose up -d --build",
 };
+/**
+ * The hand upgrade for an install from the published images. Upgrades made by the updater pin the version in .env
+ * (MEMR_APP_VERSION, MEMR_VERSION), so a plain pull would fetch the pinned version again: with the newest version known,
+ * the command first moves any such pin to it (lines that are not there are left alone). Only a plain x.y.z goes into the
+ * command, whatever the registry answered.
+ */
+export function manualImagesCommand(latest: string | null): string {
+  if (!latest || !/^\d+\.\d+\.\d+$/.test(latest)) return MANUAL_COMMANDS.images;
+  return `sed -i.bak -E 's/^(MEMR_(APP_)?VERSION)=.*/\\1=${latest}/' .env && ${MANUAL_COMMANDS.images}`;
+}
+
 /** How to get the updater on an install that has none (its compose file is older) or whose updater is stopped. */
 export const ENABLE_UPDATER = "docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml && docker compose up -d";
 
