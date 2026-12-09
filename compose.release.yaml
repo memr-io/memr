@@ -4,7 +4,8 @@
 #   docker compose up -d
 #   docker compose exec memr /memrd setup-code    # then open http://127.0.0.1:8787/
 # MEMR_VERSION pins a release (default: the latest). New releases show in Settings → About, where the `updater` service
-# below installs them. Delete that service to upgrade by hand: `docker compose pull && docker compose up -d`.
+# below installs them. Delete that service to upgrade by hand: `docker compose pull && docker compose up -d`. Each upgrade the
+# updater made is pinned in .env (MEMR_APP_VERSION, MEMR_VERSION): change or remove those lines first, or the pull fetches that version again.
 name: memr
 
 services:
