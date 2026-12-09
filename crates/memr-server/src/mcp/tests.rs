@@ -781,6 +781,47 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
     // it can still renew the first
     let (_, again) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "n": num(&by1)})).await;
     assert!(again["already_yours"] == true, "{again}");
+    // both chats finish everything: their numbers are no longer held by a live claim, but the chats go on using them,
+    // so a new chat must get a fresh number, never one handed out before (it could then renew the others' to-dos)
+    for id in &ids {
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": id, "changes": {"status": "done"}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+    }
+    let (_, t4) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Four", "parent_id": proj["id"]}),
+    )
+    .await;
+    let (_, fresh) = call_tool(&mut cx, "claim_task", json!({"id": t4["id"]})).await;
+    let by3 = fresh["by"].as_str().unwrap_or("").to_string();
+    assert!(
+        fresh["claimed"] == true && num(&by3) > num(&by1).max(num(&by2)),
+        "{fresh}"
+    );
+    // a number passed back that was never handed out is not handed out later either
+    let (_, t5) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Five", "parent_id": proj["id"]}),
+    )
+    .await;
+    let picked = num(&by3).unwrap() + 5;
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t5["id"], "n": picked})).await;
+    assert!(v["claimed"] == true, "{v}");
+    let (_, t6) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Six", "parent_id": proj["id"]}),
+    )
+    .await;
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t6["id"]})).await;
+    assert!(num(v["by"].as_str().unwrap_or("")) > Some(picked), "{v}");
     // a name the agent picks itself is refused
     let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
     assert!(
