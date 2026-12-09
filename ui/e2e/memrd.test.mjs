@@ -335,3 +335,41 @@ test("memrd · Settings · Your data: an export file is previewed, imported on c
   assert.equal(foreign.status, 403);
   assert.deepEqual(page.errors, []);
 });
+
+test("memrd · Pages: a page holds its to-dos past the first 100 of the install, and a long list shows more on request", { skip }, async () => {
+  await start();
+  const t = Math.random().toString(36).slice(2, 8);
+  const made = [];
+  const add = async (body) => { const r = await memrd.api("POST", "entities", body); made.push(r.id); return r.id; };
+  try {
+    const small = await add({ kind: "project", name: `Few ${t}` });
+    for (let i = 0; i < 5; i++) await add({ kind: "todo", name: `Inside ${i} ${t}`, meta: { status: "open" }, parent_id: small });
+    // 120 newer to-dos elsewhere sort ahead of those five in the install's list
+    const big = await add({ kind: "project", name: `Many ${t}` });
+    for (let i = 0; i < 120; i += 20) {
+      await Promise.all(Array.from({ length: 20 }, (_, k) => add({ kind: "todo", name: `Item ${String(i + k).padStart(3, "0")} ${t}`, meta: { status: "open" }, parent_id: big })));
+    }
+    const rows = (page) => page.locator("#tasks li.note-row");
+    let page = await open(DESKTOP, `timeline=0#entity=${encodeURIComponent(small)}`);
+    await page.locator("#tasks h1, #tasks h2", { hasText: `Few ${t}` }).first().waitFor({ timeout: 8000 });
+    await page.locator("#tasks [data-todo-view=open]").click(); // a page opens on Inside (its tree)
+    await page.waitForFunction(() => document.querySelectorAll("#tasks li.note-row").length === 5, null, { timeout: 4000 })
+      .catch(async () => assert.fail(`the page shows ${await rows(page).count()} rows, not its 5: ${(await page.locator("#tasks").innerText()).slice(0, 600)}`));
+    await page.locator("#tasks li.note-row", { hasText: `Inside 4 ${t}` }).waitFor({ timeout: 2000 });
+
+    page = await open(DESKTOP, `timeline=0#entity=${encodeURIComponent(big)}`);
+    const more = page.locator("#tasks [data-show-more]");
+    await page.locator("#tasks h1, #tasks h2", { hasText: `Many ${t}` }).first().waitFor({ timeout: 8000 });
+    await page.locator("#tasks [data-todo-view=open]").click();
+    await more.waitFor({ timeout: 8000 });
+    assert.equal(await rows(page).count(), 100);
+    assert.match(await more.innerText(), /Show 20 more\s*20 not shown/);
+    await more.click();
+    await page.waitForFunction(() => document.querySelectorAll("#tasks li.note-row").length === 120, null, { timeout: 4000 });
+    assert.equal(await more.count(), 0, "nothing left to show");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    // the shared install's lists stay short for the other tests
+    for (const id of made.reverse()) await fetch(`${base}/api/entities/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+  }
+});

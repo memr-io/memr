@@ -320,23 +320,34 @@ const rowHtml = (r: NoteRow, v: NotesView): string => {
       </div></li>`;
 };
 
+/** How many rows a list section shows before "Show more", and how many more each press adds. */
+export const ROW_PAGE = 100;
+/** Rows shown so far in each section of the list on screen (by section key); cleared when another list opens. */
+export const shownRows = new Map<string, number>();
+
 const bodyHtml = (v: NotesView, spec: NotesSpec): string => {
-  const list = (items: NoteRow[]) => `<ul class="rows notes">${items.map((r) => rowHtml(r, v)).join("")}</ul>`;
+  // A long section shows its first rows and a button for the next ones, so thousands of to-dos stay quick to draw.
+  const list = (items: NoteRow[], key: string) => {
+    const shown = shownRows.get(key) ?? ROW_PAGE;
+    const left = items.length - shown;
+    const more = left > 0 ? `<button type="button" class="secondary show-more" data-show-more="${escapeHtml(key)}">Show ${Math.min(left, ROW_PAGE)} more <span class="hint">${left} not shown</span></button>` : "";
+    return `<ul class="rows notes">${items.slice(0, shown).map((r) => rowHtml(r, v)).join("")}</ul>${more}`;
+  };
   const b = v.body;
   const cleanup = v.expired.length ? `<h3 class="note-group">Needs a decision <span class="count">${v.expired.length}</span></h3>
-    <p class="meta">These belong to events that have passed and were never finished. Nothing is deleted for you: mark each done, archive it, delete it, or open its event to move the date.</p>${list(v.expired)}` : "";
+    <p class="meta">These belong to events that have passed and were never finished. Nothing is deleted for you: mark each done, archive it, delete it, or open its event to move the date.</p>${list(v.expired, "expired")}` : "";
   let content: string;
   if (b.type === "tree") content = treeHtml(b.nodes, v.today, spec.treeShowDone);
   else if (b.type === "empty") content = `<p class="meta empty-note">${b.text}</p>`;
   else if (b.type === "plan") {
     content = `<p class="meta">Work through the steps in order. Everything within a step can happen at the same time.</p>
-      ${b.steps.map(({ n, rows }) => `<h3 class="note-group">Step ${n + 1} <span class="hint">${n === 0 ? "can start now" : `after step ${n}`}</span></h3>${list(rows)}`).join("")}`;
+      ${b.steps.map(({ n, rows }) => `<h3 class="note-group">Step ${n + 1} <span class="hint">${n === 0 ? "can start now" : `after step ${n}`}</span></h3>${list(rows, `step-${n}`)}`).join("")}`;
   } else if (b.type === "open") {
-    content = `${b.taken.length ? `<h3 class="note-group">In progress <span class="count">${b.taken.length}</span></h3>${list(b.taken)}` : ""}
-      ${b.ready.length ? `<h3 class="note-group">Ready to start <span class="count">${b.ready.length}</span></h3>${list(b.ready)}` : ""}
-      ${b.waiting.length ? `<h3 class="note-group">Waiting on others <span class="count">${b.waiting.length}</span></h3>${list(b.waiting)}` : ""}`;
+    content = `${b.taken.length ? `<h3 class="note-group">In progress <span class="count">${b.taken.length}</span></h3>${list(b.taken, "taken")}` : ""}
+      ${b.ready.length ? `<h3 class="note-group">Ready to start <span class="count">${b.ready.length}</span></h3>${list(b.ready, "ready")}` : ""}
+      ${b.waiting.length ? `<h3 class="note-group">Waiting on others <span class="count">${b.waiting.length}</span></h3>${list(b.waiting, "waiting")}` : ""}`;
   } else if (b.type === "pages") content = pageListHtml(b.nodes);
-  else content = list(b.rows);
+  else content = list(b.rows, "list");
   return cleanup ? cleanup + content : content;
 };
 

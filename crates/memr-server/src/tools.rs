@@ -248,8 +248,28 @@ impl Ctx<'_> {
         limit: i32,
         tag: Option<&str>,
     ) -> Result<Vec<Value>, String> {
+        self.notes_from(
+            kind, status, parent, assignee, ready, blocked, limit, tag, 0,
+        )
+        .await
+    }
+
+    /// The same, skipping the first `offset` rows of the list's order (for paging past 100).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn notes_from(
+        &mut self,
+        kind: &str,
+        status: Option<Vec<String>>,
+        parent: Option<&str>,
+        assignee: Option<&str>,
+        ready: bool,
+        blocked: bool,
+        limit: i32,
+        tag: Option<&str>,
+        offset: i32,
+    ) -> Result<Vec<Value>, String> {
         let ns = self.ns;
-        self.q("select to_jsonb(t) from public.list_notes($1, $2, $3::text[], $4, $5, $6, $7, $8, $9) t", &[&ns, &kind, &status, &tag, &assignee, &ready, &blocked, &limit, &parent]).await
+        self.q("select to_jsonb(t) from public.list_notes($1, $2, $3::text[], $4, $5, $6, $7, $8, $9, $10) t", &[&ns, &kind, &status, &tag, &assignee, &ready, &blocked, &limit, &parent, &offset]).await
     }
 
     async fn today(&mut self) -> Result<String, String> {
@@ -776,7 +796,7 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
             return Ok(json!({"notes": [], "note": NOT_ON_PLAN}));
         }
         if query.is_none() {
-            return list_notes(cx, a, k, paging.limit).await;
+            return list_notes(cx, a, k, paging.limit, paging.offset).await;
         }
     }
     let needs_detail = b(a, "needs_detail") == Some(true);
@@ -808,8 +828,30 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
     overview(cx).await
 }
 
+/// One row of a note list as the search tool shows it: claim, blockers and parent only when there are any.
+fn note_row(r: &Value) -> Value {
+    let mut o = obj(r);
+    let blocked_by = o.remove("blocked_by");
+    let parent = o.remove("parent");
+    let claimed = o.remove("claimed");
+    if let Some(c) = claimed.filter(truthy) {
+        o.insert("claimed".into(), c);
+    }
+    if blocked_by
+        .as_ref()
+        .and_then(Value::as_array)
+        .is_some_and(|x| !x.is_empty())
+    {
+        o.insert("blocked_by".into(), blocked_by.unwrap());
+    }
+    if let Some(p) = parent.filter(truthy) {
+        o.insert("parent".into(), p);
+    }
+    Value::Object(o)
+}
+
 /// A list of one kind of note (to-dos by default open, in progress and expired), filtered by status, parent, assignee and tag.
-async fn list_notes(cx: &mut Ctx<'_>, a: &Value, k: &str, limit: i64) -> R {
+async fn list_notes(cx: &mut Ctx<'_>, a: &Value, k: &str, limit: i64, offset: i64) -> R {
     let status = s(a, "status").map(String::from).unwrap_or_else(|| {
         if k == "todo" {
             "open".into()
@@ -830,46 +872,49 @@ async fn list_notes(cx: &mut Ctx<'_>, a: &Value, k: &str, limit: i64) -> R {
         Some(vec![status])
     };
     let parent = s(a, "parent").or(s(a, "project"));
+    let (limit, offset) = (
+        limit.clamp(1, 100) as i32,
+        offset.clamp(0, i32::MAX as i64) as i32,
+    );
+    let (assignee, tag) = (s(a, "assignee"), s(a, "tag"));
     let notes = cx
-        .notes_of(
+        .notes_from(
             k,
-            wanted,
+            wanted.clone(),
             parent,
-            s(a, "assignee"),
+            assignee,
             ready,
             blocked,
-            limit as i32,
-            s(a, "tag"),
+            limit,
+            tag,
+            offset,
         )
         .await?;
-    let rows: Vec<Value> = notes
-        .iter()
-        .map(|r| {
-            let mut o = obj(r);
-            let blocked_by = o.remove("blocked_by");
-            let parent = o.remove("parent");
-            let claimed = o.remove("claimed");
-            if let Some(c) = claimed.filter(truthy) {
-                o.insert("claimed".into(), c);
-            }
-            if blocked_by
-                .as_ref()
-                .and_then(Value::as_array)
-                .is_some_and(|x| !x.is_empty())
-            {
-                o.insert("blocked_by".into(), blocked_by.unwrap());
-            }
-            if let Some(p) = parent.filter(truthy) {
-                o.insert("parent".into(), p);
-            }
-            Value::Object(o)
-        })
-        .collect();
+    // A full page may be the last one: one row past it says whether there is more.
+    let more = notes.len() as i32 == limit
+        && !cx
+            .notes_from(
+                k,
+                wanted,
+                parent,
+                assignee,
+                ready,
+                blocked,
+                1,
+                tag,
+                offset + limit,
+            )
+            .await?
+            .is_empty();
+    let rows: Vec<Value> = notes.iter().map(note_row).collect();
     let mut out = json!({"notes": rows});
-    if notes.len() as i64 >= limit {
+    if more {
+        let next = offset + limit;
+        out["next_offset"] = json!(next);
         out["note"] = json!(format!(
-            "Showing the first {}; raise limit (up to 100) or narrow by status or tag.",
-            notes.len()
+            "Showing {} from {}; call again with offset {next} for more, or narrow by status, assignee or tag.",
+            notes.len(),
+            offset + 1
         ));
     }
     Ok(out)
