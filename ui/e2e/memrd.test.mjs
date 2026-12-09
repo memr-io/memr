@@ -110,7 +110,7 @@ test("memrd · Settings · About: the version is shown", { skip }, async () => {
 test("memrd · Settings · About: the updates section, and the automatic-upgrade setting is kept", { skip }, async () => {
   const page = await open(DESKTOP);
   const dlg = page.locator("#settings-dialog");
-  const box = dlg.locator("input.upd-auto");
+  const box = dlg.locator("input.upd-auto:enabled"); // enabled once the saved setting has loaded
   await page.locator("#open-settings").click();
   await page.locator(".settings-tabs [data-tab=about]").click();
   await box.waitFor({ timeout: 4000 });
