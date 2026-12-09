@@ -161,6 +161,7 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
+        .tls_config(memr_tls::ureq_tls())
         .build()
         .into()
 }

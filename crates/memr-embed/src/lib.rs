@@ -88,6 +88,7 @@ pub fn ensure_model(dir: &Path) -> Result<(), String> {
         let mut res = ureq::get(f.url)
             .config()
             .timeout_global(Some(std::time::Duration::from_secs(600)))
+            .tls_config(memr_tls::ureq_tls())
             .build()
             .call()
             .map_err(|e| format!("downloading {}: {e}", f.name))?;

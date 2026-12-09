@@ -346,6 +346,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
+        .tls_config(memr_tls::ureq_tls())
         .build()
         .into()
 }

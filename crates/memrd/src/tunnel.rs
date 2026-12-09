@@ -151,7 +151,15 @@ async fn session(cfg: &Config, token: &str, claims: &Claims, handle: &McpHandle)
         .max_frame_size(Some(MAX_FRAME_BYTES + 4096));
     let (mut ws, _) = tokio::time::timeout(
         Duration::from_secs(20),
-        tokio_tungstenite::connect_async_with_config(cfg.url.as_str(), Some(ws_cfg), false),
+        // the extra certificate authorities, if the person named any (a network that inspects TLS)
+        tokio_tungstenite::connect_async_tls_with_config(
+            cfg.url.as_str(),
+            Some(ws_cfg),
+            false,
+            Some(tokio_tungstenite::Connector::Rustls(
+                memr_tls::rustls_config(),
+            )),
+        ),
     )
     .await
     .context("connecting to the relay timed out")?

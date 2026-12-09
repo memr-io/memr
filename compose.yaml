@@ -55,6 +55,9 @@ services:
       MEMR_EMBEDDINGS: ${MEMR_EMBEDDINGS:-on}
     volumes:
       - home:/data
+      # Extra certificate authorities to trust for outbound TLS, for a network that inspects it (a company VPN or proxy):
+      # MEMR_EXTRA_CA_FILE in .env names a PEM file. Unset, nothing extra is trusted.
+      - ${MEMR_EXTRA_CA_FILE:-/dev/null}:/etc/memr/extra-ca.pem:ro
     ports:
       - "${MEMR_BIND:-127.0.0.1}:${MEMR_PORT:-8787}:8787"
     depends_on:

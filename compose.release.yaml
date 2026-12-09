@@ -53,6 +53,9 @@ services:
       MEMR_UPDATES_DIR: /updates
     volumes:
       - home:/data
+      # Extra certificate authorities to trust for outbound TLS, for a network that inspects it (a company VPN or proxy):
+      # MEMR_EXTRA_CA_FILE in .env names a PEM file. Unset, nothing extra is trusted.
+      - ${MEMR_EXTRA_CA_FILE:-/dev/null}:/etc/memr/extra-ca.pem:ro
       - updates:/updates
     ports:
       - "${MEMR_BIND:-127.0.0.1}:${MEMR_PORT:-8787}:8787"
@@ -89,10 +92,12 @@ services:
       MEMR_REGISTRY: ${MEMR_REGISTRY:-ghcr.io/memr-io}        # where the service's image comes from (a mirror, say)
       MEMR_BACKUP_KEEP: ${MEMR_BACKUP_KEEP:-5}                # backups kept after an upgrade (0: never remove any)
       TUF_ROOT: /tmp/tuf   # where cosign keeps its trust cache (this container is read-only; /tmp is a tmpfs)
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/memr   # cosign trusts the extra authorities below too
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - updates:/updates
       - ./:/project
+      - ${MEMR_EXTRA_CA_FILE:-/dev/null}:/etc/memr/extra-ca.pem:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

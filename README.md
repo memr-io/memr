@@ -46,6 +46,7 @@ Add any of these to `~/memr/.env`, then run `docker compose up -d`.
 | `MEMR_AUTH=none` | no sign-in (your own machine only) |
 | `MEMR_EMBEDDINGS=off` | keyword search only, no model download |
 | `MEMR_TOOL_STATS=off` | no usage log |
+| `MEMR_EXTRA_CA_FILE=./extra-ca.pem` | also trust this certificate authority (PEM) for connections out, for a network that inspects TLS such as a company VPN; Mozilla's list is still trusted |
 
 To give this install its own name (shown as the app's title instead of "memr"), use Settings → About in the app.
 

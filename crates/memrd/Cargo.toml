@@ -24,6 +24,7 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 uuid = "1"
 sha2 = "0.11"
 argon2 = "0.6.0"
+memr-tls = { path = "../memr-tls" }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 serde = "1"
 
