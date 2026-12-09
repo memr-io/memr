@@ -165,4 +165,9 @@ fn load_reports_a_missing_or_broken_file() {
         "-----BEGIN CERTIFICATE-----\nnot base64!\n-----END CERTIFICATE-----\n",
     );
     assert!(load(&broken).is_err());
+    // a DER export has no PEM sections at all: that must be reported, not read as "no extra authorities"
+    let s = interceptor();
+    let der = std::env::temp_dir().join(format!("memr-tls-{}/ca.cer", std::process::id()));
+    std::fs::write(&der, s.ca.as_ref()).unwrap();
+    assert!(load(&der).unwrap_err().contains("no PEM certificate"));
 }

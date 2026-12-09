@@ -452,6 +452,9 @@ struct ServeOpts<'a> {
 /// `memrd serve`: answer MCP, the API and the app over HTTP until stopped.
 async fn serve(cli: &Cli, dir: &Path, opts: &ServeOpts<'_>) -> Result<()> {
     let listen = opts.listen;
+    // read the extra certificate authorities now, so the log says at start whether they were found (not only at the
+    // first connection out, which can be a minute later)
+    memr_tls::extra_roots();
     let url = cli
         .database_url
         .clone()
