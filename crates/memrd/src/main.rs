@@ -410,6 +410,9 @@ fn print_env() -> Result<()> {
     println!(
         "# MEMR_BIND=0.0.0.0         # also reachable from your network (default: this machine only); keep token sign-in"
     );
+    println!(
+        "# MEMR_EXTRA_CA_FILE=./extra-ca.pem   # a network that inspects TLS (company VPN or proxy): its root certificate, PEM"
+    );
     Ok(())
 }
 

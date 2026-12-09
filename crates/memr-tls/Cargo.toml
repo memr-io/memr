@@ -1,0 +1,19 @@
+[package]
+name = "memr-tls"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+webpki-root-certs = "1"
+webpki-roots = "1"
+
+[dev-dependencies]
+rcgen = "0.14"
+
+[lints]
+workspace = true

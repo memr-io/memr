@@ -2,9 +2,25 @@
 # Install self-hosted memr into ~/memr (or $MEMR_DIR) and start it. Needs Docker with Compose.
 #   curl -fsSL https://raw.githubusercontent.com/memr-io/memr/main/install.sh | sh
 # Safe to run again: it keeps your compose.yaml, .env and data.
+# Behind a network that inspects TLS (a company VPN or proxy), name its root certificate so memr trusts it too:
+#   curl -fsSL https://raw.githubusercontent.com/memr-io/memr/main/install.sh | MEMR_EXTRA_CA_FILE=/path/to/root.pem sh
 set -eu
 
 die() { echo "memr: $*" >&2; exit 1; }
+
+# extra_ca <pem file>: copy it into the install folder and name it in .env, so the service and the updater trust it too.
+extra_ca() {
+  [ -f "$1" ] || die "MEMR_EXTRA_CA_FILE: no file at $1"
+  grep -q -- "-----BEGIN CERTIFICATE-----" "$1" || die "MEMR_EXTRA_CA_FILE: $1 is not a PEM certificate file"
+  if [ "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" != "$PWD/extra-ca.pem" ]; then
+    cp "$1" extra-ca.pem.tmp && mv extra-ca.pem.tmp extra-ca.pem
+  fi
+  chmod 644 extra-ca.pem
+  grep -v '^MEMR_EXTRA_CA_FILE=' .env > .env.tmp || true
+  echo "MEMR_EXTRA_CA_FILE=./extra-ca.pem" >> .env.tmp
+  cat .env.tmp > .env && rm -f .env.tmp
+  grep -q extra-ca compose.yaml || echo "memr: your compose.yaml is older than extra-ca support; to use it, move compose.yaml aside and run this again" >&2
+}
 
 # Everything is inside main, so a download cut off part way runs nothing.
 main() {
@@ -14,6 +30,10 @@ main() {
   command -v docker >/dev/null 2>&1 || die "Docker is needed: https://docs.docker.com/get-docker/"
   docker compose version >/dev/null 2>&1 || die "Docker Compose is needed: https://docs.docker.com/compose/install/"
   docker info >/dev/null 2>&1 || die "cannot reach Docker. Is it running, and may this user use it?"
+
+  # a relative path means the folder this was run from, not the install folder
+  ca=${MEMR_EXTRA_CA_FILE:-}
+  case $ca in '' | /*) ;; *) ca="$PWD/$ca" ;; esac
 
   mkdir -p "$dir"
   cd "$dir"
@@ -33,6 +53,8 @@ main() {
     (umask 077; docker run --rm "$image" env > .env.tmp)
     mv .env.tmp .env
   fi
+
+  if [ -n "$ca" ]; then extra_ca "$ca"; fi
 
   docker compose up -d </dev/null
 

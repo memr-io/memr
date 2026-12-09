@@ -18,6 +18,7 @@ uuid = "1"
 regex = "1"
 futures-util = { version = "0.3", default-features = false }
 tower-http = { version = "0.7", default-features = false, features = ["fs"] }
+memr-tls = { path = "../memr-tls" }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

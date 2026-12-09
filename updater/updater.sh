@@ -91,7 +91,22 @@ project_name() {
   printf '%s' "$PROJECT_NAME"
 }
 
-dc() { docker compose -p "$(project_name)" --project-directory "$PROJECT" -f "$PROJECT/$COMPOSE_FILE_NAME" "$@"; }
+# The host directory mounted at $PROJECT (this container's own mount says which). Compose resolves the relative paths of the
+# compose file and .env (`./:/project`, a MEMR_EXTRA_CA_FILE of ./extra-ca.pem) against the project directory, and the Docker
+# daemon reads them on the host: they must mean the person's folder, not this container's /project.
+HOSTDIR=
+host_dir() {
+  if [ -z "$HOSTDIR" ]; then
+    HOSTDIR=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$PROJECT\"}}{{.Source}}{{end}}{{end}}" "$(hostname)" 2>/dev/null)
+  fi
+  printf '%s' "$HOSTDIR"
+}
+
+# compose reads the files here, but resolves paths against the host folder (or here, when that cannot be told)
+dc() {
+  pd=$(host_dir)
+  docker compose -p "$(project_name)" --project-directory "${pd:-$PROJECT}" --env-file "$ENVFILE" -f "$PROJECT/$COMPOSE_FILE_NAME" "$@"
+}
 
 # is $1 a higher version than $2 (both x.y.z)?
 ver_gt() {
@@ -280,7 +295,7 @@ bring_along() {
 hand_over() {
   # `./:/project` in the compose file means the host directory the person runs compose in; from inside a container the helper
   # must give compose that host path (this container's own mount tells it), or the new updater would mount a path that is not there.
-  hostdir=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$PROJECT\"}}{{.Source}}{{end}}{{end}}" "$(hostname)" 2>/dev/null)
+  hostdir=$(host_dir)
   [ -n "$hostdir" ] || return 1
   docker rm -f memr-updater-handover >/dev/null 2>&1
   docker run -d --rm --name memr-updater-handover --volumes-from "$(hostname)" \

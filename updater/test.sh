@@ -57,7 +57,7 @@ case "$1" in
     esac ;;
   compose)
     shift
-    while [ "$#" -gt 0 ]; do case "$1" in -p|--project-directory|-f) shift 2 ;; *) break ;; esac; done
+    while [ "$#" -gt 0 ]; do case "$1" in -p|--project-directory|--env-file|-f) shift 2 ;; *) break ;; esac; done
     case "$1" in
       ps) case "$*" in *" db"*) [ -f "$SB/dbrunning" ] && echo cid-db ;; *) echo "cid-$(cat "$SB/running")" ;; esac ;;
       run)
@@ -305,6 +305,7 @@ check "the service swaps before the database is recreated" before "$SB/calls" 'u
 check "a helper from the new updater image replaces the updater" has "$SB/calls" "ghcr.io/memr-io/memr-updater:0.1.8 -c"
 check "the helper has the updater's mounts and no more rights" has "$SB/calls" "--volumes-from .*--cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true"
 check "the helper gives compose the host's project path, not its own" has "$SB/calls" " /srv/memr $SB/project compose.yaml"
+check "compose resolves paths against the host folder (a relative MEMR_EXTRA_CA_FILE is the person's file)" has "$SB/calls" "docker compose -p memr --project-directory /srv/memr --env-file $SB/project/.env -f $SB/project/compose.yaml up -d --no-deps memr"
 check "the helper starts after the database is done" before "$SB/calls" 'up -d --no-deps db' 'docker run -d'
 check "old backups are pruned before the hand-over (the helper replaces this container)" before "$SB/calls" 'entrypoint sh backup' 'docker run -d'
 check "and only once" count "$SB/calls" 'entrypoint sh backup' 1
@@ -357,6 +358,7 @@ check "failed, nothing changed" [ "$(last result)" = failed ] && [ "$(running)" 
 echo "# the updater cannot tell where its project is on the host"
 full; UPV=0.1.7 STUB_HOST_DIR= run 0.1.8
 check "failed, with what to run, and no half-started helper" [ "$(last result)" = failed ] && hasnt "$SB/calls" "docker run -d"
+check "compose falls back to the project directory it can see" has "$SB/calls" "--project-directory $SB/project --env-file"
 
 echo "# the updater cannot start its helper"
 full; UPV=0.1.7 STUB_HANDOVER_FAIL=1 run 0.1.8
