@@ -1614,3 +1614,80 @@ async fn search_pages_a_long_to_do_list_with_next_offset() {
     assert_eq!(ids(&last).len(), 100);
     assert!(last.get("next_offset").is_none(), "{last}");
 }
+
+#[tokio::test]
+async fn renaming_a_note_keeps_the_links_to_it() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let old = format!("Guide {tag} (repos, releases)");
+    let (e, a) = call_tool(&mut cx, "add", json!({"kind": "note", "name": old})).await;
+    assert!(!e, "{a}");
+    let detail = format!(
+        "See [[{old}#Repos|the guide]] and [[{}]]; [[{old} part two]] is another page.",
+        old.to_uppercase()
+    );
+    let (e, b) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "note", "name": format!("Linker {tag}"), "detail": detail}),
+    )
+    .await;
+    assert!(!e, "{b}");
+    let backlinked = |g: &Value| {
+        g["backlinks"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x["id"] == b["id"]))
+    };
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": a["id"]})).await;
+    assert!(backlinked(&g), "{g}");
+
+    // renamed: the links follow, keeping the section and the label; a longer title that only starts the same is left
+    let new = format!("Guide {tag} (repos)");
+    let (e, v) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": a["id"], "changes": {"name": new}}),
+    )
+    .await;
+    assert!(!e, "{v}");
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": b["id"]})).await;
+    assert_eq!(
+        g["detail"],
+        format!("See [[{new}#Repos|the guide]] and [[{new}]]; [[{old} part two]] is another page."),
+        "{g}"
+    );
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": a["id"]})).await;
+    assert!(backlinked(&g), "{g}");
+
+    // renamed to a title another note has: a link by title would be ambiguous, so it names the id
+    let shared = format!("Shared {tag}");
+    let (_, _) = call_tool(&mut cx, "add", json!({"kind": "note", "name": shared})).await;
+    let (e, v) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": a["id"], "changes": {"name": shared}}),
+    )
+    .await;
+    assert!(!e, "{v}");
+    let aid = a["id"].as_str().unwrap();
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": b["id"]})).await;
+    assert_eq!(
+        g["detail"],
+        format!("See [[{aid}#Repos|the guide]] and [[{aid}]]; [[{old} part two]] is another page."),
+        "{g}"
+    );
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": a["id"]})).await;
+    assert!(backlinked(&g), "{g}");
+}
