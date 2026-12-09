@@ -17,7 +17,7 @@
     "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs"
   },
   "dependencies": {
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "marked": "^18.1.2"
   },
   "devDependencies": {

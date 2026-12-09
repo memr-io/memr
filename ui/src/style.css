@@ -971,3 +971,7 @@ body:not(.tasks-mode)[data-view="graph"] .feed { display: none; }
   .upd-bar span { animation: none; left: 0; width: 100%; opacity: 0.6; }
   .upd-step.active::before, .upd-step.done::before { animation: none; }
 }
+
+/* "Show more" under a long section of the to-do list */
+.show-more { margin: 8px 0 16px; }
+.show-more .hint { margin-left: 6px; }

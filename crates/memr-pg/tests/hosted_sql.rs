@@ -579,3 +579,224 @@ async fn search_cost_does_not_grow_with_every_entry_per_match() {
         "search over 4000 entries took {took:?}"
     );
 }
+
+/// The policies ask once per query which namespaces the caller may read or write
+/// (db/migrations/20261209100000_policies_check_namespace_once.sql). Those arrays must hold exactly the namespaces
+/// for which the per-row private.can_read / can_write say yes, for every member role and namespace state.
+#[tokio::test]
+async fn policy_namespace_arrays_match_can_read_and_can_write() {
+    let Some((_pg, user, ns)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (mut c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let tx = c.transaction().await.unwrap(); // rolled back: the role and state changes never stay
+    let agree = |who: Uuid| {
+        format!(
+            "select set_config('request.jwt.claims', '{{\"sub\":\"{who}\",\"role\":\"authenticated\"}}', true); \
+             select (select coalesce(array_agg(id order by id), '{{}}') from public.namespaces where private.can_read(id)) \
+                      = (select coalesce(array_agg(x order by x), '{{}}') from unnest(private.readable_namespaces()) x) \
+                and (select coalesce(array_agg(id order by id), '{{}}') from public.namespaces where private.can_write(id)) \
+                      = (select coalesce(array_agg(x order by x), '{{}}') from unnest(private.writable_namespaces()) x)"
+        )
+    };
+    let check = |what: String| {
+        let tx = &tx;
+        async move {
+            let msgs = tx.simple_query(&what).await.unwrap();
+            let last = msgs
+                .iter()
+                .filter_map(|m| match m {
+                    tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
+                    _ => None,
+                })
+                .last()
+                .unwrap();
+            assert_eq!(last, "t", "{what}");
+        }
+    };
+    check(agree(Uuid::new_v4())).await; // a stranger: both empty
+    for role in ["owner", "admin", "member", "read_only"] {
+        for state in ["active", "read_only", "export_only", "hidden"] {
+            tx.execute(
+                "update public.namespace_members set role = $3 where namespace_id = $1 and user_id = $2",
+                &[&ns, &user, &role],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "update public.namespaces set state = $2 where id = $1",
+                &[&ns, &state],
+            )
+            .await
+            .unwrap();
+            check(agree(user)).await;
+        }
+    }
+    tx.rollback().await.unwrap();
+}
+
+/// A 384-number vector at cosine distance `d` from the query's direction (axis 0), leaning towards axis `k`, so each
+/// entry can sit at a chosen distance from the query and from the others (`k` is 1 or more; `vec_at(0.0, 1)` is the query).
+fn vec_at(d: f64, k: usize) -> String {
+    let mut v = vec![0f64; 384];
+    v[k] = (1.0 - (1.0 - d) * (1.0 - d)).sqrt();
+    v[0] = 1.0 - d;
+    format!(
+        "[{}]",
+        v.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+type VecEntry<'a> = (String, &'a str, i16, Option<f64>);
+
+/// Adds `entries` (title, kind, importance, distance from the query or none for no vector) to the namespace, in `tx`.
+async fn add_with_vectors(
+    tx: &tokio_postgres::Transaction<'_>,
+    ns: Uuid,
+    entries: &[VecEntry<'_>],
+) {
+    let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
+    for (i, (title, kind, importance, d)) in entries.iter().enumerate() {
+        let id = format!("{kind}:vec-{tag}-{i}");
+        let (k, t, lane) = if *kind == "event" {
+            ("event", "event", Some("life"))
+        } else {
+            ("note", *kind, None)
+        };
+        tx.execute(
+            "insert into public.entry (namespace_id, id, kind, type, title, importance, lane) values ($1, $2, $3, $4, $5, $6, $7)",
+            &[&ns, &id, &k, &t, title, importance, &lane],
+        )
+        .await
+        .unwrap();
+        if let Some(d) = d {
+            tx.execute(
+                "insert into public.embedding (namespace_id, entry_id, model, dim, text_hash, vec)
+                 values ($1, $2, private.embed_model(), 384, 'test', $3::text::extensions.vector)",
+                &[&ns, &id, &vec_at(*d, i + 2)],
+            )
+            .await
+            .unwrap();
+        }
+    }
+}
+
+/// Search with a chosen query vector over entries with chosen vectors, inside a transaction that is rolled back. The
+/// namespace's other vectors are set aside (in the same transaction) so the meaning leg sees only these entries.
+/// Returns (title, match) in the order search gave them.
+async fn search_with_vectors(
+    query: &str,
+    entries: &[VecEntry<'_>],
+) -> Option<Vec<(String, String)>> {
+    let (_pg, user, ns) = pg().await?;
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (mut c, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    let tx = c.transaction().await.unwrap();
+    tx.execute(
+        "delete from public.embedding where namespace_id = $1",
+        &[&ns],
+    )
+    .await
+    .unwrap();
+    add_with_vectors(&tx, ns, entries).await;
+    tx.batch_execute(&format!(
+        "set local role authenticated; select set_config('request.jwt.claims', '{{\"sub\":\"{user}\",\"role\":\"authenticated\"}}', true)"
+    ))
+    .await
+    .unwrap();
+    let rows = tx
+        .query(
+            "select title, match from public.search_entries(array[$1]::uuid[], $2::text, null, null, null, null, null, null, 25, $3::text)",
+            &[&ns, &query, &vec_at(0.0, 1)],
+        )
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    Some(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+}
+
+/// `n` entries the query has nothing to do with, spread evenly from `lo` to `hi` (gte-small puts unrelated text about 0.20
+/// to 0.25 from a query; a short or common query, like "a", sits closer to everything).
+fn crowd(n: usize, lo: f64, hi: f64) -> Vec<VecEntry<'static>> {
+    (0..n)
+        .map(|i| {
+            (
+                format!("Unrelated {i}"),
+                "event",
+                5,
+                Some(lo + (hi - lo) * i as f64 / n as f64),
+            )
+        })
+        .collect()
+}
+
+/// Found 2026-12-08: an important entry that only means something close ("Born", importance 10) came before the entry
+/// holding the very word searched for (a to-do, which has no vector, so it was found by keyword alone). Keyword and
+/// meaning ranks counted the same, and importance broke the tie towards "Born".
+#[tokio::test]
+async fn a_keyword_hit_ranks_above_a_meaning_only_match() {
+    let word = format!("exactword{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let mut entries = crowd(25, 0.20, 0.25);
+    entries.push(("Born".into(), "event", 10, Some(0.08)));
+    entries.push((format!("Fix the {word} thing"), "todo", 5, None));
+    let Some(got) = search_with_vectors(&word, &entries).await else {
+        return;
+    };
+    assert_eq!(
+        got[0],
+        (format!("Fix the {word} thing"), "keyword".into()),
+        "{got:?}"
+    );
+    assert_eq!(
+        got[1],
+        ("Born".into(), "meaning".into()),
+        "a close meaning match still follows: {got:?}"
+    );
+}
+
+/// Found 2026-12-08: a query that means nothing ("xyzzy") came back with the nearest entries once there were enough of
+/// them, because with many entries one always falls under the distance limit by chance. A meaning match now has to stand
+/// out from the query's distance to the rest; a real one (0.10 against a crowd at 0.20 and up) still does.
+#[tokio::test]
+async fn a_query_that_means_nothing_finds_nothing_among_many_entries() {
+    let mut entries = crowd(40, 0.18, 0.22);
+    entries.push(("Near by chance".into(), "event", 5, Some(0.165))); // under embedding.max_distance (0.17)
+    let Some(got) = search_with_vectors("xyzzy", &entries).await else {
+        return;
+    };
+    assert_eq!(got, vec![], "nonsense found something");
+
+    let mut entries = crowd(40, 0.20, 0.25);
+    entries.push(("Dentist appointment".into(), "event", 5, Some(0.10)));
+    let got = search_with_vectors("tooth doctor", &entries).await.unwrap();
+    assert_eq!(
+        got,
+        vec![("Dentist appointment".to_string(), "meaning".to_string())]
+    );
+}
+
+/// With only a few entries there is no crowd to compare with: the distance limit alone decides, as before.
+#[tokio::test]
+async fn a_small_namespace_still_finds_by_meaning() {
+    let entries = vec![
+        ("Dentist appointment".to_string(), "event", 5, Some(0.12)),
+        ("Lasagna".into(), "note", 5, Some(0.24)),
+    ];
+    let Some(got) = search_with_vectors("tooth doctor", &entries).await else {
+        return;
+    };
+    assert_eq!(
+        got,
+        vec![("Dentist appointment".to_string(), "meaning".to_string())]
+    );
+}

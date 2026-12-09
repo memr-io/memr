@@ -673,13 +673,29 @@ async fn notes(St(s): St<State>, h: HeaderMap, Query(q): Query<NotesQ>) -> Res {
         .flatten()
         .map(|s| s.split(',').map(String::from).collect());
     let ready = q.ready.as_deref() == Some("1");
-    let got = rows(
-        &mut pg,
-        u,
-        "select to_jsonb(t) from public.list_notes($1, $2, $3, null, null, $4, false, 100, null) t",
-        &[&ns, &q.kind, &status, &ready],
-    )
-    .await?;
+    // The whole list (in pages of list_notes' most, 5,000): the app groups, counts and filters it by page itself, so a
+    // cut-off list would hide to-dos (a page's own among them) and undercount.
+    let sql = "select to_jsonb(t) from public.list_notes($1, $2, $3, null, null, $4, false, $5, null, $6) t";
+    let (mut got, mut seen, mut offset) = (vec![], std::collections::HashSet::new(), 0i32);
+    loop {
+        let page = rows(
+            &mut pg,
+            u,
+            sql,
+            &[&ns, &q.kind, &status, &ready, &PAGE, &offset],
+        )
+        .await?;
+        let last = (page.len() as i32) < PAGE;
+        offset += PAGE;
+        // A write between two pages can shift a row onto the next one: it is listed once.
+        got.extend(
+            page.into_iter()
+                .filter(|r| seen.insert(text(&r["id"]).to_string())),
+        );
+        if last || got.len() >= MAX_ROWS {
+            break;
+        }
+    }
     // list_notes gives what the list shows; the editor needs the whole data object (meta) to change one field.
     let ids: Vec<String> = got.iter().map(|r| text(&r["id"]).to_string()).collect();
     let data = if ids.is_empty() {
@@ -687,30 +703,37 @@ async fn notes(St(s): St<State>, h: HeaderMap, Query(q): Query<NotesQ>) -> Res {
     } else {
         rows(&mut pg, u, "select to_jsonb(e) from (select id, data from public.entry where namespace_id = $1 and id = any($2)) e", &[&ns, &ids]).await?
     };
+    let data_of: std::collections::HashMap<&str, &Value> =
+        data.iter().map(|d| (text(&d["id"]), &d["data"])).collect();
     let meta_of = |id: &str| {
-        let mut m = data
-            .iter()
-            .find(|d| text(&d["id"]) == id)
-            .and_then(|d| d["data"].as_object().cloned())
+        let mut m = data_of
+            .get(id)
+            .and_then(|d| d.as_object().cloned())
             .unwrap_or_default();
         m.remove("subkind");
         Value::Object(m)
     };
     let subkind_of = |id: &str| {
-        data.iter()
-            .find(|d| text(&d["id"]) == id)
-            .map(|d| d["data"]["subkind"].clone())
+        data_of
+            .get(id)
+            .map(|d| d["subkind"].clone())
             .filter(|v| v.is_string())
             .unwrap_or(Value::Null)
     };
-    Ok(Json(json!(got.iter().map(|r| json!({
+    let list: Vec<Value> = got.iter().map(|r| json!({
         "id": r["id"], "kind": r["kind"], "name": r["name"], "snippet": or(&r["snippet"], json!("")),
         "status": if r["status"].is_null() { if q.kind == "todo" { json!("open") } else { Value::Null } } else { r["status"].clone() },
         "due": r["due"], "assignee": r["assignee"], "tags": r["tags"], "meta": meta_of(text(&r["id"])), "subkind": subkind_of(text(&r["id"])),
         "blocked_by": or(&r["blocked_by"], json!([])), "project": or(&r["parent"], Value::Null), "updated": r["updated"],
         "claimed": or(&r["claimed"], Value::Null),
-    })).collect::<Vec<_>>())))
+    })).collect();
+    Ok(Json(json!(list)))
 }
+
+/// `list_notes` gives at most this many rows a call.
+const PAGE: i32 = 5000;
+/// A bound on one `/api/notes` answer, far past any real list.
+const MAX_ROWS: usize = 50_000;
 
 async fn todo_graph(St(s): St<State>, h: HeaderMap) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
@@ -720,7 +743,7 @@ async fn todo_graph(St(s): St<State>, h: HeaderMap) -> Res {
         .map(|t| json!({"id": t["id"], "name": t["title"], "status": or(&t["data"]["status"], json!("open")), "assignee": or(&t["data"]["assignee"], Value::Null), "due": or(&t["data"]["due"], Value::Null)}))
         .filter(|n| n["status"] == "open" || n["status"] == "in_progress" || n["status"] == "done")
         .collect();
-    let known: Vec<&str> = nodes.iter().map(|n| text(&n["id"])).collect();
+    let known: std::collections::HashSet<&str> = nodes.iter().map(|n| text(&n["id"])).collect();
     let edges: Vec<Value> = links
         .iter()
         .filter(|l| known.contains(&text(&l["from_id"])) && known.contains(&text(&l["to_id"])))
