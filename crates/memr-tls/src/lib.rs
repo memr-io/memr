@@ -41,8 +41,13 @@ pub fn extra_roots() -> &'static [CertificateDer<'static>] {
         match load(&path) {
             Ok(certs) => {
                 if !certs.is_empty() {
+                    let what = if certs.len() == 1 {
+                        "authority"
+                    } else {
+                        "authorities"
+                    };
                     eprintln!(
-                        "memrd: trusting {} extra certificate authorities from {}",
+                        "memrd: trusting {} extra certificate {what} from {}",
                         certs.len(),
                         path.display()
                     );
