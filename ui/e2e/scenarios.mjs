@@ -263,7 +263,8 @@ export const scenarios = [
       await panel.locator(`[data-picture-input="${ids.born}"]`).setInputFiles(file);
       const img = panel.locator("figure.entry-picture img");
       await img.waitFor({ state: "visible", timeout: 8000 });
-      assert.ok(await img.evaluate((i) => i.naturalWidth > 0), "the picture loads");
+      // visible is not loaded: wait for the image to decode before reading its size
+      assert.ok(await img.evaluate((i) => i.decode().then(() => i.naturalWidth > 0, () => false)), "the picture loads");
       await panel.locator(`[data-picture-remove="${ids.born}"]`).waitFor({ timeout: 4000 });
       await page.reload();
       await img.waitFor({ state: "visible", timeout: 8000 });

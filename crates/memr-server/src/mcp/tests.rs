@@ -150,6 +150,36 @@ fn the_stats_switch_reads_off_in_its_usual_spellings() {
 }
 
 #[test]
+fn open_project_logs_the_notes_it_serves_not_the_ones_it_lists() {
+    let answer = json!({
+        "project": {"id": "project:p", "name": "P"},
+        "rules": [{"id": "note:p-rules"}, {"id": "note:parent-rules"}],
+        "ready": [{"id": "todo:a"}], "blocked": [{"id": "todo:b"}], "in_progress": [{"id": "todo:c"}],
+        "log": [{"id": "note:p-log"}], "decisions": [{"id": "note:p-decisions"}],
+        "scratch": [{"id": "note:p-scratch"}], "pages": [{"id": "note:p-design"}]});
+    let s = summarize("open_project", &json!({"project": "P"}), Some(&answer));
+    assert_eq!(
+        s.ids,
+        vec![
+            "project:p",
+            "note:p-rules",
+            "note:parent-rules",
+            "note:p-log",
+            "note:p-decisions",
+            "note:p-scratch"
+        ]
+    );
+    assert!(!s.empty_search);
+    // with no project, the answer lists top-level projects: nothing is served
+    let list = json!({"projects": [{"id": "project:p"}]});
+    assert!(
+        summarize("open_project", &json!({}), Some(&list))
+            .ids
+            .is_empty()
+    );
+}
+
+#[test]
 fn summary_keeps_ids_and_counts_never_text() {
     let answer = json!({"results": [
         {"id": "note:a", "kind": "note", "name": "Secret name", "score": 0.5, "match": "keyword"},
