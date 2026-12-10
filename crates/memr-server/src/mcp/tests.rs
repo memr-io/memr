@@ -1711,7 +1711,7 @@ async fn renaming_a_note_keeps_the_links_to_it() {
     )
     .await;
     assert!(!e, "{v}");
-    let aid = a["id"].as_str().unwrap();
+    let aid = v["id"].as_str().unwrap();
     let (_, g) = call_tool(&mut cx, "get", json!({"id": b["id"]})).await;
     assert_eq!(
         g["detail"],
@@ -1720,4 +1720,203 @@ async fn renaming_a_note_keeps_the_links_to_it() {
     );
     let (_, g) = call_tool(&mut cx, "get", json!({"id": a["id"]})).await;
     assert!(backlinked(&g), "{g}");
+}
+
+#[tokio::test]
+async fn renaming_a_note_changes_its_id_and_the_old_one_still_works() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let id_of = |v: &Value| v["id"].as_str().unwrap_or_default().to_string();
+    macro_rules! ok {
+        ($tool:expr, $args:expr) => {{
+            let (e, v) = call_tool(&mut cx, $tool, $args).await;
+            assert!(!e, "{v}");
+            v
+        }};
+    }
+    let page = id_of(&ok!(
+        "add",
+        json!({"kind": "project", "name": format!("Plan {tag}")})
+    ));
+    let todo = id_of(&ok!(
+        "add",
+        json!({"kind": "todo", "name": format!("First {tag}"), "parent_id": page})
+    ));
+    let waits = id_of(&ok!(
+        "add",
+        json!({"kind": "todo", "name": format!("Second {tag}"), "blocked_by": [todo], "detail": format!("See [[{todo}]].")})
+    ));
+    let before = ok!("get", json!({"id": todo}));
+
+    // the page: its id follows, what is inside stays inside and is not edited; the log line lands in the page
+    let v = ok!(
+        "update",
+        json!({"id": page, "changes": {"name": format!("Scheme {tag}")}, "log": "renamed"})
+    );
+    let page2 = format!("project:scheme-{tag}");
+    assert_eq!(v["id"], page2, "{v}");
+    assert_eq!(v["renamed_from"], page, "{v}");
+    let g = ok!("get", json!({"id": todo}));
+    assert_eq!(g["parent"]["id"], page2, "{g}");
+    assert_eq!(g["updated"], before["updated"], "{g}");
+    assert_eq!(g["changes"], before["changes"], "{g}");
+    let g = ok!("open_project", json!({"project": page}));
+    assert_eq!(g["project"]["id"], page2, "{g}");
+    assert!(
+        g["log"][0]["text"].as_str().unwrap().contains("renamed"),
+        "{g}"
+    );
+
+    // the to-do: links and text that name its id follow, and its history stays with it
+    let v = ok!(
+        "update",
+        json!({"id": todo, "changes": {"name": format!("First {tag}: done")}})
+    );
+    let todo2 = format!("todo:first-{tag}-done");
+    assert_eq!(v["id"], todo2, "{v}");
+    let change = v["change"].clone();
+    let g = ok!("get", json!({"id": waits}));
+    assert_eq!(g["blockers"][0]["id"], todo2, "{g}");
+    assert_eq!(g["detail"], format!("See [[{todo2}]]."), "{g}");
+    let g = ok!("get", json!({"id": todo}));
+    assert_eq!(g["id"], todo2, "the old id still finds it: {g}");
+    assert_eq!(g["changes"].as_array().unwrap().len(), 2, "{g}");
+    assert_eq!(g["backlinks"][0]["id"], waits, "{g}");
+
+    // undoing the rename brings the id back, and the newer one keeps working
+    ok!("revert", json!({"change": change}));
+    let g = ok!("get", json!({"id": todo2}));
+    assert_eq!(g["id"], todo, "{g}");
+    let g = ok!("get", json!({"id": waits}));
+    assert_eq!(g["detail"], format!("See [[{todo}]]."), "{g}");
+    assert_eq!(g["blockers"][0]["id"], todo, "{g}");
+
+    // old ids as arguments: a claim, a parent, a blocker
+    ok!(
+        "update",
+        json!({"id": todo, "changes": {"name": format!("Third {tag}")}})
+    );
+    let v = ok!("claim_task", json!({"id": todo}));
+    assert_eq!(v["id"], format!("todo:third-{tag}"), "{v}");
+    let v = ok!(
+        "add",
+        json!({"kind": "todo", "name": format!("Fourth {tag}"), "parent_id": page, "blocked_by": [todo2]})
+    );
+    let g = ok!("get", json!({"id": v["id"]}));
+    assert_eq!(g["parent"]["id"], page2, "{g}");
+    assert_eq!(g["blockers"][0]["id"], format!("todo:third-{tag}"), "{g}");
+
+    // an old id is never given to another note; a taken one gets a suffix; a person's old name is free again
+    let v = ok!(
+        "add",
+        json!({"kind": "todo", "name": format!("First {tag}")})
+    );
+    assert!(id_of(&v).starts_with(&format!("{todo}-")), "{v}");
+    let v = ok!(
+        "update",
+        json!({"id": v["id"], "changes": {"name": format!("Third {tag}")}})
+    );
+    let third = id_of(&v);
+    assert!(third.starts_with(&format!("todo:third-{tag}-")), "{v}");
+    let v = ok!(
+        "update",
+        json!({"id": third, "changes": {"name": format!("THIRD {tag}!")}})
+    );
+    assert_eq!(v["id"], third, "the same words, the same id: {v}");
+    assert!(v.get("renamed_from").is_none(), "{v}");
+    let person = id_of(&ok!(
+        "add",
+        json!({"kind": "person", "name": format!("Sam {tag}")})
+    ));
+    ok!(
+        "update",
+        json!({"id": person, "changes": {"name": format!("Samuel {tag}")}})
+    );
+    let v = ok!(
+        "add",
+        json!({"kind": "person", "name": format!("Sam {tag}")})
+    );
+    assert!(id_of(&v).starts_with(&format!("{person}-")), "{v}");
+
+    // an event keeps its id
+    let ev = id_of(&ok!(
+        "add",
+        json!({"kind": "event", "title": format!("Trip {tag}"), "lane": "travel", "start": "2020", "confidence": "confirmed", "source": "from-test", "person_ids": [person]})
+    ));
+    let v = ok!(
+        "update",
+        json!({"id": ev, "source": "from-test", "changes": {"title": format!("Voyage {tag}")}})
+    );
+    assert_eq!(v["id"], ev, "{v}");
+}
+
+#[tokio::test]
+async fn undo_works_across_a_rename_that_came_after() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let (_, page) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "note", "name": format!("Home {tag}")}),
+    )
+    .await;
+    let (_, dep) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": format!("Dep {tag}")}),
+    )
+    .await;
+    let (_, t) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": format!("Work {tag}"), "parent_id": page["id"], "blocked_by": [dep["id"]]}),
+    )
+    .await;
+    // out of its page, nothing in its way
+    let (e, moved) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": t["id"], "changes": {"parent_id": null, "blocked_by": [], "due": "2030-01-01"}}),
+    )
+    .await;
+    assert!(!e, "{moved}");
+    for (id, name) in [(&page["id"], "House"), (&dep["id"], "Blocker")] {
+        let (e, v) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": id, "changes": {"name": format!("{name} {tag}")}}),
+        )
+        .await;
+        assert!(!e, "{v}");
+    }
+    // undone, it is back in the page and waiting on the to-do, under the ids they have now
+    let (e, v) = call_tool(&mut cx, "revert", json!({"change": moved["change"]})).await;
+    assert!(!e, "{v}");
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+    assert_eq!(g["parent"]["id"], format!("note:house-{tag}"), "{g}");
+    assert_eq!(g["blockers"][0]["id"], format!("todo:blocker-{tag}"), "{g}");
 }
