@@ -415,8 +415,12 @@ fn summarize(tool: &str, args: &Value, answer: Option<&Value>) -> CallSummary {
     }
     let count = ids.len();
     ids.truncate(MAX_LOGGED_IDS);
-    // a search that was given something to look for (or filters) and found nothing; an error is not an empty search
-    let empty_search = tool == "search" && answer.is_some() && count == 0 && has_search_terms(args);
+    // a search that was given something to look for (or filters) and found nothing; an error is not an empty search, and
+    // neither is one that was asked of the wrong namespace and said which has matches: no note here lacks those words
+    let empty_search = tool == "search"
+        && answer.is_some_and(|v| v.get("elsewhere").is_none())
+        && count == 0
+        && has_search_terms(args);
     let words = empty_search
         .then(|| args.get("query").and_then(Value::as_str))
         .flatten()

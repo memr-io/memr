@@ -230,6 +230,10 @@ fn an_empty_search_is_a_search_that_looked_for_something_and_found_nothing() {
         )
         .empty_search
     );
+    // asked of the wrong namespace, and told which has matches: not a miss, and its words are not kept
+    let elsewhere = json!({"results": [], "elsewhere": [{"namespace": "x", "matches": 1}]});
+    let s = summarize("search", &json!({"query": "zzz"}), Some(&elsewhere));
+    assert_eq!((s.count, s.empty_search, s.words), (0, false, None));
     // the overview (no arguments, or only paging) has nothing to find; a failed call is not an empty search; other tools are not searches
     assert!(!summarize("search", &json!({}), Some(&json!({"counts": {}}))).empty_search);
     assert!(!summarize("search", &json!({"limit": 5}), Some(&none)).empty_search);
@@ -1553,6 +1557,14 @@ async fn a_call_naming_a_namespace_acts_there_and_a_non_member_is_refused() {
     // the call after it, naming nothing, is back in the default namespace
     let (_, here) = call_tool(&mut cx, "search", json!({"query": title})).await;
     assert_eq!(here["results"].as_array().map(Vec::len), Some(0), "{here}");
+    // and says where the words are, with the id to pass
+    assert_eq!(
+        here["elsewhere"],
+        json!([{"namespace": other, "name": "Second", "matches": 1}]),
+        "{here}"
+    );
+    let (_, nowhere) = call_tool(&mut cx, "search", json!({"query": format!("zz{tag}")})).await;
+    assert_eq!(nowhere, json!({"results": []}));
     let (_, there) = call_tool(
         &mut cx,
         "search",
