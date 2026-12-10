@@ -212,6 +212,43 @@ impl Ctx<'_> {
             .next())
     }
 
+    /// The current id of each of these that is an id an entry had before it was renamed.
+    pub(crate) async fn renamed(&mut self, ids: &[String]) -> Result<Map<String, Value>, String> {
+        let ns = self.ns;
+        let ids = ids.to_vec();
+        Ok(obj(&self
+            .q("select public.resolve_entry_ids($1, $2)", &[&ns, &ids])
+            .await?[0]))
+    }
+
+    /// The id an entry goes by now.
+    pub(crate) async fn current_id(&mut self, id: &str) -> Result<String, String> {
+        let found = self.renamed(&[id.to_string()]).await?;
+        Ok(found
+            .get(id)
+            .and_then(Value::as_str)
+            .unwrap_or(id)
+            .to_string())
+    }
+
+    /// The arguments with every old id in them replaced by the current one, so an assistant that read an entry before
+    /// it was renamed can go on using the id it knows.
+    pub(crate) async fn with_current_ids(&mut self, a: &Value) -> Result<Value, String> {
+        let mut ids = Vec::new();
+        let mut out = a.clone();
+        each_id(&mut out, &mut |id| ids.push(id.clone()));
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let now = self.renamed(&ids).await?;
+        each_id(&mut out, &mut |id| {
+            if let Some(n) = now.get(id.as_str()).and_then(Value::as_str) {
+                *id = n.to_string();
+            }
+        });
+        Ok(out)
+    }
+
     pub(crate) async fn plan_allows(&mut self, kind: &str) -> Result<bool, String> {
         let l = self
             .pg
@@ -551,6 +588,42 @@ impl Ctx<'_> {
                 .then_with(|| cmp_str(txt(&x["id"]), txt(&y["id"])))
         });
         Ok(out)
+    }
+}
+
+/// Visit every entry id in a tool's arguments.
+fn each_id(a: &mut Value, f: &mut impl FnMut(&mut String)) {
+    const ID_ARGS: [&str; 12] = [
+        "id",
+        "parent_id",
+        "project",
+        "parent",
+        "linked_to",
+        "blocked_by",
+        "person_ids",
+        "place_ids",
+        "org_ids",
+        "add",
+        "remove",
+        "changes",
+    ];
+    for (k, v) in a.as_object_mut().into_iter().flatten() {
+        if !ID_ARGS.contains(&k.as_str()) {
+            continue;
+        }
+        match v {
+            // A project may be named instead; every id has a colon.
+            Value::String(id) if id.contains(':') => f(id),
+            Value::Array(list) => {
+                for x in list {
+                    if let Value::String(id) = x {
+                        f(id);
+                    }
+                }
+            }
+            Value::Object(_) if k == "changes" => each_id(v, f),
+            _ => {}
+        }
     }
 }
 
@@ -1729,10 +1802,10 @@ fn str_list(a: &Value, k: &str) -> Option<Vec<String>> {
 }
 
 impl Ctx<'_> {
-    /// An id that is free (deleted entries keep theirs): `base`, or with a short random suffix while taken.
+    /// An id that is free (deleted entries keep theirs, renamed ones their old ids): `base`, or with a short random suffix while taken.
     async fn free(&mut self, base: &str) -> Result<String, String> {
         let mut id = base.to_string();
-        while self.raw(&id, true).await?.is_some() {
+        while self.raw(&id, true).await?.is_some() || self.current_id(&id).await? != id {
             id = format!("{base}-{}", rand4());
         }
         Ok(id)
@@ -2064,7 +2137,8 @@ async fn new_note_id(cx: &mut Ctx<'_>, kind: &str, name: &str) -> Result<String,
             txt(&existing["title"])
         )]));
     }
-    Ok(id)
+    // Free, unless it is the old id of one that was renamed.
+    cx.free(&id).await
 }
 
 /// The data fields a new note takes from the arguments; a to-do always gets a status.
@@ -2205,7 +2279,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
 
     // Log, decision and result lines go to the project's notes; check they can before changing anything.
     let lines = project_lines(a, &c, &cur)?;
-    let project = cx.project_for_lines(id, &lines).await?;
+    let mut project = cx.project_for_lines(id, &lines).await?;
 
     let mut row = Ctx::saveable(&cur);
     let reason = s(a, "reason");
@@ -2222,17 +2296,50 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     // Only the roles given are replaced (save_entry leaves the others alone).
     let (links, roles) = note_links(blocked_by);
     let change = cx.save(&row, &links, &roles, reason).await?;
+    let now = cx.id_after(id, &cur, &row, project.as_mut()).await?;
     let logged = cx
         .log_project_lines(project.as_ref(), &lines, &log_author(a), reason)
         .await?;
-    let mut out = cx.done_with_links(id, change, json!({})).await?;
+    let mut out = cx
+        .done_with_links(&now, change, renamed_from(id, &now))
+        .await?;
     if !logged.is_empty() {
         out["logged"] = json!(logged);
     }
     if is_note {
-        out = merge(out, cx.rules_echo(id).await?);
+        out = merge(out, cx.rules_echo(&now).await?);
     }
     Ok(out)
+}
+
+impl Ctx<'_> {
+    /// The id an entry has once `row` is saved: a note that was renamed has a new one. So does the project its lines go
+    /// to, when that is the note itself.
+    async fn id_after(
+        &mut self,
+        id: &str,
+        cur: &Value,
+        row: &Value,
+        project: Option<&mut Value>,
+    ) -> Result<String, String> {
+        if row["title"] == cur["title"] {
+            return Ok(id.to_string());
+        }
+        let now = self.current_id(id).await?;
+        if let Some(p) = project.filter(|p| p["id"] == id) {
+            p["id"] = json!(now);
+        }
+        Ok(now)
+    }
+}
+
+/// What an update says when the entry's id is not the one it was called with.
+fn renamed_from(id: &str, now: &str) -> Value {
+    if now == id {
+        json!({})
+    } else {
+        json!({"renamed_from": id})
+    }
 }
 
 /// Refuse an update that doesn't fit the entry: a field its kind lacks, an event change without a source, or

@@ -179,6 +179,31 @@ export const scenarios = [
     },
   },
   {
+    name: "a page that is renamed has a new address, and the old one still opens it",
+    async run(d, { tag }) {
+      const old = (await d.api("POST", "entities", { kind: "project", name: `${tag} Shed` })).id;
+      await d.api("POST", "entities", { kind: "todo", name: `${tag} Sweep up`, parent_id: old });
+      const hashOf = (id) => `entity=${encodeURIComponent(id)}`;
+      const page = await d.open(DESKTOP, { hash: hashOf(old) });
+      const tasks = page.locator("#tasks");
+      await tasks.getByText(`${tag} Sweep up`).first().waitFor({ timeout: 8000 });
+      await tasks.locator(".page-menu summary").click();
+      await tasks.locator(`.page-menu [data-edit-entity="${old}"]`).click();
+      const form = page.locator("form#editor");
+      await form.locator("input[name=name]").fill(`${tag} Workshop`);
+      await form.locator("button[type=submit]").click();
+      const now = old.replace(/shed$/, "workshop");
+      await page.waitForFunction((h) => location.hash === `#${h}`, hashOf(now), { timeout: 8000 });
+      await tasks.getByText(`${tag} Workshop`).first().waitFor({ timeout: 8000 });
+      await tasks.getByText(`${tag} Sweep up`).first().waitFor({ timeout: 8000 });
+      assert.equal((await d.api("GET", `entities/${encodeURIComponent(old)}`)).id, now);
+      const again = await d.open(DESKTOP, { hash: hashOf(old) });
+      await again.locator("#tasks").getByText(`${tag} Sweep up`).first().waitFor({ timeout: 8000 });
+      await again.waitForFunction((h) => location.hash === `#${h}`, hashOf(now), { timeout: 8000 });
+      assert.deepEqual([...page.errors, ...again.errors], []);
+    },
+  },
+  {
     name: "an event is edited in its panel, and the change is kept",
     async run(d, { tag, ids }) {
       const page = await d.open(DESKTOP, { hash: `event=${encodeURIComponent(ids.job)}` });

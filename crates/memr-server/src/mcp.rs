@@ -493,6 +493,7 @@ async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, Strin
     if matches!(name, "add" | "update" | "revert") && !cx.writes {
         return Err("read-only: this install's license has lapsed. Renew at memr.io; nothing has been hidden or deleted.".into());
     }
+    let a = &cx.with_current_ids(a).await?;
     if let Some(r) = crate::tools::call(cx, name, a).await {
         return r;
     }

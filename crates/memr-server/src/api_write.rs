@@ -217,7 +217,8 @@ async fn free_id(pg: &mut Pg, u: Uuid, ns: Uuid, base: &str) -> Result<String, A
         let hit = pg
             .json_rows(u, "select to_jsonb(e) from (select id from public.entry where namespace_id = $1 and id = $2) e", &[&ns, &id])
             .await?;
-        if hit.is_empty() {
+        // (nor the old id of one that was renamed)
+        if hit.is_empty() && crate::api::current_id(pg, u, ns, &id).await? == id {
             return Ok(id);
         }
         id = format!("{base}-{}", &Uuid::new_v4().simple().to_string()[..4]);
@@ -439,6 +440,7 @@ async fn edit_event(
 /// Delete is a flag: the entry stays in history and a change can bring it back.
 async fn remove(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     let mut row = current(&mut pg, u, ns, &id).await?;
     row["deleted"] = json!(true);
     save(&mut pg, u, ns, &row, &json!([]), &[]).await?;
@@ -523,9 +525,8 @@ async fn add_entity(St(s): St<State>, h: HeaderMap, Json(body): Json<Value>) -> 
                 format!("Already exists as {id} ({}).", js_text(&h["title"])),
             ));
         }
-    } else {
-        id = free_id(&mut pg, u, ns, &id).await?;
     }
+    id = free_id(&mut pg, u, ns, &id).await?;
     let mut data = e
         .get("meta")
         .and_then(Value::as_object)
@@ -606,6 +607,7 @@ async fn edit_entity(
     Json(body): Json<Value>,
 ) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     let c = object(&body)?;
     let cur = current(&mut pg, u, ns, &id).await?;
     let mut row = cur.as_object().unwrap().clone();
@@ -635,6 +637,8 @@ async fn edit_entity(
         );
     }
     save(&mut pg, u, ns, &Value::Object(row), &links, &roles).await?;
+    // A new name gives it a new id.
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
 }
 
@@ -691,6 +695,7 @@ async fn set_picture(
     body: axum::body::Bytes,
 ) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     if body.len() > MAX_PICTURE_BYTES {
         return Err(bad(vec![format!(
             "the picture is {} bytes; the most is {MAX_PICTURE_BYTES}",
@@ -715,6 +720,7 @@ async fn set_picture(
 
 async fn remove_picture(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     let mut cx = crate::mcp::Ctx {
         pg: &mut pg,
         user: u,
@@ -740,6 +746,7 @@ async fn claim(
     Json(body): Json<Value>,
 ) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     let by = body["by"]
         .as_str()
         .map(str::trim)

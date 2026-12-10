@@ -349,6 +349,11 @@ function loadTasks(o: { quiet: boolean }): Promise<LoadResult> {
         void go({ place: "pages", pageId: null });
         return;
       }
+      if (data.scope && spec.pageId && data.scope.id !== spec.pageId) { // the open page was renamed: it has a new id
+        mainState = "ok";
+        void go({ pageId: data.scope.id });
+        return;
+      }
       const v = deriveNotes(data, spec, today());
       if (key !== shownFor) { shownRows.clear(); shownFor = key; } // another list: start again from the first rows
       lastNotes = { v, spec, key };

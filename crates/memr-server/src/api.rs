@@ -224,6 +224,24 @@ async fn live_events(pg: &mut Pg, user: Uuid, ns: Uuid) -> Result<Vec<Value>, Ap
     .await
 }
 
+/// The id an entry goes by now, when this is one it had before it was renamed (an address kept, or a page still open).
+pub(crate) async fn current_id(
+    pg: &mut Pg,
+    user: Uuid,
+    ns: Uuid,
+    id: &str,
+) -> Result<String, ApiErr> {
+    let ids = vec![id.to_string()];
+    let now = rows(
+        pg,
+        user,
+        "select public.resolve_entry_ids($1, $2)",
+        &[&ns, &ids],
+    )
+    .await?;
+    Ok(now[0][id].as_str().unwrap_or(id).to_string())
+}
+
 /// One entry, whole, or a 404 in hosted's words.
 pub(crate) async fn raw(pg: &mut Pg, user: Uuid, ns: Uuid, id: &str) -> Result<Value, ApiErr> {
     rows(
@@ -491,6 +509,7 @@ async fn todo_refs(
 
 async fn entity(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
+    let id = current_id(&mut pg, u, ns, &id).await?;
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
 }
 
@@ -943,6 +962,7 @@ async fn spool_body(body: axum::body::Body) -> Result<std::fs::File, ApiErr> {
 /// A page's ancestors and every page and to-do nested under it (`api-hosted.ts: tree`).
 async fn tree(St(s): St<State>, h: HeaderMap, Path(root): Path<String>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
+    let root = current_id(&mut pg, u, ns, &root).await?;
     let nested = rows(&mut pg, u, "select to_jsonb(e) from (select id, title, type, parent_id, data from public.entry where namespace_id = $1 and kind = 'note' and deleted = false and parent_id is not null order by id) e", &[&ns]).await?;
     let top = raw(&mut pg, u, ns, &root).await?;
     let mut ancestors: Vec<Value> = vec![];

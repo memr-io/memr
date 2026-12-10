@@ -511,9 +511,9 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
     const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
     button.disabled = true;
     try {
-      await api.editEntity(en.id, changes);
+      const saved = await api.editEntity(en.id, changes); // a new name gives it a new id
       entityCache = null; // names in the link picker may have changed
-      await ctx.savedEntity(en.id, "Saved");
+      await ctx.savedEntity(saved?.id ?? en.id, "Saved");
     } catch (err) {
       showProblems(err instanceof ApiError ? err.problems : [(err as Error).message]);
     } finally {
