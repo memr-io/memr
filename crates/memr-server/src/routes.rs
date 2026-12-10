@@ -155,7 +155,8 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
                 .into_response();
         }
     };
-    // the client's own session id, if it sends one (this service keeps no sessions): it only groups the usage log
+    // The session id this client was given when it connected (below), if it sends it back. This service keeps no
+    // sessions, so any id is taken: it only groups the usage log.
     let session = headers
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
@@ -168,6 +169,7 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
         )
             .into_response();
     };
+    let connecting = msg["method"] == "initialize";
     let answer = match msg {
         Value::Array(batch) => {
             let mut out = Vec::new();
@@ -187,6 +189,12 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
     };
     if answer.is_null() {
         return StatusCode::ACCEPTED.into_response(); // a notification: nothing to say
+    }
+    if connecting && session.is_none() {
+        // A client that connects gets an id to send with its later calls, so chats that run at once stay apart in the
+        // usage log.
+        let id = uuid::Uuid::new_v4().to_string();
+        return ([("mcp-session-id", id)], Json(answer)).into_response();
     }
     Json(answer).into_response()
 }

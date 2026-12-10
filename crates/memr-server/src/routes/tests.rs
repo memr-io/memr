@@ -126,6 +126,33 @@ async fn handshake_and_tool_list_work_without_a_database() {
 }
 
 #[tokio::test]
+async fn a_client_that_connects_is_given_its_own_session_id() {
+    let connect = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    let ping = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
+    let given = async |body: &str, sent: Option<&str>| {
+        let mut req = post(body, Some("ok"));
+        if let Some(id) = sent {
+            req.headers_mut()
+                .insert("mcp-session-id", id.parse().unwrap());
+        }
+        let r = app().oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        r.headers()
+            .get("mcp-session-id")
+            .map(|v| v.to_str().unwrap().to_string())
+    };
+    let (one, two) = (given(connect, None).await, given(connect, None).await);
+    assert!(
+        one.is_some() && two.is_some() && one != two,
+        "{one:?} {two:?}"
+    );
+    // only on connecting, and not over an id the client already has; any id is taken, so a restart ends no session
+    assert_eq!(given(ping, None).await, None);
+    assert_eq!(given(ping, one.as_deref()).await, None);
+    assert_eq!(given(connect, Some("mine")).await, None);
+}
+
+#[tokio::test]
 async fn a_tool_call_says_why_when_it_cannot_run() {
     let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{}}}"#;
     let (s, v) = send(post(call, Some("ok"))).await;
