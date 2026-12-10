@@ -80,14 +80,21 @@ async fn picture_url(
     h: HeaderMap,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Res {
-    let (_pg, _u, ns) = who(&s, &h).await?;
-    let path = q.get("path").map(String::as_str).unwrap_or("");
-    // only the person's own files
+    let (mut pg, u, ns) = who(&s, &h).await?;
+    let path = q.get("path").map_or("", String::as_str);
+    // only a picture of an entry the person can see: knowing the path of someone's private one is not enough
+    let shown = rows(
+        &mut pg,
+        u,
+        "select to_jsonb(exists (select 1 from public.entry where namespace_id = $1 and not deleted and data -> 'picture' ->> 'path' = $2))",
+        &[&ns, &path],
+    )
+    .await?;
     let url = s
         .svc
         .pictures
         .as_deref()
-        .filter(|_| path.starts_with(&format!("{ns}/")))
+        .filter(|_| shown.first() == Some(&Value::Bool(true)))
         .map(|p| p.link(path, crate::pictures::PICTURE_URL_SECONDS));
     Ok(Json(json!({"url": url})))
 }
