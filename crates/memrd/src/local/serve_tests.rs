@@ -142,6 +142,55 @@ async fn get(app: &axum::Router, path: &str) -> (StatusCode, Value) {
     )
 }
 
+/// The app gets a link to the picture an entry shows, and to no other file of the namespace.
+async fn a_picture_link_is_for_a_picture_an_entry_shows(app_url: String) {
+    let home = std::env::temp_dir().join(format!("memr-picture-link-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&home).unwrap();
+    let app = router(
+        Db::new(app_url),
+        Services {
+            auth: Box::new(TokenAuth::new(TOKEN.into())),
+            tenancy: Box::new(OwnerTenancy),
+            entitlements: Box::new(LocalEntitlements),
+            capabilities: memr_server::selfhost_capabilities(),
+            pictures: Some(Box::new(FilePictures::open(&home, "").unwrap())),
+            embedder: None,
+        },
+    );
+    let added = tool(
+        &app,
+        "add",
+        json!({"kind":"note","name":format!("Pictured {}", uuid::Uuid::new_v4()),
+               "image_base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}),
+    )
+    .await;
+    let id = added["id"].as_str().unwrap();
+    let shown = async || {
+        let (_, e) = get(&app, "/api/export").await;
+        let entry = e["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .unwrap()
+            .clone();
+        entry["data"]["picture"]["path"].as_str().map(String::from)
+    };
+    let link = async |path: &str| {
+        get(&app, &format!("/api/picture-url?path={path}")).await.1["url"].clone()
+    };
+    let path = shown().await.unwrap();
+    let url = link(&path).await;
+    assert!(url.as_str().unwrap().contains(&path), "{url}");
+    let (status, _) = get(&app, url.as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    // another file of the same namespace, and the same one once the entry no longer shows it
+    assert_eq!(link(&path.replace(".png", "x.png")).await, Value::Null);
+    tool(&app, "remove_picture", json!({"id": id})).await;
+    assert_eq!(link(&path).await, Value::Null);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// What a tool call answers, error or not (the text the assistant reads).
 async fn tool_text(app: &axum::Router, name: &str, args: Value) -> String {
     let (_, v) = rpc(
@@ -937,7 +986,7 @@ async fn the_viewer_api_writes_with_hosted_rules() {
     );
 
     // a lapsed license: everything reads, nothing writes
-    let lapsed = app_with(app_url, Box::new(Lapsed));
+    let lapsed = app_with(app_url.clone(), Box::new(Lapsed));
     assert_eq!(
         get(&lapsed, &format!("/api/events/{id}")).await.0,
         StatusCode::OK
@@ -957,6 +1006,8 @@ async fn the_viewer_api_writes_with_hosted_rules() {
             .0,
         StatusCode::FORBIDDEN
     );
+
+    a_picture_link_is_for_a_picture_an_entry_shows(app_url).await;
 }
 
 /// A browser's way in: the sign-in page, the session cookie, the viewer's files, and the live-update stream.
