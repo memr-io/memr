@@ -64,6 +64,9 @@ async fn the_service_round_trips_as_the_app_role() {
         .await
         .unwrap();
 
+    // an install has one namespace, so its API takes no notice of one a call names
+    assert!(memr_server::Tenancy::one_namespace(&OwnerTenancy));
+
     // ...then the service, as the app role.
     let app = router(
         Db::new(app_url.clone()),
