@@ -193,6 +193,16 @@ test("memrd · Settings · memr.io: connect shows the code, the license arrives,
   assert.deepEqual(page.errors, []);
 });
 
+test("memrd · the setup page's links open Settings at the import and at memr.io", { skip }, async () => {
+  const links = [...readFileSync(new URL("../../crates/memr-server/src/setup.html", import.meta.url), "utf8").matchAll(/href="\/\?([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(links, ["settings=data", "settings=memrio"]);
+  for (const [query, shows] of [[links[0], "input.data-file"], [links[1], ".memrio-headline"]]) {
+    const page = await open(DESKTOP, query);
+    await page.locator("#settings-dialog").locator(shows).waitFor({ timeout: 8000 });
+    assert.deepEqual(page.errors, []);
+  }
+});
+
 test("memrd · Settings · Your data: the export downloads as one file with what is in the install", { skip }, async () => {
   const page = await open(DESKTOP);
   await page.locator("#open-settings").click();
