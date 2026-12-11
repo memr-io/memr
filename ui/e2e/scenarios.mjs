@@ -5,8 +5,9 @@
 //   name             shown in each test's name
 //   offers           a Set of the optional features this backend's app turns on: "undo" (Undo in Recent changes), "pictures"
 //                    (entry pictures), "timeline-mode" (the header's Timeline opens the graph), "builtin-lane-delete" (built-in
-//                    lanes can be deleted once empty). A scenario that needs one the driver lacks is skipped, and says so.
+//                    lanes can be deleted once empty), "usage" (the usage report; needs `tool`). A scenario that needs one the driver lacks is skipped, and says so.
 //   api(method, path, body?)   call the service's /api/<path> as the signed-in person; resolves to the parsed JSON, throws on an error status
+//   tool(name, args, session)  (for "usage") call an MCP tool as the person, with that session id; resolves to its parsed answer
 //   open(device, { query?, hash? })   a new page of the app, signed in, at /?<query>#<hash>; `page.errors` collects page errors
 //   close()          (optional) close what open() made since the last call; runScenarios calls it after each test
 //
@@ -279,6 +280,27 @@ export const scenarios = [
     },
   },
   {
+    name: "Settings · Usage: the calls an assistant made show up by note name, as text",
+    needs: "usage",
+    async run(d, { tag }) {
+      const session = `e2e-${tag.slice(4)}`;
+      await d.tool("search", { query: `${tag} nothing-matches-this-zzz` }, session);
+      const found = await d.tool("search", { query: `${tag} Garden` }, session);
+      const garden = found.results.find((x) => x.name === `${tag} Garden`);
+      assert.ok(garden, "the project is found");
+      await d.tool("get", { id: garden.id }, session);
+      const page = await d.open(DESKTOP);
+      await page.locator("#open-settings").click();
+      await page.locator(".settings-tabs [data-tab=usage]").click();
+      const pane = page.locator("#settings-dialog");
+      await pane.getByText("tool calls in", { exact: false }).waitFor({ timeout: 8000 });
+      await pane.locator(".usage-table td", { hasText: `${tag} Garden` }).first().waitFor({ timeout: 4000 });
+      assert.match(await pane.innerText(), /searches found nothing/);
+      assert.ok((await pane.innerText()).includes(session), "the visit is named by the client's session id");
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
     name: "a picture is added to an event, shown, and removed",
     needs: "pictures",
     async run(d, { tag, ids }, { file }) {
@@ -286,7 +308,7 @@ export const scenarios = [
       const panel = page.locator("#panel-body");
       await panel.locator("h2", { hasText: `${tag} Born` }).waitFor({ timeout: 8000 });
       await panel.locator(`[data-picture-input="${ids.born}"]`).setInputFiles(file);
-      const img = panel.locator("figure.entry-picture img");
+      const img = panel.locator("figure.entry-picture img:not([hidden])"); // a redraw starts over with a hidden one
       await img.waitFor({ state: "visible", timeout: 8000 });
       // visible is not loaded: wait for the image to decode before reading its size
       assert.ok(await img.evaluate((i) => i.decode().then(() => i.naturalWidth > 0, () => false)), "the picture loads");
