@@ -14,7 +14,7 @@
 // runScenarios(test, hooks, async () => driver) registers every scenario with node:test. The data each scenario reads is added through
 // the driver's api, with names prefixed "E2E <random>" (the database is expected to be a throwaway).
 import assert from "node:assert/strict";
-import { DESKTOP, PHONE } from "./helpers.mjs";
+import { DESKTOP, PHONE, openSettings } from "./helpers.mjs";
 
 /** A 2x2 PNG: small enough to need no shrinking, real enough for the browser to decode. */
 export const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==", "base64");
@@ -150,7 +150,7 @@ export const scenarios = [
     name: "Settings: a lane is added and deleted",
     async run(d, { tag }) {
       const page = await d.open(DESKTOP);
-      await page.locator("#open-settings").click();
+      await openSettings(page);
       await page.locator(".settings-tabs [data-tab=lanes]").click();
       const lane = `Lane ${tag.slice(4)}`;
       await page.locator(".lane-add-label").fill(lane);
@@ -170,7 +170,7 @@ export const scenarios = [
     needs: "builtin-lane-delete",
     async run(d) {
       const page = await d.open(DESKTOP);
-      await page.locator("#open-settings").click();
+      await openSettings(page);
       await page.locator(".settings-tabs [data-tab=lanes]").click();
       const row = page.locator(".lane-row", { has: page.locator("input.lane-label[value='Life']") });
       await row.waitFor({ timeout: 8000 });
@@ -290,7 +290,7 @@ export const scenarios = [
       assert.ok(garden, "the project is found");
       await d.tool("get", { id: garden.id }, session);
       const page = await d.open(DESKTOP);
-      await page.locator("#open-settings").click();
+      await openSettings(page);
       await page.locator(".settings-tabs [data-tab=usage]").click();
       const pane = page.locator("#settings-dialog");
       await pane.getByText("tool calls in", { exact: false }).waitFor({ timeout: 8000 });
