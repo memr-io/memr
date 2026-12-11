@@ -170,3 +170,121 @@ async fn a_tool_call_says_why_when_it_cannot_run() {
         (StatusCode::BAD_REQUEST, Some(-32700))
     );
 }
+
+/// One person with two namespaces, in a deployment that offers both (`one: false`) or has only ever one (`one: true`).
+struct Two {
+    user: uuid::Uuid,
+    home: uuid::Uuid,
+    other: uuid::Uuid,
+    one: bool,
+}
+#[async_trait]
+impl Tenancy for Two {
+    async fn resolve(
+        &self,
+        _: &mut Pg,
+        _: &Identity,
+        namespace: Option<uuid::Uuid>,
+    ) -> Result<Principal, String> {
+        let ns = namespace.unwrap_or(self.home);
+        if ns != self.home && ns != self.other {
+            return Err(format!("not found: namespace {ns}"));
+        }
+        let user = self.user;
+        Ok(Principal { user, ns })
+    }
+    fn one_namespace(&self) -> bool {
+        self.one
+    }
+}
+
+fn app_of(url: &str, tenancy: Two) -> Router {
+    router(
+        Db::new(url),
+        Services {
+            auth: Box::new(Pass),
+            tenancy: Box::new(tenancy),
+            entitlements: Box::new(Anything),
+            capabilities: selfhost_capabilities(),
+            pictures: None,
+            embedder: None,
+        },
+    )
+}
+
+/// The owner, their namespace, and a second one they belong to.
+async fn two_namespaces(pg: &mut Pg) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid) {
+    let (user, home) = pg
+        .bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
+    let other = uuid::Uuid::new_v4();
+    pg.exec_service(
+        "insert into public.namespaces (id, name, kind, owner_user_id, plan, billing_owner, created_by) values ($1, 'Second', 'shared', $2, 'personal', $2, $2)",
+        &[&other, &user],
+    )
+    .await
+    .unwrap();
+    pg.exec_service(
+        "insert into public.namespace_members (namespace_id, user_id, role) values ($1, $2, 'owner')",
+        &[&other, &user],
+    )
+    .await
+    .unwrap();
+    (user, home, other)
+}
+
+/// The app's calls name a namespace by header or by query; only a deployment with more than one listens.
+#[tokio::test]
+async fn an_api_call_acts_in_the_namespace_it_names() {
+    let Ok(url) = std::env::var("MEMR_TEST_PG") else {
+        return;
+    };
+    let mut pg = Pg::connect(&url).await.unwrap();
+    let (user, home, other) = two_namespaces(&mut pg).await;
+    let mut ids = vec![];
+    for ns in [home, other] {
+        let new = memr_core::NewEntry {
+            kind: "person".into(),
+            title: format!("Visitor {}", uuid::Uuid::new_v4()),
+            ..Default::default()
+        };
+        ids.push(pg.add(user, ns, &new, None).await.unwrap().id);
+    }
+    let get = async |one: bool, id: &str, query: &str, header: Option<String>| {
+        let mut req = Request::get(format!("/api/entities/{id}{query}"))
+            .header(header::AUTHORIZATION, "Bearer ok");
+        if let Some(h) = header {
+            req = req.header("x-memr-namespace", h);
+        }
+        let tenancy = Two {
+            user,
+            home,
+            other,
+            one,
+        };
+        let r = app_of(&url, tenancy).oneshot(req.body(Body::empty()).unwrap());
+        r.await.unwrap().status().as_u16()
+    };
+    let (here, there) = (ids[0].as_str(), ids[1].as_str());
+    let (in_home, in_other) = (format!("?namespace={home}"), format!("?namespace={other}"));
+    let named = Some(other.to_string());
+    // naming none is home; naming the other one, either way, is there and only there
+    assert_eq!(get(false, here, "", None).await, 200);
+    assert_eq!(get(false, there, "", None).await, 404);
+    assert_eq!(get(false, there, &in_other, None).await, 200);
+    assert_eq!(get(false, here, &in_other, None).await, 404);
+    assert_eq!(get(false, there, "", named.clone()).await, 200);
+    // the header wins over the query
+    assert_eq!(get(false, there, &in_home, named.clone()).await, 200);
+    // one that is not theirs is not found, and one that is no id is a bad request
+    let stranger = format!("?namespace={}", uuid::Uuid::new_v4());
+    assert_eq!(get(false, here, &stranger, None).await, 404);
+    assert_eq!(get(false, here, "?namespace=second", None).await, 400);
+    // a deployment with one namespace takes no notice, whatever is asked
+    for query in [&in_other, &stranger, "?namespace=second"] {
+        assert_eq!(get(true, here, query, None).await, 200, "{query}");
+    }
+    assert_eq!(get(true, here, "", named.clone()).await, 200);
+    assert_eq!(get(true, there, "", named).await, 404);
+}
