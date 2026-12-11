@@ -37,13 +37,7 @@ pub(crate) fn routes() -> Router<State> {
 }
 
 async fn guard(s: &State, h: &HeaderMap) -> Result<Arc<dyn Connection>, ApiErr> {
-    s.svc.auth.authenticate(h).await.map_err(|e| match e {
-        crate::AuthError::Rejected(why) => ApiErr::one(StatusCode::FORBIDDEN, why),
-        crate::AuthError::Missing => ApiErr::one(StatusCode::UNAUTHORIZED, "sign in first"),
-        crate::AuthError::Invalid => {
-            ApiErr::one(StatusCode::UNAUTHORIZED, "the credentials are not valid")
-        }
-    })?;
+    s.svc.auth.authenticate(h).await.map_err(ApiErr::from)?;
     s.web.connection.clone().ok_or_else(|| {
         ApiErr::one(
             StatusCode::NOT_FOUND,

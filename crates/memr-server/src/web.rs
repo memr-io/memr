@@ -131,6 +131,9 @@ async fn connect(St(s): St<State>, headers: HeaderMap) -> Response {
     if let Err(e) = s.svc.auth.authenticate(&headers).await {
         return match e {
             crate::AuthError::Rejected(why) => (StatusCode::FORBIDDEN, why).into_response(),
+            crate::AuthError::Unavailable(why) => {
+                (StatusCode::SERVICE_UNAVAILABLE, why).into_response()
+            }
             _ => StatusCode::UNAUTHORIZED.into_response(),
         };
     }
@@ -159,6 +162,10 @@ async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
         Ok(_) => {}
         Err(crate::AuthError::Rejected(why)) => {
             return (StatusCode::FORBIDDEN, why).into_response();
+        }
+        // A sign-in page would not help: the person may well be signed in.
+        Err(crate::AuthError::Unavailable(why)) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, why).into_response();
         }
         Err(_) => {
             let to = if s.svc.auth.setup_needed().await {

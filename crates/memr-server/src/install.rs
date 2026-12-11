@@ -97,13 +97,7 @@ async fn set_name(
     h: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, ApiErr> {
-    s.svc.auth.authenticate(&h).await.map_err(|e| match e {
-        crate::AuthError::Rejected(why) => ApiErr::one(StatusCode::FORBIDDEN, why),
-        crate::AuthError::Missing => ApiErr::one(StatusCode::UNAUTHORIZED, "sign in first"),
-        crate::AuthError::Invalid => {
-            ApiErr::one(StatusCode::UNAUTHORIZED, "the credentials are not valid")
-        }
-    })?;
+    s.svc.auth.authenticate(&h).await.map_err(ApiErr::from)?;
     let n =
         s.web.install.as_ref().ok_or_else(|| {
             ApiErr::one(StatusCode::NOT_FOUND, "this deployment has no install name")

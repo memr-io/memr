@@ -146,6 +146,9 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
                 AuthError::Missing => "a bearer token is required".to_string(),
                 AuthError::Invalid => "the bearer token is not valid".to_string(),
                 AuthError::Rejected(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+                AuthError::Unavailable(why) => {
+                    return (StatusCode::SERVICE_UNAVAILABLE, why).into_response();
+                }
             };
             return (
                 StatusCode::UNAUTHORIZED,
