@@ -1,5 +1,4 @@
 use super::*;
-use std::time::Duration;
 use tokio::time::timeout;
 
 /// Skipped without MEMR_TEST_PG (db/test.sh sets it).
@@ -54,7 +53,8 @@ async fn size_one_takes_turns() {
 #[tokio::test]
 async fn a_dropped_connection_is_replaced() {
     let Some(url) = url() else { return };
-    let db = Db::new(url.clone());
+    let mut db = Db::new(url.clone());
+    db.check_after = Duration::ZERO; // as if it had sat idle
     let mut a = db.lock().await.unwrap();
     let old = pid(&mut a).await;
     drop(a);
@@ -69,18 +69,9 @@ async fn a_dropped_connection_is_replaced() {
         .await
         .unwrap();
     drop(o);
-    // The client notices the close a moment later.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let mut new = old;
-    for _ in 0..50 {
-        let mut g = db.lock().await.unwrap();
-        new = pid(&mut g).await;
-        if new != old {
-            break;
-        }
-        drop(g);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // Straight away, before the client has noticed: the very next call gets a working connection.
+    let mut g = db.lock().await.unwrap();
+    let new = pid(&mut g).await;
     assert_ne!(new, old, "a fresh connection replaced the dropped one");
 }
 
