@@ -511,7 +511,13 @@ impl memr_server::pictures::Pictures for FilePictures {
 
     async fn remove(&self, path: &str) {
         if let Some(f) = self.file(path) {
-            let _ = std::fs::remove_file(f);
+            let _ = std::fs::remove_file(&f);
+            // and the folders made for it, up to the store's own (a folder that still holds something stays)
+            for dir in f.ancestors().skip(1).take_while(|d| *d != self.dir) {
+                if std::fs::remove_dir(dir).is_err() {
+                    break;
+                }
+            }
         }
     }
 }
