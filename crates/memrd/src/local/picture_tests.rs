@@ -37,3 +37,19 @@ async fn links_are_signed_expire_and_stay_inside_the_directory() {
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn a_picture_taken_back_leaves_no_empty_folders() {
+    let dir = std::env::temp_dir().join(format!("memr-pics-{}", uuid::Uuid::new_v4()));
+    let p = FilePictures::open(&dir, "").unwrap();
+    for path in ["n/e/a.png", "n/f/b.png"] {
+        p.put(path, b"\x89PNG", "image/png").await.unwrap();
+    }
+    p.remove("n/e/a.png").await;
+    assert!(!dir.join("n/e").exists(), "its folder goes with it");
+    assert!(p.get("n/f/b.png").await.is_some(), "its neighbour stays");
+    p.remove("n/f/b.png").await;
+    assert!(!dir.join("n").exists());
+    assert!(dir.exists(), "the store itself stays");
+    std::fs::remove_dir_all(dir).ok();
+}
