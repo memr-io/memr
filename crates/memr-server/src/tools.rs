@@ -880,7 +880,7 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
         return Ok(paging.page(cx.events_for(l).await?));
     }
     if let Some(q) = query {
-        return search_text(cx, a, q, kind, lane, paging.limit).await;
+        return search_text(cx, a, q, paging.limit).await;
     }
     if truthy(&a["from"]) || truthy(&a["to"]) || truthy(&a["min_importance"]) || truthy(&a["lane"])
     {
@@ -1041,22 +1041,16 @@ async fn list_flagged(
 }
 
 /// Keyword search, with meaning too when a model is ready (as hosted).
-async fn search_text(
-    cx: &mut Ctx<'_>,
-    a: &Value,
-    q: &str,
-    kind: Option<&str>,
-    lane: Option<&str>,
-    limit: i64,
-) -> R {
-    let ns = cx.ns;
-    let from = s(a, "from").map(|f| bounds(f).0);
-    let to = s(a, "to").map(|t| bounds(t).1);
-    let min = n(a, "min_importance").map(|m| m as i32);
+async fn search_text(cx: &mut Ctx<'_>, a: &Value, q: &str, limit: i64) -> R {
     // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
     let qv = crate::embedding::query_vector(cx.embedder, q);
-    let hits = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, $9::text) r",
-        &[&ns, &q, &kind, &lane, &from, &to, &min, &(limit as i32), &qv]).await?;
+    let hits = search_hits(cx, &[cx.ns], a, q, limit, qv).await?;
+    if hits.is_empty() {
+        return Ok(match matches_elsewhere(cx, a, q).await {
+            Some(found) => found,
+            None => json!({"results": []}),
+        });
+    }
     let results: Vec<Value> = hits
         .iter()
         .map(|h| {
@@ -1075,6 +1069,57 @@ async fn search_text(
         })
         .collect();
     Ok(json!({"results": results}))
+}
+
+/// What `search_entries` finds for a query in these namespaces, with the call's filters.
+async fn search_hits(
+    cx: &mut Ctx<'_>,
+    namespaces: &[uuid::Uuid],
+    a: &Value,
+    q: &str,
+    limit: i64,
+    qv: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let (kind, lane) = (s(a, "kind"), s(a, "lane"));
+    let from = s(a, "from").map(|f| bounds(f).0);
+    let to = s(a, "to").map(|t| bounds(t).1);
+    let min = n(a, "min_importance").map(|m| m as i32);
+    cx.q("select to_jsonb(r) from public.search_entries($1::uuid[], $2::text, $3::text, $4::text, $5::text::date, $6::text::date, $7::int, null, $8::int, $9::text) r",
+        &[&namespaces, &q, &kind, &lane, &from, &to, &min, &(limit as i32), &qv]).await
+}
+
+/// A search that found nothing, in a namespace that is not the person's only one: which of the others have the words (by
+/// keyword), so the assistant searches there instead of concluding there is nothing. `None` when none do. It names only
+/// namespaces this deployment offers the person, and it is a hint: a failure here leaves the plain empty answer.
+async fn matches_elsewhere(cx: &mut Ctx<'_>, a: &Value, q: &str) -> Option<Value> {
+    let r = cx.resolver?;
+    let mut others = r.tenancy.offered(cx.pg, r.who).await.ok()?;
+    others.retain(|id| *id != cx.ns);
+    if others.is_empty() {
+        return None;
+    }
+    let hits = search_hits(cx, &others, a, q, 100, None).await.ok()?;
+    if hits.is_empty() {
+        return None;
+    }
+    let mine = cx.pg.my_namespaces(cx.user).await.ok()?;
+    let mut found: Vec<Value> = mine
+        .as_array()?
+        .iter()
+        .map(|g| {
+            let n = hits.iter().filter(|h| h["namespace_id"] == g["id"]).count();
+            json!({"namespace": g["id"], "name": g["name"], "matches": n})
+        })
+        .filter(|f| f["matches"] != 0)
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f["matches"].as_u64()));
+    if found.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "results": [], "elsewhere": found,
+        "note": "Nothing in this namespace, but another of the person's namespaces has matches: search again with its namespace id (see elsewhere).",
+    }))
 }
 
 /// The no-argument search: lanes, the overall span, life chapters and counts.
