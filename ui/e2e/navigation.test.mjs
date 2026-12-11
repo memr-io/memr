@@ -361,3 +361,63 @@ test("timeline · desktop · with no birth date the graph starts at the first ev
   assert.ok(/20\d\d/.test(axis), `no 20xx on the axis: ${axis.slice(0, 120)}`);
   assert.ok(!/\b19\d\d\b/.test(axis), `the axis starts before the first event: ${axis.slice(0, 160)}`);
 });
+
+// -- by keyboard ---------------------------------------------------------------------------
+
+const focused = (page) => page.evaluate(() => document.activeElement?.textContent?.trim() || document.activeElement?.id);
+
+test("keyboard · Ctrl+K or / jumps to search, which opens a page by name", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  await page.keyboard.press("/");
+  assert.equal(await focused(page), "q");
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Beta prog");
+  await page.locator("#search-suggest [role=option]").first().waitFor({ timeout: 4000 });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await waitKind(page, "page");
+  assert.match(page.url(), /beta/);
+  // a "/" typed into a field is a "/"
+  await page.locator("#q").fill("a");
+  await page.locator("#q").press("/");
+  assert.equal(await page.locator("#q").inputValue(), "a/");
+  assert.deepEqual(page.errors ?? [], []);
+});
+
+test("keyboard · the arrows move between the rows of a list, Enter opens one, and a refresh keeps the place", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  const names = await page.locator("#tasks .note-title:visible").allInnerTexts();
+  await page.locator("#tasks .note-title:visible").first().focus();
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(page), names[0], "the first row is the top");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(page), names[2]);
+  await page.evaluate(() => window.__mock.mutate((notes) => notes.push({ id: "todo:from-elsewhere", kind: "todo", name: "Added from another device", status: "open" })));
+  await emit(page);
+  await page.waitForFunction(() => /Added from another device/.test(document.getElementById("tasks").innerText), null, { timeout: 4000 });
+  assert.equal(await focused(page), names[2], "still on the same row");
+  const id = await page.evaluate(() => document.activeElement.dataset.entity);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((x) => decodeURIComponent(location.hash).includes(x), id, { timeout: 4000 });
+});
+
+test("a working-note card stays open when its page is drawn again", async () => {
+  const page = await open(h, { device: DESKTOP, wait: true });
+  await page.evaluate(() => { location.hash = "entity=project:acme"; });
+  const card = page.locator("#tasks details[data-role=log]");
+  await card.waitFor({ timeout: 4000 });
+  assert.equal(await card.getAttribute("open"), null);
+  await card.locator("summary").click();
+  await page.evaluate(() => window.__mock.mutate((notes) => { notes.find((n) => n.id === "note:acme-log").detail += "\n2026-11-27: Something new."; }));
+  await emit(page);
+  await page.locator("#tasks", { hasText: "Something new" }).waitFor({ timeout: 4000 });
+  assert.equal(await card.getAttribute("open"), "");
+  await card.locator("summary").click();
+  await goto(page, DESKTOP, "pages");
+  await waitKind(page, "pages");
+  await page.goBack();
+  await card.waitFor({ timeout: 4000 });
+  assert.equal(await card.getAttribute("open"), null, "and closed once closed");
+});

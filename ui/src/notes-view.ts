@@ -431,7 +431,7 @@ function workingNotesHtml(nodes: Partial<Record<ShownRole, TreeNode>>, text: Map
     const shown = role === "rules" ? { text: en?.detail ?? "", cut: false } : lastLines(en?.detail, LOG_LINES);
     // Closed, a card shows the newest line, so a glance at the page says where things stand.
     const peek = role === "rules" ? "" : plain(lastLines(en?.detail, 1).text);
-    return `<details class="role-card" data-role="${role}">
+    return `<details class="role-card" data-role="${role}" data-role-card="${id}">
       <summary><span class="role-name">${label}</span>${peek ? `<span class="role-peek">${escapeHtml(peek)}</span>` : ""}${shown.cut ? `<span class="hint">latest ${LOG_LINES}</span>` : ""}</summary>
       <div class="detail">${shown.text ? renderMarkdown(shown.text, en?.mentions ?? {}) : '<p class="meta">Empty.</p>'}</div>
       <p class="role-actions"><button type="button" class="link" data-entity="${id}">Open</button><button type="button" class="link" data-edit-entity="${id}">Edit</button></p></details>`;

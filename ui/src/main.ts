@@ -14,6 +14,7 @@ import { pictureHtml, preparePicture } from "./picture.js";
 import { SHOWN_ROLES, withoutRoles, type ShownRole } from "./projects.js";
 import { ago, analyseTodos, deriveNotes, foldedPages, insideTreeHtml, kindTag, loadNotesData, loadPages, outlineOf, renderNotes, ROW_PAGE, shownRows, sidebarHtml, sidePathTo, whoTag, type NotesSpec, type NotesView } from "./notes-view.js";
 import { crumbsHtml } from "./crumbs.js";
+import { keepFocus, wireKeyboard } from "./keyboard.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
 import { TimeoutError, withTimeout } from "./net.js";
@@ -165,8 +166,9 @@ function drawSidebar() {
   } else if (!nav.pageId) sideRevealed = null;
   const html = sidebarHtml(outline, { place: nav.place, pageId: nav.pageId, open: sideOpen, todos: sideData.openTodos.length });
   if (html === sideDrawn) return;
-  const keep = sideEl.scrollTop;
+  const keep = sideEl.scrollTop, refocus = keepFocus(sideEl);
   sideEl.innerHTML = html;
+  refocus();
   sideEl.scrollTop = keep;
   sideDrawn = html;
 }
@@ -297,6 +299,8 @@ const errorHtml = (what: string, e: Error) =>
   `<div class="load-error" role="alert"><p>${e instanceof TimeoutError ? "" : `Couldn't load ${escapeHtml(what)}: `}${escapeHtml(errorText(e))}</p><p><button type="button" class="primary" data-retry>Retry</button></p></div>`;
 
 const tasksEl = $("tasks");
+/** Working-note cards the reader opened, by the note's id: kept for the session, so they stay open when a page is drawn again. */
+const openRoleCards = new Set<string>();
 let tasksKey = "";
 let tasksDrawn = "";
 let tasksDeferred = false;
@@ -314,7 +318,10 @@ function setTasksHtml(html: string, key: string, quiet: boolean) {
   if (quiet && same && typingIn(tasksEl)) { tasksDeferred = true; return; } // never replace a form being filled in
   const keep = tasksEl.scrollTop;
   const typed = same ? tasksEl.querySelector<HTMLInputElement>("#note-add input[name=name]")?.value ?? "" : "";
+  const refocus = same ? keepFocus(tasksEl) : null;
   tasksEl.innerHTML = `<div class="tasks-inner">${html}</div>`;
+  for (const card of tasksEl.querySelectorAll<HTMLDetailsElement>("[data-role-card]")) card.open = openRoleCards.has(card.dataset.roleCard!);
+  refocus?.();
   void showPictures(tasksEl);
   tasksKey = key;
   tasksDrawn = html;
@@ -1102,8 +1109,6 @@ const showChanges = (quiet = false) => showList("changes", "recent changes", () 
 
 // -- search: by meaning and keywords, with suggestions while typing --------------------
 
-// -- search: by meaning and keywords, with suggestions while typing --------------------
-
 const hitKind = (h: FindHit) => (h.kind === "event" ? "event" : "entity");
 const visibleHits = (hits: FindHit[]) => hits.filter((h) => !(hideSensitive && h.sensitive) && !(h.lane && hiddenLanes.has(h.lane)));
 const hitMeta = (h: FindHit) => h.kind === "event"
@@ -1456,6 +1461,18 @@ function wire() {
     if (!panel.hidden) closePanel();
   });
   wireSearch();
+  wireKeyboard({ search() {
+    document.body.classList.add("search-open"); // on a phone the box is hidden until asked for
+    const q = $<HTMLInputElement>("q");
+    q.focus();
+    q.select();
+  } });
+  // ("toggle" does not bubble)
+  tasksEl.addEventListener("toggle", (ev) => {
+    const card = ev.target as HTMLDetailsElement;
+    if (!card.isConnected || !card.dataset.roleCard) return;
+    if (card.open) openRoleCards.add(card.dataset.roleCard); else openRoleCards.delete(card.dataset.roleCard);
+  }, true);
   $("show-gaps").addEventListener("click", () => void showGaps());
   $("show-details").addEventListener("click", () => void showDetails());
   $("show-changes").addEventListener("click", () => void showChanges());
