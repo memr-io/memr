@@ -42,6 +42,41 @@ async fn bootstrap_is_idempotent_and_single_user() {
     assert!(limits["writes_left"].as_i64().unwrap() > 1_000_000);
 }
 
+/// Starting up (`memrd init`) runs the guards while a service may be in the middle of a write: each waits its turn.
+#[tokio::test]
+async fn starting_up_during_a_write_does_not_deadlock() {
+    let Some((mut starting, ..)) = pg().await else {
+        return;
+    };
+    let url = std::env::var("MEMR_TEST_PG").unwrap();
+    let (writer, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(conn);
+    // what saving an entry locks, in its order: the entry, then (a moment later) the person it belongs to
+    writer
+        .batch_execute("begin; lock table public.entry in row exclusive mode")
+        .await
+        .unwrap();
+    let start = tokio::spawn(async move { starting.migrate_schema().await.map(|_| ()) });
+    let waiting = "select count(*) from pg_locks where relation = 'public.entry'::regclass and mode = 'ShareLock' and not granted";
+    while writer
+        .query_one(waiting, &[])
+        .await
+        .unwrap()
+        .get::<_, i64>(0)
+        == 0
+    {
+        assert!(!start.is_finished(), "startup waits for the write");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    writer
+        .batch_execute("lock table auth.users in row share mode; commit")
+        .await
+        .expect("the write finishes");
+    start.await.unwrap().expect("startup finishes after it");
+}
+
 #[tokio::test]
 async fn add_search_get_revert_through_hosted_sql() {
     let Some((mut pg, user, ns)) = pg().await else {

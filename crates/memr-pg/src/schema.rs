@@ -91,6 +91,10 @@ pub(crate) async fn migrate(c: &mut Client) -> Result<Vec<String>> {
     }
     let applied = apply_pending(c, &have, adopt, present).await?;
     let tx = c.transaction().await?;
+    // A write locks `entry` and then `auth.users` (its foreign key); the guards need both too. Taken in the same order,
+    // they cannot deadlock with a service that is still writing.
+    tx.batch_execute("lock table public.entry in share mode")
+        .await?;
     tx.batch_execute(GUARDS).await?;
     tx.commit().await?;
     c.execute("select pg_advisory_unlock(7734002)", &[]).await?;
