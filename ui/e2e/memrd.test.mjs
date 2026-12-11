@@ -77,12 +77,16 @@ afterEach(async () => { await Promise.all(contexts.splice(0).map((c) => c.close(
 // The memrd driver for the shared scenarios (scenarios.mjs): no sign-in (MEMR_AUTH=none), the API on the same origin.
 const memrd = {
   name: "memrd",
-  offers: new Set(["undo", "pictures", "timeline-mode", "builtin-lane-delete"]),
+  offers: new Set(["undo", "pictures", "timeline-mode", "builtin-lane-delete", "usage"]),
   async api(method, path, body) {
     const r = await fetch(`${base}/api/${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const out = await r.json();
     assert.ok(r.ok, `${method} ${path}: ${JSON.stringify(out)}`);
     return out;
+  },
+  async tool(name, args, session) {
+    const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": session }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return JSON.parse((await r.json()).result.content[0].text);
   },
   open: (device, { query = "timeline=0", hash = "" } = {}) => open(device, query + (hash ? `#${hash}` : "")),
 };
@@ -186,28 +190,6 @@ test("memrd · Settings · memr.io: connect shows the code, the license arrives,
   await dlg.locator("button.memrio-disconnect").click();
   await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
   assert.ok(memrio.seen.includes("/api/installs/deactivate"));
-  assert.deepEqual(page.errors, []);
-});
-
-test("memrd · Settings · Usage: the calls an assistant made show up by note name, as text", { skip }, async () => {
-  const session = `e2e-${tag.slice(4)}`;
-  const tool = async (name, args) => {
-    const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": session }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
-    return JSON.parse((await r.json()).result.content[0].text);
-  };
-  await tool("search", { query: `${tag} nothing-matches-this-zzz` });
-  const found = await tool("search", { query: `${tag} Garden` });
-  const garden = found.results.find((x) => x.name === `${tag} Garden`);
-  assert.ok(garden, "the project is found");
-  await tool("get", { id: garden.id });
-  const page = await open(DESKTOP);
-  await page.locator("#open-settings").click();
-  await page.locator(".settings-tabs [data-tab=usage]").click();
-  const pane = page.locator("#settings-dialog");
-  await pane.getByText("tool calls in", { exact: false }).waitFor({ timeout: 8000 });
-  await pane.locator(".usage-table td", { hasText: `${tag} Garden` }).first().waitFor({ timeout: 4000 });
-  assert.match(await pane.innerText(), /searches found nothing/);
-  assert.ok((await pane.innerText()).includes(session), "the visit is named by the client's session id");
   assert.deepEqual(page.errors, []);
 });
 
