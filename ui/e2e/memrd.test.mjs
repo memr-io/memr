@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import zlib from "node:zlib";
 import { chromium } from "playwright-core";
-import { chromePath, DESKTOP } from "./helpers.mjs";
+import { chromePath, DESKTOP, openSettings } from "./helpers.mjs";
 import { runScenarios } from "./scenarios.mjs";
 
 const ADMIN = process.env.MEMR_TEST_PG, APP = process.env.MEMR_TEST_PG_APP;
@@ -105,7 +105,7 @@ async function open(device, query = "timeline=0") {
 
 test("memrd · Settings · About: the version is shown", { skip }, async () => {
   const page = await open(DESKTOP);
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=about]").click();
   await page.locator("#settings-dialog").getByText(version, { exact: false }).first().waitFor({ timeout: 4000 });
   assert.deepEqual(page.errors, []);
@@ -115,7 +115,7 @@ test("memrd · Settings · About: the updates section, and the automatic-upgrade
   const page = await open(DESKTOP);
   const dlg = page.locator("#settings-dialog");
   const box = dlg.locator("input.upd-auto:enabled"); // enabled once the saved setting has loaded
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=about]").click();
   await box.waitFor({ timeout: 4000 });
   assert.equal(await box.isChecked(), false, "off by default");
@@ -125,7 +125,7 @@ test("memrd · Settings · About: the updates section, and the automatic-upgrade
   await box.check();
   await dlg.getByText("takes effect once the updater is running", { exact: false }).waitFor({ timeout: 4000 });
   await page.reload();
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=about]").click();
   await box.waitFor({ timeout: 4000 });
   assert.equal(await box.isChecked(), true, "kept across a reload");
@@ -140,7 +140,7 @@ test("memrd · Settings · About: the install's name becomes the title, is kept,
   await brand.waitFor({ timeout: 8000 });
   await page.waitForFunction(() => document.title === "memr", null, { timeout: 4000 });
   assert.equal((await brand.innerText()).trim(), "memr", "the default when unset");
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=about]").click();
   const input = page.locator("#settings-dialog input.install-name");
   await input.waitFor({ timeout: 4000 });
@@ -155,7 +155,7 @@ test("memrd · Settings · About: the install's name becomes the title, is kept,
   await page.reload();
   await page.waitForFunction((n) => document.title === n, name, { timeout: 4000 });
   assert.equal((await brand.innerText()).trim(), name, "kept by the service");
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=about]").click();
   await page.waitForFunction((n) => document.querySelector("#settings-dialog input.install-name")?.value === n, name, { timeout: 4000 });
   await input.fill("");
@@ -168,7 +168,7 @@ test("memrd · Settings · About: the install's name becomes the title, is kept,
 test("memrd · Settings · memr.io: connect shows the code, the license arrives, and disconnecting forgets it", { skip }, async () => {
   const page = await open(DESKTOP);
   const dlg = page.locator("#settings-dialog");
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=memrio]").click();
   await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
   await dlg.getByText("works fully without a connection", { exact: false }).waitFor({ timeout: 4000 });
@@ -183,7 +183,7 @@ test("memrd · Settings · memr.io: connect shows the code, the license arrives,
   assert.deepEqual(memrio.seen.filter((u) => u === "/api/installs/start"), ["/api/installs/start"]);
   // a reload keeps it (the license is on disk)
   await page.reload();
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=memrio]").click();
   await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 4000 });
   page.once("dialog", (d) => d.accept());
@@ -205,7 +205,7 @@ test("memrd · the setup page's links open Settings at the import and at memr.io
 
 test("memrd · Settings · Your data: the export downloads as one file with what is in the install", { skip }, async () => {
   const page = await open(DESKTOP);
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=data]").click();
   const waiting = page.waitForEvent("download");
   await page.locator("button.data-export").click();
@@ -271,7 +271,7 @@ test("memrd · Settings · Your data: a .zip brings its pictures in, and the exp
     [`pictures/${from}`]: png,
   }));
   const page = await open(DESKTOP);
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=data]").click();
   const dlg = page.locator("#settings-dialog");
   await dlg.locator("input.data-file").setInputFiles(file);
@@ -306,7 +306,7 @@ test("memrd · Settings · Your data: an export file is previewed, imported on c
   ] }));
   writeFileSync(bad, JSON.stringify({ hello: "world" }));
   const page = await open(DESKTOP);
-  await page.locator("#open-settings").click();
+  await openSettings(page);
   await page.locator(".settings-tabs [data-tab=data]").click();
   const dlg = page.locator("#settings-dialog");
   await dlg.locator("input.data-file").setInputFiles(bad);

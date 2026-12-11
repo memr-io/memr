@@ -92,6 +92,12 @@ export async function goto(page, device, target) {
   else await page.locator(`#pages-nav [data-place=${target}]`).click();
 }
 
+/** Press Settings, once the app is listening: a press before it has started (it asks the service for its settings first) is lost. */
+export async function openSettings(page) {
+  await page.locator(".settings-tabs [data-tab]").first().waitFor({ state: "attached", timeout: 8000 });
+  await page.locator("#open-settings").click();
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const setFaults = (page, faults) => page.evaluate((f) => { Object.assign(window.__mock.faults, f); }, faults);
 export const emit = (page) => page.evaluate(() => window.__mock.emit());
