@@ -199,10 +199,14 @@ impl Tenancy for Two {
 }
 
 fn app_of(url: &str, tenancy: Two) -> Router {
+    app_with(url, Box::new(Pass), tenancy)
+}
+
+fn app_with(url: &str, auth: Box<dyn Auth>, tenancy: Two) -> Router {
     router(
         Db::new(url),
         Services {
-            auth: Box::new(Pass),
+            auth,
             tenancy: Box::new(tenancy),
             entitlements: Box::new(Anything),
             capabilities: selfhost_capabilities(),
@@ -287,4 +291,52 @@ async fn an_api_call_acts_in_the_namespace_it_names() {
     }
     assert_eq!(get(true, here, "", named.clone()).await, 200);
     assert_eq!(get(true, there, "", named).await, 404);
+}
+
+/// Signed in with a token that expires at this time (seconds since 1970).
+struct Until(uuid::Uuid, Option<u64>);
+#[async_trait]
+impl Auth for Until {
+    async fn authenticate(&self, _: &HeaderMap) -> Result<Identity, AuthError> {
+        let mut claims = json!({"sub": self.0, "role": "authenticated"});
+        if let Some(exp) = self.1 {
+            claims["exp"] = json!(exp);
+        }
+        Ok(Identity {
+            user: Some(self.0),
+            claims: Some(claims),
+        })
+    }
+}
+
+/// Live updates stop when the sign-in they were opened with runs out, and go on while it has not.
+#[tokio::test]
+async fn the_change_stream_ends_when_the_token_does() {
+    let Ok(url) = std::env::var("MEMR_TEST_PG") else {
+        return;
+    };
+    let mut pg = Pg::connect(&url).await.unwrap();
+    let (user, home, other) = two_namespaces(&mut pg).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ends = async |exp: Option<u64>| {
+        let tenancy = Two {
+            user,
+            home,
+            other,
+            one: false,
+        };
+        let app = app_with(&url, Box::new(Until(user, exp)), tenancy);
+        let req = Request::get("/api/stream").body(Body::empty()).unwrap();
+        let r = app.oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let whole = axum::body::to_bytes(r.into_body(), 1 << 20);
+        tokio::time::timeout(std::time::Duration::from_secs(6), whole)
+            .await
+            .is_ok()
+    };
+    let (soon, later, never) = tokio::join!(ends(Some(now + 2)), ends(Some(now + 600)), ends(None));
+    assert_eq!((soon, later, never), (true, false, false));
 }

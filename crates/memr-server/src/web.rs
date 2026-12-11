@@ -183,7 +183,21 @@ async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
     }
 }
 
+/// Whether the token these claims came from is past its `exp`. Claims with none (or no claims at all) do not expire.
+fn expired(claims: Option<&Value>, now: f64) -> bool {
+    claims
+        .and_then(|c| c["exp"].as_f64())
+        .is_some_and(|exp| exp <= now)
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 /// Server-sent events: `change` whenever the newest change number moves. Polls the database every two seconds.
+/// The stream ends when the sign-in it was opened with does, and the browser, reconnecting, has to show a current one.
 async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
     let who = match crate::api::who(&s, &headers).await {
         Ok((pg, u, ns)) => (u, ns, pg.claims().cloned()),
@@ -194,6 +208,9 @@ async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
         |(s, who, last, first)| async move {
             if !first {
                 tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            if expired(who.2.as_ref(), unix_now()) {
+                return None;
             }
             let now = match s.db.lock().await {
                 Ok(mut pg) => {
