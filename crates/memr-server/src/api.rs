@@ -68,6 +68,19 @@ impl From<memr_pg::PgError> for ApiErr {
     }
 }
 
+impl From<AuthError> for ApiErr {
+    fn from(e: AuthError) -> Self {
+        match e {
+            AuthError::Missing => ApiErr::one(StatusCode::UNAUTHORIZED, "sign in first"),
+            AuthError::Invalid => {
+                ApiErr::one(StatusCode::UNAUTHORIZED, "the credentials are not valid")
+            }
+            AuthError::Rejected(why) => ApiErr::one(StatusCode::FORBIDDEN, why),
+            AuthError::Unavailable(why) => ApiErr::one(StatusCode::SERVICE_UNAVAILABLE, why),
+        }
+    }
+}
+
 fn not_found(m: String) -> ApiErr {
     ApiErr::one(StatusCode::NOT_FOUND, m)
 }
@@ -133,13 +146,7 @@ pub(crate) async fn who<'a>(
     s: &'a Shared,
     h: &HeaderMap,
 ) -> Result<(crate::DbGuard<'a>, Uuid, Uuid), ApiErr> {
-    let identity = s.svc.auth.authenticate(h).await.map_err(|e| match e {
-        AuthError::Missing => ApiErr::one(StatusCode::UNAUTHORIZED, "sign in first"),
-        AuthError::Invalid => {
-            ApiErr::one(StatusCode::UNAUTHORIZED, "the credentials are not valid")
-        }
-        AuthError::Rejected(why) => ApiErr::one(StatusCode::FORBIDDEN, why),
-    })?;
+    let identity = s.svc.auth.authenticate(h).await.map_err(ApiErr::from)?;
     let mut pg =
         s.db.lock()
             .await

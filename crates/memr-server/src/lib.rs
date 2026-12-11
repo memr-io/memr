@@ -71,6 +71,8 @@ pub enum AuthError {
     Invalid,
     /// The request itself is refused (answers 403), whatever it carries: say why.
     Rejected(String),
+    /// The credentials could not be checked just now (answers 503): they may be good, so say to try again.
+    Unavailable(String),
 }
 
 #[async_trait]

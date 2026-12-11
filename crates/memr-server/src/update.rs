@@ -382,13 +382,7 @@ fn fetch_tags(registry: &str) -> Result<Vec<String>, String> {
 
 /// Signed in, and this deployment keeps update state.
 async fn guard(s: &State, h: &HeaderMap) -> Result<Arc<Updates>, ApiErr> {
-    s.svc.auth.authenticate(h).await.map_err(|e| match e {
-        crate::AuthError::Rejected(why) => ApiErr::one(StatusCode::FORBIDDEN, why),
-        crate::AuthError::Missing => ApiErr::one(StatusCode::UNAUTHORIZED, "sign in first"),
-        crate::AuthError::Invalid => {
-            ApiErr::one(StatusCode::UNAUTHORIZED, "the credentials are not valid")
-        }
-    })?;
+    s.svc.auth.authenticate(h).await.map_err(ApiErr::from)?;
     s.web
         .updates
         .clone()

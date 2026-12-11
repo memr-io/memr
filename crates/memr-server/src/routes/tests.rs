@@ -15,6 +15,7 @@ impl Auth for Pass {
         match h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
             None => Err(AuthError::Missing),
             Some("Bearer ok") => Ok(Identity::default()),
+            Some("Bearer later") => Err(AuthError::Unavailable("try again".into())),
             Some(_) => Err(AuthError::Invalid),
         }
     }
@@ -65,6 +66,46 @@ async fn send(req: Request<Body>) -> (StatusCode, Value) {
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+/// Credentials that could not be checked are not called wrong: a client told 401 would throw away a good sign-in.
+#[tokio::test]
+async fn a_sign_in_that_cannot_be_checked_answers_503_everywhere() {
+    for (method, path, body) in [
+        ("POST", "/mcp", "{}"),
+        ("GET", "/api/entities", ""),
+        ("GET", "/api/stream", ""),
+        ("GET", "/api/memrio", ""),
+        ("GET", "/api/connect", ""),
+        ("PUT", "/api/install/name", "{}"),
+        ("GET", "/", ""),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", "Bearer later")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let services = Services {
+            auth: Box::new(Pass),
+            tenancy: Box::new(Nobody),
+            entitlements: Box::new(Anything),
+            capabilities: selfhost_capabilities(),
+            pictures: None,
+            embedder: None,
+        };
+        let web = crate::WebOptions {
+            viewer_dir: Some(".".into()),
+            ..Default::default()
+        };
+        let res = router_with(Db::new("host=127.0.0.1 port=1"), services, web)
+            .oneshot(req)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert!(res.headers().get("www-authenticate").is_none(), "{path}");
+    }
 }
 
 fn post(body: &str, token: Option<&str>) -> Request<Body> {
