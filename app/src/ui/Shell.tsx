@@ -7,6 +7,7 @@ import { caps } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
 import { useWide } from "./layout";
 import { StatusLine, StatusProvider } from "./status";
+import { NamespaceSwitcher } from "./Namespaces";
 import { SearchBox } from "./SearchBox";
 import { radius, size, useTheme } from "./theme";
 
@@ -61,6 +62,7 @@ function Header() {
     <View style={[styles.header, { borderBottomColor: t.grid, backgroundColor: t.surface }]} accessibilityRole="header">
       <Link href="/todos" style={StyleSheet.flatten([styles.brand, { color: t.ink }])}>{name}</Link>
       {caps().version ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
+      <NamespaceSwitcher />
       <View style={{ flex: 1 }} />
       <SearchBox ref={box} />
     </View>
