@@ -99,3 +99,24 @@ test("pointing at a dot on the graph says what it is", async () => {
   await page.getByRole("tooltip").getByText("Started school").waitFor({ timeout: 3_000 });
   await page.close();
 });
+
+test("search suggests while typing; the arrows and Enter open a pick, Enter alone lists every match", async () => {
+  const page = await h.open("/next/todos");
+  const box = page.getByLabel("Search events, people and places");
+  await box.waitFor({ timeout: 15_000 });
+  await box.fill("beta");
+  const option = page.getByRole("option", { name: /Line up 10 beta testers/ });
+  await option.waitFor({ timeout: 5_000 });
+  await box.press("ArrowDown");
+  assert.equal(await option.first().getAttribute("aria-selected"), "true");
+  await box.press("Enter");
+  await page.waitForURL(/\/next\/entry\/todo/, { timeout: 5_000 });
+  await box.fill("beta");
+  await option.first().waitFor();
+  await box.press("Escape");
+  await option.first().waitFor({ state: "detached" });
+  await box.press("Enter");
+  await page.waitForURL(/\/next\/search\?q=beta/, { timeout: 5_000 });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
