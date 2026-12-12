@@ -7,6 +7,7 @@ import { Check } from "./Check";
 import { pickerDay } from "./pick-day";
 import { Disclosure } from "./icons";
 import { radius, size, useTheme } from "./theme";
+import { webSelectStyle } from "./web-select";
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   const t = useTheme();
@@ -35,11 +36,10 @@ export function Choice<T extends string | number>({ label, value, options, onCha
   const t = useTheme();
   const look = useInputStyle();
   if (Platform.OS === "web") {
-    const flat = StyleSheet.flatten(look) as Record<string, unknown>;
     return createElement("select", {
       "aria-label": label, value: String(value),
       onChange: (e: { target: { value: string } }) => onChange(options.find(([v]) => String(v) === e.target.value)![0]),
-      style: { ...flat, font: "inherit", fontSize: size.body },
+      style: webSelectStyle(look as never, size.body),
     }, options.map(([v, text]) => createElement("option", { key: String(v), value: String(v) }, text)));
   }
   return (
