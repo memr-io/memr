@@ -1,11 +1,11 @@
-// Live updates: the service says something changed (the host's watch, else memrd's /api/stream) and what is on screen is read
+// Live updates: the service says something changed (the host's watch, else on a self-hosted install memrd's /api/stream) and what is on screen is read
 // again, quietly. ui/src/live.ts decides when: a burst is one refresh, none runs while the person's own save is in flight or a
 // form is open (deferred, not dropped), and one never overlaps another.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { createLive } from "../../../ui/src/live.js";
-import { ext } from "./shared";
+import { caps, ext } from "./shared";
 
 /** How many forms are open; a refresh waits until there are none. */
 let formsOpen = 0;
@@ -33,7 +33,7 @@ export function useLiveUpdates() {
     const cleanups: (() => void)[] = [unsubscribe, () => waiting.delete(settled)];
     const watch = ext().watch;
     if (watch) watch(() => live.notify(), (s) => { down.current = s === "down"; });
-    else if (Platform.OS === "web" && typeof EventSource !== "undefined") {
+    else if (caps().mode === "selfhost" && Platform.OS === "web" && typeof EventSource !== "undefined") { // memrd's stream
       const stream = new EventSource("/api/stream");
       let opened = false;
       stream.addEventListener("change", () => live.notify());
