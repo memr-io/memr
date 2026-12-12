@@ -39,11 +39,13 @@ export async function start(dir, api = {}) {
   const base = `http://localhost:${server.address().port}`;
   const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   /** Open a page; errors land on page.errors. `mock` seeds the mock client (window.__mockInit). */
-  const open = async (path, { viewport = DESKTOP, mock } = {}) => {
+  /** `init`: a script run before the app (for example one that sets globalThis.__memrHost). */
+  const open = async (path, { viewport = DESKTOP, mock, init } = {}) => {
     const page = await browser.newPage({ viewport });
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     if (mock) await page.addInitScript((m) => { window.__mockInit = m; }, mock);
+    if (init) await page.addInitScript(init);
     await page.goto(base + path);
     return page;
   };

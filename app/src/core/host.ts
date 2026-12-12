@@ -1,10 +1,19 @@
 // Which host the app runs against. The self-hosted web build talks to memrd's /api; `EXPO_PUBLIC_MEMR_HOST=mock` builds it against
 // ui/'s fixture-backed mock client (ui/harness/tasks-mock-api.ts) for the browser tests, loaded as its own chunk so a normal build
-// never fetches it.
+// never fetches it. A host page can also bring its own client (embedded.ts): memr.io does.
 import { configureHost, type Capabilities } from "./shared";
+import { setCanPrivate } from "./editing";
+import { embeddedHost } from "./embedded";
 import { startSelfHost } from "./selfhost";
 
 export async function startHost(): Promise<Capabilities> {
+  const embedded = embeddedHost();
+  if (embedded) {
+    const h = await embedded();
+    configureHost({ api: h.api, caps: h.caps, ext: h.ext });
+    setCanPrivate(h.canPrivate === true);
+    return h.caps;
+  }
   if (process.env.EXPO_PUBLIC_MEMR_HOST === "mock") {
     const m = await import("../../../ui/harness/tasks-mock-api");
     const caps: Capabilities = { mode: "selfhost", version: "0.0.0-mock", pictures: false, undo: true };
