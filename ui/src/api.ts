@@ -165,6 +165,11 @@ export interface FindHit {
 export class ApiError extends Error {
   constructor(public status: number, public problems: string[]) {
     super(problems.join("; ") || `request failed (${status})`);
+    this.name = "ApiError";
+  }
+  /** An ApiError from another copy of this module (a host page's own data client is bundled apart from the app) counts too. */
+  static [Symbol.hasInstance](e: unknown): boolean {
+    return e instanceof Error && e.name === "ApiError" && typeof (e as ApiError).status === "number" && Array.isArray((e as ApiError).problems);
   }
 }
 
