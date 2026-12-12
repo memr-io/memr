@@ -57,11 +57,21 @@ function hostWithNamespaces() {
   });
 }
 
+test("on a phone the switcher leaves the search box on the screen", async () => {
+  const page = await h.open("/todos", { init: hostWithNamespaces, viewport: { width: 375, height: 800 }, phone: true });
+  await page.getByLabel("Namespace", { exact: true }).waitFor({ timeout: 15_000 });
+  const box = await page.getByLabel("Search events, people and places").boundingBox();
+  assert.ok(box && box.x + box.width <= 375, `search box ends at ${box && box.x + box.width}`);
+  await page.close();
+});
+
 test("the namespace switcher shows the namespaces, switches, and adds one", async () => {
   const page = await h.open("/todos", { init: hostWithNamespaces });
   const pick = page.getByLabel("Namespace", { exact: true });
   await pick.waitFor({ timeout: 15_000 });
   assert.equal(await pick.evaluate((s) => s.selectedOptions[0].textContent), "Personal");
+  // it is styled like the rest of the header, not the h1's 32px serif it would inherit
+  assert.equal(await pick.evaluate((s) => getComputedStyle(s).fontSize), "13px");
   await pick.selectOption({ label: "Family" });
   await page.waitForFunction(() => document.querySelector('select[aria-label="Namespace"]')?.selectedOptions[0]?.textContent === "Family", null, { timeout: 10_000 });
   await page.getByLabel("Namespace", { exact: true }).selectOption({ label: "Add a namespace…" });
