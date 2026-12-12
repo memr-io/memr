@@ -40,6 +40,7 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/jso
 JAR=$(mktemp); trap 'rm -f "$JAR"; down "${1:-}"' EXIT
 want setup          "$(curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"code\":\"$SETUP\",\"password\":\"$PW\"}" "$URL/setup")" "\"token\":\"$TOKEN\""
 want viewer-page    "$(curl -sS -b "$JAR" "$URL/")" '<script'
+want next-page      "$(curl -sS -b "$JAR" "$URL/next/todos")" '/next/_expo/static/js/web/entry-'
 js=$(curl -sS "$URL/app.js")
 want viewer-js      "${js:0:200}" '.'
 want connect-page   "$(curl -sS -b "$JAR" "$URL/api/connect")" "\"token\":\"$TOKEN\""

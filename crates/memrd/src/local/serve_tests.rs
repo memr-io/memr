@@ -1030,6 +1030,9 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.html"), "<h1>the viewer</h1>").unwrap();
     std::fs::write(dir.join("app.js"), "console.log(1)").unwrap();
+    std::fs::create_dir_all(dir.join("next/_expo")).unwrap();
+    std::fs::write(dir.join("next/index.html"), "<h1>the new app</h1>").unwrap();
+    std::fs::write(dir.join("next/_expo/entry.js"), "console.log(2)").unwrap();
     let app = memr_server::router_with(
         Db::new(app_url),
         Services {
@@ -1084,6 +1087,21 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
         text(call("GET", "/app.js", None, None).await).await,
         "console.log(1)"
     );
+    // the new app (/next/) works the same way: its page and screens need a session, its files do not
+    for path in ["/next/", "/next/tasks", "/next/index.html"] {
+        let r = call("GET", path, None, None).await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{path}");
+    }
+    assert_eq!(
+        text(call("GET", "/next/_expo/entry.js", None, None).await).await,
+        "console.log(2)"
+    );
+    assert_eq!(
+        call("GET", "/next/_expo/missing.js", None, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         call("GET", "/api/manifest", None, None).await.status(),
         StatusCode::UNAUTHORIZED
@@ -1108,6 +1126,13 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
         text(call("GET", "/", Some(&cookie), None).await).await,
         "<h1>the viewer</h1>"
     );
+    for path in ["/next/", "/next/notes/project:x", "/next/index.html"] {
+        assert_eq!(
+            text(call("GET", path, Some(&cookie), None).await).await,
+            "<h1>the new app</h1>",
+            "{path}"
+        );
+    }
     assert_eq!(
         call("GET", "/api/manifest", Some(&cookie), None)
             .await

@@ -2,3 +2,5 @@
 **/node_modules
 .git
 ui/dist
+app/dist
+app/.expo
