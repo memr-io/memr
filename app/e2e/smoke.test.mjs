@@ -27,7 +27,7 @@ test("an address in the old app's form lands on the same place", async () => {
   const page = await openPage("/next/?tab=pages#entity=project%3Aphone-app");
   await page.waitForURL(/\/next\/entry\//, { timeout: 15_000 });
   assert.equal(decodeURIComponent(new URL(page.url()).pathname), "/next/entry/project:phone-app");
-  await page.getByText("project:phone-app").first().waitFor();
+  await page.getByText("This entry no longer exists.").waitFor(); // the stub API knows no entries
   await page.close();
 });
 

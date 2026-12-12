@@ -5,6 +5,8 @@ import { errorText, useNotes, useTodoActions } from "../../core/notes";
 import { SHOWN_ROLES, lastLines, plain, withoutRoles, type TodoView } from "../../core/shared";
 import { AddForm } from "../../ui/AddForm";
 import { Btn, Group, Meta, Seg, Tag } from "../../ui/bits";
+import { Backlinks } from "../../ui/entry-bits";
+import { Markdown } from "../../ui/Markdown";
 import { NotesBody } from "../../ui/NotesBody";
 import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
@@ -34,7 +36,7 @@ export default function Page() {
         ))}
       </View>
       {scope ? <View style={{ flexDirection: "row", gap: 6 }}><Tag text={scope.kind} />{((scope.meta as { tags?: string[] }).tags ?? []).map((x) => <Tag key={x} text={x} />)}</View> : null}
-      {scope?.detail ? <Text style={{ color: t.ink, lineHeight: 21 }}>{scope.detail}</Text> : null}
+      {scope?.detail ? <Markdown text={scope.detail} mentions={scope.mentions} /> : null}
       {v ? SHOWN_ROLES.map(([role, label]) => {
         const node = v.roleNodes[role];
         if (!node) return null;
@@ -44,7 +46,7 @@ export default function Page() {
           <View key={role} style={{ gap: 2 }}>
             <Group title={label} />
             {shown.cut ? <Meta>…</Meta> : null}
-            <Text style={{ color: t.ink2, fontSize: 13, lineHeight: 19 }}>{shown.text || "Empty."}</Text>
+            {shown.text ? <Markdown text={shown.text} mentions={v.roleText.get(node.id)?.mentions} compact /> : <Meta>Empty.</Meta>}
             <Link href={`/entry/${encodeURIComponent(node.id)}`} style={{ color: t.accent, fontSize: 13 }}>Open {label.toLowerCase()}</Link>
           </View>
         );
@@ -55,6 +57,7 @@ export default function Page() {
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
       {!v && q.isPending ? <Meta>Loading…</Meta> : null}
       {v && scope ? <NotesBody v={v} act={act} showDone={treeShowDone} onShowDone={(on) => router.setParams({ done: on ? "1" : undefined })} /> : null}
+      {scope ? <Backlinks items={scope.backlinks} /> : null}
     </Screen>
   );
 }

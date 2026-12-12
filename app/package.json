@@ -10,6 +10,7 @@
     "expo-linking": "~58.0.17",
     "expo-router": "~58.1.0",
     "expo-status-bar": "~58.0.6",
+    "marked": "^18.4.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -31,7 +32,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && expo export --platform web --output-dir dist",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs",
-    "test": "node --test test/*.test.ts",
+    "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./test/resolve-ts.mjs --test test/*.test.ts",
     "build:mock": "EXPO_PUBLIC_MEMR_HOST=mock expo export --platform web --output-dir dist-mock"
   },
   "private": true,
