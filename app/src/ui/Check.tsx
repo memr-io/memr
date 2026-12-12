@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
+import { Tick } from "./icons";
 import { radius, useTheme } from "./theme";
 
 /** A to-do's done box. */
@@ -7,7 +8,7 @@ export function Check({ checked, onChange, label = "Done", disabled }: { checked
   return (
     <Pressable role="checkbox" aria-checked={checked} aria-label={label} disabled={disabled} onPress={() => onChange(!checked)} hitSlop={8}
       style={[styles.box, { borderColor: checked ? t.accent : t.axis, backgroundColor: checked ? t.accent : "transparent" }]}>
-      {checked ? <Text style={{ color: t.page, fontSize: 12, lineHeight: 14 }}>✓</Text> : null}
+      {checked ? <Tick color={t.page} /> : null}
     </Pressable>
   );
 }

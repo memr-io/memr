@@ -5,6 +5,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputP
 import { formatDigits } from "../core/shared";
 import { Check } from "./Check";
 import { pickerDay } from "./pick-day";
+import { Disclosure } from "./icons";
 import { radius, size, useTheme } from "./theme";
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -97,8 +98,9 @@ export function More({ title, hint, open, onToggle, children }: { title: string;
   const t = useTheme();
   return (
     <View style={{ gap: 8 }}>
-      <Pressable role="button" aria-expanded={open} onPress={onToggle}>
-        <Text style={{ color: t.accent }}>{open ? "▾" : "▸"} {title}{hint ? <Text style={{ color: t.muted, fontSize: size.small }}>  {hint}</Text> : null}</Text>
+      <Pressable role="button" aria-expanded={open} onPress={onToggle} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Disclosure open={open} color={t.accent} />
+        <Text style={{ color: t.accent }}>{title}{hint ? <Text style={{ color: t.muted, fontSize: size.small }}>  {hint}</Text> : null}</Text>
       </Pressable>
       {open ? children : null}
     </View>

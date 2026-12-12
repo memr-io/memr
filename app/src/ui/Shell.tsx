@@ -5,6 +5,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
+import { TabIcon } from "./icons";
 import { useWide } from "./layout";
 import { StatusLine, StatusProvider } from "./status";
 import { NamespaceSwitcher } from "./Namespaces";
@@ -77,7 +78,7 @@ function Sidebar({ active }: { active: Tab | null }) {
         <Link key={x.tab} href={x.href} asChild>
           <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined}
             style={StyleSheet.flatten([styles.sideItem, active === x.tab && { backgroundColor: t.page }])}>
-            <Text style={[styles.sideIcon, { color: t.muted }]}>{x.icon}</Text>
+            <TabIcon tab={x.tab} size={16} color={active === x.tab ? t.accent : t.muted} />
             <Text style={{ color: active === x.tab ? t.accent : t.ink, fontSize: size.body, fontWeight: active === x.tab ? "600" : "400" }}>{x.label}</Text>
           </Pressable>
         </Link>
@@ -93,7 +94,7 @@ function TabBar({ active, bottom }: { active: Tab | null; bottom: number }) {
       {TABS.map((x) => (
         <Link key={x.tab} href={x.href} asChild>
           <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined} style={styles.tab}>
-            <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 18 }}>{x.icon}</Text>
+            <TabIcon tab={x.tab} size={20} color={active === x.tab ? t.accent : t.muted} />
             <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 11 }}>{x.label}</Text>
           </Pressable>
         </Link>
@@ -112,7 +113,6 @@ const styles = StyleSheet.create({
   main: { flex: 1 },
   sidebar: { width: 220, paddingVertical: 8, borderRightWidth: StyleSheet.hairlineWidth },
   sideItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
-  sideIcon: { width: 18, textAlign: "center" },
   tabbar: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth },
   tab: { flex: 1, alignItems: "center", paddingVertical: 6, gap: 2 },
 });
