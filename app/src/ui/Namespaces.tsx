@@ -62,7 +62,13 @@ export function NamespaceSwitcher() {
     return createElement("select", {
       "aria-label": "Namespace", value: active, disabled: busy, title: allowance.data?.note,
       onChange: (e: { target: { value: string } }) => void choose(e.target.value),
-      style: { ...flat, font: "inherit", fontSize: size.small, maxWidth: 200 },
+      // plain CSS: this is a DOM element, so React Native's paddingHorizontal means nothing here, and the `font` shorthand
+      // would wipe out fontSize and take the header's (an h1) 32px serif instead
+      style: {
+        borderWidth: flat.borderWidth, borderStyle: "solid", borderRadius: flat.borderRadius, borderColor: flat.borderColor, color: flat.color,
+        backgroundColor: flat.backgroundColor, padding: "5px 8px", fontFamily: "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
+        fontSize: size.small, fontWeight: "normal", minWidth: 0, maxWidth: 200, flexShrink: 1,
+      },
     }, options.map(([v, text]) => createElement("option", { key: v, value: v }, text)));
   }
   // A phone: the namespaces as a row of chips.

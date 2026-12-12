@@ -122,8 +122,12 @@ export const scenarios = [
       await page.getByRole("link", { name: `${tag} Loose to-do` }).first().waitFor(T);
       const nav = page.getByTestId(device.phone ? "tabbar" : "sidebar");
       await nav.getByRole("link", { name: /Graph/ }).click();
-      await page.getByRole("button", { name: new RegExp(`^${tag} Born, `) }).waitFor(T);
-      const axis = await page.locator('[aria-label^="Timeline graph"]').innerText();
+      // loaded once a card is drawn. Not this run's own "Born" card: the graph keeps only the cards that fit, and on a
+      // database other tests have filled, another milestone near 1990 can take its place (CI saw that now and then)
+      const graph = page.locator('[aria-label^="Timeline graph"]');
+      await graph.waitFor(T);
+      await page.getByRole("button", { name: /, .*\b\d{4}\b/ }).first().waitFor(T); // a card: "<title>, <dates>"
+      const axis = await graph.innerText();
       assert.ok(/19\d\d|20\d\d/.test(axis), `no years on the axis: ${axis.slice(0, 200)}`);
       assert.ok(!/\b1900\b/.test(axis), `the window still starts at the 1900 placeholder: ${axis.slice(0, 200)}`);
       await nav.getByRole("link", { name: /To-dos/ }).click();
