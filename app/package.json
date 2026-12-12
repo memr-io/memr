@@ -33,7 +33,7 @@
     "build": "tsc --noEmit && expo export --platform web --output-dir dist",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./test/resolve-ts.mjs --test test/*.test.ts",
-    "build:mock": "EXPO_PUBLIC_MEMR_HOST=mock expo export --platform web --output-dir dist-mock"
+    "build:mock": "EXPO_PUBLIC_MEMR_HOST=mock MEMR_HOST_TABS=e2e/fixtures/host-tabs.tsx expo export --platform web --output-dir dist-mock"
   },
   "private": true,
   "description": "memr's new app (React Native + react-native-web): one UI for memr.io/app, self-hosted memrd and the phone apps. Replaces ../ui step by step.",

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "strict": true,
     "noUnusedLocals": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "paths": { "@memr/host-tabs": ["./src/host/tabs.ts"], "@memr/app/*": ["./src/*"] }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "expo-env.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "e2e/fixtures/*.tsx", "expo-env.d.ts"]
 }

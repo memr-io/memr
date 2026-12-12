@@ -67,3 +67,10 @@ test("Connect gives the address and the token; the tabs switch by address", asyn
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a deployment's own tab, built in with MEMR_HOST_TABS, shows in Settings with the app's pieces", async () => {
+  const page = await mock.open("/settings?tab=example");
+  await page.getByText("From the deployment").waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("heading", { name: "From the deployment" }).count(), 1);
+  await page.close();
+});
