@@ -1,0 +1,38 @@
+{
+  "name": "@memr/app",
+  "version": "0.1.0",
+  "main": "expo-router/entry",
+  "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
+    "@tanstack/react-query": "^5.108.7",
+    "expo": "~58.1.3",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.1.0",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "web": "expo start --web",
+    "ios": "expo start --ios",
+    "android": "expo start --android",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && expo export --platform web --output-dir dist",
+    "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs"
+  },
+  "private": true,
+  "description": "memr's new app (React Native + react-native-web): one UI for memr.io/app, self-hosted memrd and the phone apps. Replaces ../ui step by step.",
+  "license": "AGPL-3.0-or-later"
+}
