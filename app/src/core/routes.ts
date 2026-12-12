@@ -40,6 +40,8 @@ export function fromLegacy(search: string, hash: string): string {
     return `/${h[1] === "event" ? "event" : "entry"}/${encodeURIComponent(id)}`;
   }
   const q = new URLSearchParams(search);
+  const settings = q.get("settings");
+  if (settings !== null) return /^[a-z]+$/.test(settings) && settings !== "lanes" ? `/settings?tab=${settings}` : "/settings";
   if (q.get("timeline") === "1") return "/timeline";
   const tab = q.get("tab");
   if (tab === "pages" || tab === "projects" || tab === "notes") return "/pages";
