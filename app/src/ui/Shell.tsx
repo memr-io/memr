@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
 import { useWide } from "./layout";
+import { StatusLine, StatusProvider } from "./status";
 import { radius, size, useTheme } from "./theme";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -14,14 +15,17 @@ export function Shell({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const active = tabFor(usePathname());
   return (
+    <StatusProvider>
     <View style={[styles.root, { backgroundColor: t.page, paddingTop: insets.top }]}>
       <Header />
       <View style={styles.body}>
         {wide && <Sidebar active={active} />}
         <View style={styles.main} accessibilityRole="none">{children}</View>
       </View>
+      <StatusLine />
       {!wide && <TabBar active={active} bottom={insets.bottom} />}
     </View>
+    </StatusProvider>
   );
 }
 
