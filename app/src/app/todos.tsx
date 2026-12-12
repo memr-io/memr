@@ -1,4 +1,4 @@
-// My to-dos: every to-do, wherever it sits. ?view=open|plan|done and ?who= are in the address, as in ui/.
+// My to-dos: every to-do, wherever it sits. ?view=open|plan|done and ?who= are in the address.
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../core/notes";

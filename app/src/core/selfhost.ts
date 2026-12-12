@@ -1,4 +1,4 @@
-// The self-hosted host: memrd's same-origin /api, with what this install offers read from GET /api/config (as ui/src/entry.ts).
+// The self-hosted host: memrd's same-origin /api, with what this install offers read from GET /api/config.
 import { configureHost, createApi, displayName, type Capabilities } from "./shared";
 
 let started: Promise<Capabilities> | null = null;

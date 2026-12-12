@@ -1,4 +1,4 @@
-// For `npm test`: ui/src writes `./x.js` for x.ts (TypeScript's ESM style). Node runs .ts itself (type stripping), but takes the
+// For `npm test`: src/lib writes `./x.js` for x.ts (TypeScript's ESM style). Node runs .ts itself (type stripping), but takes the
 // name literally, so a relative .js that is not there is retried as .ts, and app/src's extensionless imports (Metro's style) get
 // .ts. Loaded with --import.
 import { registerHooks } from "node:module";

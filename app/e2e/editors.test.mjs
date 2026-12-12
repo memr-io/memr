@@ -1,4 +1,4 @@
-// The event and entry editors, against ui/'s fixture-backed mock client (dist-mock/).
+// The event and entry editors, against the fixture-backed mock client (e2e/mock; dist-mock/).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { PHONE, start } from "./helpers.mjs";

@@ -1,4 +1,4 @@
-// Settings: lanes against ui/'s mock client (dist-mock/), and the self-hosted tabs against a stub memrd (dist/).
+// Settings: lanes against the mock client (e2e/mock; dist-mock/), and the self-hosted tabs against a stub memrd (dist/).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { start } from "./helpers.mjs";

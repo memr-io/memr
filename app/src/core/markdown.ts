@@ -1,11 +1,11 @@
 // Markdown before it is drawn: [[wikilinks]] become app links, and a link's target becomes an app address or a safe outside URL.
 // Pure, so plain node can test it. Drawing is ui/Markdown.tsx (marked's lexer, our own React Native views, no HTML anywhere).
-import { normalizeText } from "../../../ui/src/normalize.js";
-import { WIKILINK } from "../../../ui/src/plain.js";
+import { normalizeText } from "../lib/normalize.js";
+import { WIKILINK } from "../lib/plain.js";
 
 export type Mentions = Record<string, { id: string; kind: string; title: string } | null>;
 
-/** Pages open as pages; to-dos, people, places and orgs as entries (the same split as ui/'s isPageKind). */
+/** Pages open as pages; to-dos, people, places and orgs as entries (lib/nav.ts isPageKind). */
 const PAGE = new Set(["project", "note", "memory", "topic", "goal", "scratch"]);
 export const entryPath = (kind: string, id: string): string =>
   kind === "event" ? `/event/${encodeURIComponent(id)}` : PAGE.has(kind) ? `/pages/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
@@ -25,7 +25,7 @@ export type Target = { app: string } | { url: string } | { missing: true } | nul
 export function linkTarget(href: string): Target {
   if (href === "memr:missing") return { missing: true };
   if (href.startsWith("memr:/")) return { app: href.slice(5) };
-  const old = /^#(event|entity)=(.+)$/.exec(href); // ui/'s in-page links
+  const old = /^#(event|entity)=(.+)$/.exec(href); // the old app's in-page links
   if (old) return { app: `/${old[1] === "event" ? "event" : "entry"}/${encodeURIComponent(safeDecode(old[2]))}` };
   if (/^(https?:|mailto:)/i.test(href)) return { url: href };
   return null;

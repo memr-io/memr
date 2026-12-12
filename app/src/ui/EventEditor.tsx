@@ -1,5 +1,5 @@
 // Add or edit an event: title, lane, importance, its dates (one span or several), what it says, who and what it links to,
-// and the rarer fields under "More options". The checks and "what changed" are ui/src/editor-data.ts, shared.
+// and the rarer fields under "More options". The checks and "what changed" are lib/editor-data.ts.
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";

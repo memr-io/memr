@@ -1,5 +1,4 @@
-// The to-do and page lists against ui/'s fixture-backed mock client (dist-mock/, from `npm run build:mock`): the same sample data
-// the old app's browser tests use, so both apps can be held to the same behaviour.
+// The to-do and page lists against the fixture-backed mock client (e2e/mock; dist-mock/, from `npm run build:mock`).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { start } from "./helpers.mjs";

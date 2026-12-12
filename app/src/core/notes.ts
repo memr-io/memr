@@ -1,4 +1,4 @@
-// The to-do and page lists as queries and mutations. Loading and deriving are ui/src/notes-data.ts, shared with the old app.
+// The to-do and page lists as queries and mutations. Loading and deriving are lib/notes-data.ts.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, caps, deriveNotes, loadNotesData, withStatus, type NoteRow, type NotesSpec, type TodoView } from "./shared";
 import { today } from "./today";

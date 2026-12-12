@@ -1,7 +1,6 @@
 **/target
 **/node_modules
 .git
-ui/dist
 app/dist
 app/.expo
 app/dist-mock

@@ -1,4 +1,4 @@
-// Design tokens, the same values as ui/src/style.css (light and dark). Lane colors are the validated categorical palette.
+// Design tokens (light and dark). Lane colors are the validated categorical palette.
 import { useColorScheme } from "react-native";
 
 const light = {

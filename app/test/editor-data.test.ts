@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entityChanges, eventChanges, eventDraft, eventProblems, linkFor, suggest } from "../../ui/src/editor-data.ts";
-import { formatDigits } from "../../ui/src/dates.ts";
+import { entityChanges, eventChanges, eventDraft, eventProblems, linkFor, suggest } from "../src/lib/editor-data.ts";
+import { formatDigits } from "../src/lib/dates.ts";
 import { pickerDay } from "../src/ui/pick-day.ts";
 
 const ents = [

@@ -20,7 +20,7 @@ on:
       - image/**
       - updater/**
       - Cargo.lock
-      - ui/package-lock.json
+      - app/package-lock.json
       - .github/workflows/images.yml
       - .grype.yaml
   schedule:

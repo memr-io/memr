@@ -1,6 +1,6 @@
 // The new app's addresses. Pure (no React, no imports) so it can be tested with plain node.
 //
-// ui/ keeps its place in query parameters and the hash (`?tab=pages`, `?timeline=1`, `#entity=<id>`); the new app uses
+// The old app kept its place in query parameters and the hash (`?tab=pages`, `?timeline=1`, `#entity=<id>`); the new app uses
 // paths, which are real URLs on the web and deep links on a phone:
 //   /todos                  my to-dos (?view=open|plan|done, ?who=)
 //   /pages, /pages/<id>     the outline of pages, one page
@@ -31,7 +31,7 @@ export function tabFor(pathname: string): Tab | null {
   return null;
 }
 
-/** Where an address in ui/'s form (a bookmark, a link an assistant wrote) goes in the new app. */
+/** Where an address in the old app's form (a bookmark, a link an assistant wrote) goes in the new app. */
 export function fromLegacy(search: string, hash: string): string {
   const h = /^#(event|entity)=(.+)$/.exec(hash);
   if (h) {

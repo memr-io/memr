@@ -82,13 +82,3 @@ test("with one namespace and no room for another, there is no switcher", async (
   assert.equal(await page.getByLabel("Namespace", { exact: true }).count(), 0);
   await page.close();
 });
-
-test("Settings links to settings the host keeps elsewhere", async () => {
-  const page = await h.open("/settings", { init: () => {
-    const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => [] });
-    window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { moreSettings: { text: "Account and billing are in the classic app.", href: "/app/classic/?settings=plan" } } });
-  } });
-  await page.getByText("Account and billing are in the classic app.").waitFor({ timeout: 15_000 });
-  assert.equal(await page.getByRole("link", { name: "Open them" }).getAttribute("href"), "/app/classic/?settings=plan");
-  await page.close();
-});
