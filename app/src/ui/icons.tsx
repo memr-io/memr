@@ -1,0 +1,31 @@
+// The app's icons: Lucide (lucide-react-native), drawn with react-native-svg, so they look the same on every platform and
+// need no icon font (memr.io's style-src policy would have to allow the font's @font-face). Decorative: the text beside
+// each one names it, so they are hidden from screen readers.
+// One module per icon: Metro does not tree-shake, so the package's index would bring all of them.
+import CheckMark from "lucide-react-native/icons/check";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import GitBranch from "lucide-react-native/icons/git-branch";
+import History from "lucide-react-native/icons/history";
+import ListChecks from "lucide-react-native/icons/list-checks";
+import Rows3 from "lucide-react-native/icons/rows-3";
+import Settings from "lucide-react-native/icons/settings";
+import StickyNote from "lucide-react-native/icons/sticky-note";
+import type { Tab } from "../core/routes";
+
+const TAB_ICONS: Record<Tab, typeof CheckMark> = {
+  todos: ListChecks, pages: StickyNote, timeline: Rows3, graph: GitBranch, changes: History, settings: Settings,
+};
+
+type Props = { size?: number; color: string; strokeWidth?: number };
+const hidden = { "aria-hidden": true, focusable: false } as object;
+
+/** A view's icon in the sidebar and the tab bar. */
+export function TabIcon({ tab, size = 18, color }: Props & { tab: Tab }) {
+  const Icon = TAB_ICONS[tab];
+  return <Icon size={size} color={color} strokeWidth={2} {...hidden} />;
+}
+
+export const Tick = ({ size = 12, color, strokeWidth = 3 }: Props) => <CheckMark size={size} color={color} strokeWidth={strokeWidth} {...hidden} />;
+export const Disclosure = ({ open, size = 14, color }: Props & { open: boolean }) =>
+  open ? <ChevronDown size={size} color={color} {...hidden} /> : <ChevronRight size={size} color={color} {...hidden} />;

@@ -10,13 +10,13 @@
 
 export type Tab = "todos" | "pages" | "timeline" | "graph" | "changes" | "settings";
 
-export const TABS: { tab: Tab; href: string; label: string; icon: string }[] = [
-  { tab: "todos", href: "/todos", label: "To-dos", icon: "✓" },
-  { tab: "pages", href: "/pages", label: "Pages", icon: "▤" },
-  { tab: "timeline", href: "/timeline", label: "Timeline", icon: "☰" },
-  { tab: "graph", href: "/timeline/graph", label: "Graph", icon: "⌇" },
-  { tab: "changes", href: "/changes", label: "Changes", icon: "↺" },
-  { tab: "settings", href: "/settings", label: "Settings", icon: "⚙" },
+export const TABS: { tab: Tab; href: string; label: string }[] = [
+  { tab: "todos", href: "/todos", label: "To-dos" },
+  { tab: "pages", href: "/pages", label: "Pages" },
+  { tab: "timeline", href: "/timeline", label: "Timeline" },
+  { tab: "graph", href: "/timeline/graph", label: "Graph" },
+  { tab: "changes", href: "/changes", label: "Changes" },
+  { tab: "settings", href: "/settings", label: "Settings" },
 ];
 
 /** Which tab is lit for a path (an open entry keeps the place it was opened from unknown, so none). */
