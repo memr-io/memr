@@ -33,7 +33,7 @@ test("lanes are added, renamed, hidden and reordered, and the list follows", asy
   await list.getByRole("listitem", { name: "Trips" }).waitFor();
   await list.getByRole("listitem", { name: "Trips" }).getByRole("button", { name: "Hide" }).click();
   await list.getByRole("listitem", { name: "Trips" }).getByRole("button", { name: "Show" }).waitFor();
-  await list.getByRole("listitem", { name: "Life" }).getByRole("button", { name: "↓" }).click();
+  await list.getByRole("listitem", { name: "Life" }).getByRole("button", { name: "Move Life down" }).click();
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="Lanes"] [role="listitem"]')[0]?.getAttribute("aria-label") === "Education");
   // A built-in lane can't be deleted: no button for it.
   assert.equal(await list.getByRole("listitem", { name: "Life" }).getByRole("button", { name: "Delete" }).count(), 0);

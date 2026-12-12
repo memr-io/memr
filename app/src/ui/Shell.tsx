@@ -33,6 +33,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function Header() {
   const t = useTheme();
+  const wide = useWide();
   const name = caps().name || "memr";
   const box = useRef<ComponentRef<typeof TextInput>>(null);
   // Ctrl+K (Cmd+K on a Mac), or "/" outside a text field, jumps to the search box.
@@ -61,7 +62,7 @@ function Header() {
   return (
     <View style={[styles.header, { borderBottomColor: t.grid, backgroundColor: t.surface }]} accessibilityRole="header">
       <Link href="/todos" style={StyleSheet.flatten([styles.brand, { color: t.ink }])}>{name}</Link>
-      {caps().version ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
+      {caps().version && wide ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
       <NamespaceSwitcher />
       <View style={{ flex: 1 }} />
       <SearchBox ref={box} />
