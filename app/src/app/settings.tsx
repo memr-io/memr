@@ -3,7 +3,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { View } from "react-native";
 import { caps, hasUsageReport } from "../core/shared";
-import { Seg } from "../ui/bits";
+import { Chip } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { LanesTab } from "../ui/settings/Lanes";
 import { AboutTab, ConnectTab, DataTab, MemrioTab } from "../ui/settings/SelfHost";
@@ -33,8 +33,9 @@ export default function Settings() {
   const cur = tabs.find((x) => x.id === tab) ?? tabs[0];
   return (
     <Screen title="Settings">
-      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        <Seg label="Settings" value={cur.id} options={tabs.map((x): [string, string] => [x.id, x.label])} onChange={(id) => router.setParams({ tab: id === tabs[0].id ? undefined : id })} />
+      {/* chips that wrap, not one segmented bar: a phone (and memr.io, with nine tabs) has no room for them in a row */}
+      <View role="group" aria-label="Settings" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {tabs.map((x) => <Chip key={x.id} text={x.label} on={x.id === cur.id} onPress={() => router.setParams({ tab: x.id === tabs[0].id ? undefined : x.id })} />)}
       </View>
       <cur.Body key={cur.id} />
     </Screen>
