@@ -1,0 +1,114 @@
+// The event and entry editors, against ui/'s fixture-backed mock client (dist-mock/).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { PHONE, start } from "./helpers.mjs";
+
+let h;
+before(async () => { h = await start("dist-mock"); });
+after(async () => { await h?.close(); });
+
+test("an event is added from the timeline, with a date typed as digits and a new place linked", async () => {
+  const page = await h.open("/next/timeline");
+  await page.getByRole("button", { name: "Add event" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: "New event", level: 2 }).waitFor();
+  // Checks run before anything is sent.
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.getByRole("alert").getByText("A title is needed.").waitFor();
+  await page.getByLabel("Title", { exact: true }).fill("Moved to Durham");
+  await page.getByLabel("Start", { exact: true }).pressSequentially("20190704");
+  assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
+  await page.getByLabel("Lane", { exact: true }).selectOption("home");
+  await page.getByLabel("Search people, places, orgs").fill("Durham");
+  await page.getByRole("menuitem", { name: /Create new place “Durham”/ }).click();
+  await page.getByRole("listitem").filter({ hasText: "Durham" }).getByText("new").waitFor();
+  await page.getByLabel("Detail", { exact: true }).fill("A **big** move.");
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.waitForURL(/\/next\/event\/ev(%3A|:)moved-to-durham$/);
+  await page.getByRole("heading", { name: "Moved to Durham", level: 2 }).waitFor();
+  await page.getByText("2019-07-04").first().waitFor();
+  assert.ok(await page.getByRole("link", { name: "Durham" }).isVisible(), "the new place is linked");
+  assert.ok(!(await page.innerText("body")).includes("**big**"), "the detail is drawn as markdown");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("an event's edit sends only what changed, and the page shows it", async () => {
+  const page = await h.open("/next/event/ev%3Amove");
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: "Edit: Moved to Raleigh", level: 2 }).waitFor();
+  assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2014-03-01");
+  await page.getByLabel("Title", { exact: true }).fill("Moved to Raleigh, NC");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(/\/next\/event\/ev(%3A|:)move$/);
+  await page.getByRole("heading", { name: "Moved to Raleigh, NC", level: 2 }).waitFor();
+  const sent = await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "editEvent").length);
+  assert.equal(sent, 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("two spans need both ends, and still going belongs to the last", async () => {
+  const page = await h.open("/next/event/new");
+  await page.getByLabel("Title", { exact: true }).fill("The band", { timeout: 15_000 });
+  await page.getByLabel("Start", { exact: true }).fill("2001");
+  await page.getByRole("button", { name: "Add another span" }).click();
+  await page.getByLabel("Span 2 start", { exact: true }).fill("2010");
+  await page.getByRole("checkbox", { name: "Still going" }).click();
+  assert.equal(await page.getByLabel("Span 2 end", { exact: true }).isEditable(), false);
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.getByRole("alert").getByText("Span 1 needs an end date (only the last can be still going).").waitFor();
+  await page.getByLabel("Span 1 end", { exact: true }).fill("2004");
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.waitForURL(/\/next\/event\/ev(%3A|:)the-band$/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the markdown editor's toolbar wraps the selection, and Enter carries a list on", async () => {
+  const page = await h.open("/next/event/new");
+  const box = page.getByLabel("Detail", { exact: true });
+  await box.fill("hello", { timeout: 15_000 });
+  await box.selectText();
+  await page.getByRole("button", { name: "Bold" }).click();
+  assert.equal(await box.inputValue(), "**hello**");
+  await box.fill("one");
+  await page.getByRole("button", { name: "Bulleted list" }).click();
+  assert.equal(await box.inputValue(), "- one");
+  await box.press("End");
+  await box.press("Enter");
+  await box.pressSequentially("two");
+  assert.equal(await box.inputValue(), "- one\n- two");
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByLabel("Detail preview").getByRole("listitem").filter({ hasText: "two" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a to-do is edited: name, status, assignee and tags, on a phone", async () => {
+  const page = await h.open("/next/entry/todo%3Abeta-list", { viewport: PHONE });
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: /Edit todo: Line up 10 beta testers/ }).waitFor();
+  await page.getByLabel("Name", { exact: true }).fill("Line up 12 beta testers");
+  await page.getByLabel("Status", { exact: true }).selectOption("done");
+  await page.getByLabel("Assignee", { exact: true }).fill("Kim");
+  await page.getByLabel("Tags", { exact: true }).fill("beta, launch");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(/\/next\/entry\/todo(%3A|:)beta-list$/);
+  await page.getByRole("heading", { name: "Line up 12 beta testers", level: 2 }).waitFor();
+  await page.getByText("Done · for Kim · due 2026-12-01").waitFor();
+  assert.ok(await page.getByText("launch", { exact: true }).isVisible());
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a page opens its editor from Edit, and Cancel goes back untouched", async () => {
+  const page = await h.open("/next/pages/project%3Alaunch");
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: "Edit project: Launch", level: 2 }).waitFor();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.waitForURL(/\/next\/pages\/project(%3A|:)launch$/);
+  const edits = await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "editEntity").length);
+  assert.equal(edits, 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

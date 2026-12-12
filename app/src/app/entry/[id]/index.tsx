@@ -3,16 +3,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { Text, View } from "react-native";
-import { errorText, useTodoActions } from "../../core/notes";
-import { entryPath } from "../../core/markdown";
-import { ApiError, ago, analyseTodos, api, cap, isPageKind, plain, withoutRoles, type EntityDetail, type TodoRef, type TreeNode } from "../../core/shared";
-import { Btn, Group, Meta, Tag } from "../../ui/bits";
-import { confirm } from "../../ui/confirm";
-import { Backlinks, EventRows, Notice, Trail } from "../../ui/entry-bits";
-import { Markdown } from "../../ui/Markdown";
-import { Screen } from "../../ui/Screen";
-import { useSay } from "../../ui/status";
-import { useTheme } from "../../ui/theme";
+import { errorText, useTodoActions } from "../../../core/notes";
+import { entryPath } from "../../../core/markdown";
+import { ApiError, ago, analyseTodos, api, cap, isPageKind, plain, withoutRoles, type EntityDetail, type TodoRef, type TreeNode } from "../../../core/shared";
+import { Btn, Group, Meta, Tag } from "../../../ui/bits";
+import { confirm } from "../../../ui/confirm";
+import { Backlinks, EventRows, Notice, Trail } from "../../../ui/entry-bits";
+import { Markdown } from "../../../ui/Markdown";
+import { Screen } from "../../../ui/Screen";
+import { useSay } from "../../../ui/status";
+import { useTheme } from "../../../ui/theme";
 
 const PEOPLE = ["person", "place", "org"];
 
@@ -65,18 +65,17 @@ export default function Entry() {
         {(en as { private?: boolean }).private ? <Tag text="private" /> : null}
         {(meta.tags ?? []).map((x) => <Tag key={x} text={x} />)}
       </View>
-      {isNote ? (
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          {en.kind === "todo" ? <Btn text={status === "open" || status === "in_progress" ? "Mark done" : "Reopen"} tone="primary" disabled={act.pending}
-            onPress={() => act.setDone({ id: en.id, meta: en.meta as Record<string, unknown> }, status === "open" || status === "in_progress")} /> : null}
-          {en.kind === "todo" && status === "open" ? <Btn text="Claim" onPress={() => act.claim(en.id)} disabled={act.pending} /> : null}
-          {en.kind === "todo" && status === "in_progress" ? <Btn text="Release" disabled={act.pending} onPress={async () => {
-            if (!(en as { claimed?: { stale?: boolean } }).claimed?.stale && !(await confirm("An assistant took this recently and may still be working on it. Release it anyway?", "Release"))) return;
-            act.setDone({ id: en.id, meta: en.meta as Record<string, unknown> }, false);
-          }} /> : null}
-          <Btn text="Delete" tone="danger" onPress={remove} />
-        </View>
-      ) : null}
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        {en.kind === "todo" ? <Btn text={status === "open" || status === "in_progress" ? "Mark done" : "Reopen"} tone="primary" disabled={act.pending}
+          onPress={() => act.setDone({ id: en.id, meta: en.meta as Record<string, unknown> }, status === "open" || status === "in_progress")} /> : null}
+        {en.kind === "todo" && status === "open" ? <Btn text="Claim" onPress={() => act.claim(en.id)} disabled={act.pending} /> : null}
+        {en.kind === "todo" && status === "in_progress" ? <Btn text="Release" disabled={act.pending} onPress={async () => {
+          if (!(en as { claimed?: { stale?: boolean } }).claimed?.stale && !(await confirm("An assistant took this recently and may still be working on it. Release it anyway?", "Release"))) return;
+          act.setDone({ id: en.id, meta: en.meta as Record<string, unknown> }, false);
+        }} /> : null}
+        <Btn text="Edit" onPress={() => router.push(`/entry/${encodeURIComponent(en.id)}/edit` as never)} />
+        {isNote ? <Btn text="Delete" tone="danger" onPress={remove} /> : null}
+      </View>
       {info ? <Text style={{ color: t.ink2 }}>{info}</Text> : null}
       {en.kind === "todo" && en.expired ? <Notice><Text style={{ color: t.ink }}>This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</Text></Notice> : null}
       {en.kind === "todo" ? (chain?.isOpen(en.id) ? <Chain id={en.id} chain={chain} /> : <Refs en={en} />) : null}

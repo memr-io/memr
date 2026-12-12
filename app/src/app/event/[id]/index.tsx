@@ -1,22 +1,23 @@
 // One event: lane, dates, what it says, who and what it links to, what is inside it, its tasks, and what mentions it.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocalSearchParams } from "expo-router";
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { errorText } from "../../core/notes";
-import { entryPath } from "../../core/markdown";
-import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail, type TaskRow } from "../../core/shared";
-import { Btn, Group, Meta, Tag, WhoTag } from "../../ui/bits";
-import { Check } from "../../ui/Check";
-import { Backlinks, EventRows, LaneChip, Notice } from "../../ui/entry-bits";
-import { Markdown } from "../../ui/Markdown";
-import { Screen } from "../../ui/Screen";
-import { useSay } from "../../ui/status";
-import { radius, useTheme } from "../../ui/theme";
+import { errorText } from "../../../core/notes";
+import { entryPath } from "../../../core/markdown";
+import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail, type TaskRow } from "../../../core/shared";
+import { Btn, Group, Meta, Tag, WhoTag } from "../../../ui/bits";
+import { Check } from "../../../ui/Check";
+import { Backlinks, EventRows, LaneChip, Notice } from "../../../ui/entry-bits";
+import { Markdown } from "../../../ui/Markdown";
+import { Screen } from "../../../ui/Screen";
+import { useSay } from "../../../ui/status";
+import { radius, useTheme } from "../../../ui/theme";
 
 export default function EventPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const t = useTheme();
+  const router = useRouter();
   const q = useQuery({ queryKey: ["event", id], queryFn: () => api.event(id) });
   const act = useEventActions(id);
   const e = q.data;
@@ -32,6 +33,10 @@ export default function EventPage() {
         <LaneChip lane={e.lane} />
         {e.sensitive ? <Tag text="sensitive" /> : null}
         {(e as { private?: boolean }).private ? <Tag text="private" /> : null}
+      </View>
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        <Btn text="Edit" onPress={() => router.push(`/event/${encodeURIComponent(e.id)}/edit` as never)} />
+        <Btn text="Add inside" onPress={() => router.push(`/event/new?parent=${encodeURIComponent(e.id)}&lane=${encodeURIComponent(e.lane)}` as never)} />
       </View>
       <Text style={{ color: t.ink2 }}>{describeDates(e.spans ? e : e.effective ?? e)}</Text>
       {e.date_status === "needs_date" ? <Notice><Text style={{ color: t.ink }}>Dates are approximate.</Text><Btn text="Good enough" onPress={() => act.markDate("good_enough")} /></Notice> : null}

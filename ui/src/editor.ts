@@ -7,16 +7,8 @@ import { laneOptions } from "./lanes.js";
 import { escapeHtml } from "./markdown.js";
 import { mountMdEditor } from "./mdeditor.js";
 import { PICTURE_MIMES, preparePicture } from "./picture.js";
+import { CONFIDENCE, IMPORTANCE, KINDS, SUBKIND_HINT, VISIBILITY, entityChanges, eventChanges, eventDraft, eventProblems, hasLink as linked, linkFor, spanRowsOf, suggest, type DraftLink, type Suggestion } from "./editor-data.js";
 import { dateFieldHtml, setDateFieldDisabled, wireDateFields } from "./datefield.js";
-
-const IMPORTANCE: [number, string][] = [
-  [10, "10 · defines a life"], [9, "9 · life chapter"], [8, "8 · major milestone"], [7, "7 · milestone"],
-  [6, "6 · notable"], [5, "5 · notable"], [4, "4 · detail"], [3, "3 · detail"], [2, "2 · trivia"], [1, "1 · trivia"],
-];
-const KINDS: [string, string][] = [["place", "Place"], ["person", "Person"], ["org", "Org"]];
-const DATE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
-
-interface DraftLink { entity_id: string | null; role: string; name: string }
 
 export interface EditorContext {
   openPanel(html: string): void;
@@ -71,9 +63,7 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
     return;
   }
   const e: Partial<EventDetail> = event ?? { lane: "life", importance: 5, confidence: "confirmed", visibility: "private", ...defaults } as Partial<EventDetail>;
-  const spanRows: { start: string; end: string }[] = e.spans?.length
-    ? e.spans.map((s) => ({ start: s.start, end: s.end ?? "" }))
-    : [{ start: e.start ?? "", end: e.end ?? "" }];
+  const spanRows = spanRowsOf(e);
   let links: DraftLink[] = (event?.links ?? []).map((l) => ({ entity_id: l.entity_id, role: l.role, name: l.name }));
 
   ctx.openPanel(`
@@ -110,8 +100,8 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
       <details class="more-fields">
         <summary>More options <span class="hint">confidence, visibility, source${event ? ", remove" : ""}</span></summary>
       <div class="pair">
-        <label>Confidence <select name="confidence">${options([["confirmed", "Confirmed"], ["inferred", "Inferred"], ["unknown", "Unknown"]], e.confidence)}</select></label>
-        <label>Visibility <select name="visibility">${options([["private", "Private"], ["family", "Family"], ["public", "Public"]], e.visibility)}</select></label>
+        <label>Confidence <select name="confidence">${options(CONFIDENCE, e.confidence)}</select></label>
+        <label>Visibility <select name="visibility">${options(VISIBILITY, e.visibility)}</select></label>
       </div>
       <label class="check"><input type="checkbox" name="sensitive"${e.sensitive ? " checked" : ""}> Sensitive</label>
       ${privateField((e as { private?: boolean }).private)}
@@ -151,9 +141,8 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
     if (list.length) problems.scrollIntoView({ block: "nearest" });
   };
 
-  const hasLink = (l: DraftLink) => links.some((x) => x.role === l.role && (l.entity_id ? x.entity_id === l.entity_id : !x.entity_id && x.name.toLowerCase() === l.name.toLowerCase()));
   const pushLink = (l: DraftLink) => {
-    if (!hasLink(l)) links.push(l);
+    if (!linked(links, l)) links.push(l);
     nameInput.value = "";
     closeSuggest();
     renderLinks();
@@ -161,28 +150,13 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
   };
 
   // Autocomplete: ranks by prefix, word prefix, substring, then letters in order.
-  type Suggestion = { ent: EntitySummary } | { create: string };
   let shown: Suggestion[] = [];
   let active = 0;
   const suggestBox = document.getElementById("ed-suggest") as HTMLElement;
-  const score = (name: string, q: string): number => {
-    const n = name.toLowerCase();
-    if (n === q) return 0;
-    if (n.startsWith(q)) return 1;
-    if (n.split(/[\s,.\-/()]+/).some((w) => w.startsWith(q))) return 2;
-    if (n.includes(q)) return 3;
-    let i = 0;
-    for (const c of n) if (c === q[i] && ++i === q.length) return 4;
-    return -1;
-  };
   const closeSuggest = () => { suggestBox.hidden = true; nameInput.setAttribute("aria-expanded", "false"); shown = []; };
   const renderSuggest = () => {
-    const q = nameInput.value.trim().toLowerCase();
-    if (!q) return closeSuggest();
-    const picked = new Set(links.filter((l) => l.entity_id).map((l) => `${l.role}:${l.entity_id}`));
-    const hits = all.map((ent) => ({ ent, s: score(ent.name, q) })).filter((h) => h.s >= 0 && !picked.has(`${h.ent.kind}:${h.ent.id}`))
-      .sort((a, b) => a.s - b.s || a.ent.name.localeCompare(b.ent.name)).slice(0, 8);
-    shown = [...hits.map((h): Suggestion => ({ ent: h.ent })), { create: nameInput.value.trim() }];
+    shown = suggest(all, nameInput.value, links);
+    if (!shown.length) return closeSuggest();
     active = Math.min(active, shown.length - 1);
     suggestBox.innerHTML = shown.map((x, i) => "ent" in x
       ? `<li role="option" data-i="${i}" class="${i === active ? "active" : ""}"><span class="kind">${escapeHtml(x.ent.kind)}</span> ${escapeHtml(x.ent.name)}${x.ent.subkind ? ` <span class="sub">${escapeHtml(x.ent.subkind)}</span>` : ""}</li>`
@@ -196,11 +170,7 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
   const addLink = () => {
     const name = nameInput.value.trim();
     if (!name) return;
-    // The Add button: an exact name match links to it; otherwise create new, as clicked.
-    const exact = all.filter((x) => x.name.toLowerCase() === name.toLowerCase());
-    const same = exact.filter((x) => x.kind === kind.value);
-    const hit = same.length === 1 ? same[0] : exact.length === 1 ? exact[0] : null;
-    choose(hit ? { ent: hit } : { create: name });
+    pushLink(linkFor(all, name, kind.value));
   };
 
   nameInput.addEventListener("input", () => { active = 0; renderSuggest(); });
@@ -285,40 +255,12 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
   async function save() {
     const text = (name: string) => field<HTMLInputElement | HTMLTextAreaElement>(name).value.trim();
     const ongoing = field("ongoing").checked;
-    const rows = readRows();
-    if (ongoing) rows[rows.length - 1].end = "";
-    const first = rows[0], last = rows[rows.length - 1];
-    const draft = {
-      title: text("title"),
-      lane: text("lane"),
-      importance: Number(text("importance")),
-      start: first.start || null,
-      end: ongoing ? null : last.end || null,
-      ongoing,
-      // Two or more spans: the pieces (start and end above are their outer edges). One: back to a plain start and end.
-      ...(rows.length > 1 || event?.spans ? { spans: rows.length > 1 ? rows.map((r) => ({ start: r.start, end: r.end || null })) : null } : {}),
-      summary: text("summary"),
-      detail: field<HTMLTextAreaElement>("detail").value.replace(/\s+$/, ""),
-      confidence: text("confidence"),
-      visibility: text("visibility"),
-      sensitive: field("sensitive").checked,
-      ...(canPrivate ? { private: field("private").checked } : {}),
-      source: text("source"),
-    };
-    const local: string[] = [];
-    if (!draft.title) local.push("A title is needed.");
-    for (const k of ["start", "end"] as const) {
-      if (draft[k] && !DATE.test(draft[k]!)) local.push(`${k === "start" ? "Start" : "End"} should be YYYY, YYYY-MM or YYYY-MM-DD.`);
-    }
-    if (draft.end && !draft.start) local.push("An end date needs a start date (a year is enough).");
-    if (rows.length > 1) {
-      rows.forEach((r, i) => {
-        if (!r.start) local.push(`Span ${i + 1} needs a start date.`);
-        else if (!DATE.test(r.start)) local.push(`Span ${i + 1}: start should be YYYY, YYYY-MM or YYYY-MM-DD.`);
-        if (r.end && !DATE.test(r.end)) local.push(`Span ${i + 1}: end should be YYYY, YYYY-MM or YYYY-MM-DD.`);
-        if (!r.end && !(ongoing && i === rows.length - 1)) local.push(`Span ${i + 1} needs an end date (only the last can be still going).`);
-      });
-    }
+    const { rows, draft } = eventDraft({
+      title: text("title"), lane: text("lane"), importance: Number(text("importance")), summary: text("summary"),
+      detail: field<HTMLTextAreaElement>("detail").value, confidence: text("confidence"), visibility: text("visibility"),
+      sensitive: field("sensitive").checked, ...(canPrivate ? { private: field("private").checked } : {}), source: text("source"),
+    }, readRows(), ongoing, event);
+    const local = eventProblems(draft, rows, ongoing);
     if (local.length) return showProblems(local);
 
     const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
@@ -335,7 +277,7 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
       }
       const finalLinks = links.map((l) => ({ entity_id: l.entity_id!, role: l.role as "place" | "person" | "org" }));
       if (event) {
-        const changes = diff(event, { ...draft, links: finalLinks });
+        const changes = eventChanges(event, { ...draft, links: finalLinks });
         if (!Object.keys(changes).length) {
           ctx.status("No changes");
           ctx.cancel(event.id);
@@ -362,36 +304,6 @@ export async function openEditor(ctx: EditorContext, event: EventDetail | null, 
     }
   }
 }
-
-/** Only the fields that changed, so an edit doesn't touch the rest. */
-const spanKey = (s: { start: string; end: string | null }[] | null | undefined) => (s ?? []).map((x) => `${x.start}~${x.end ?? ""}`).join("|");
-
-function diff(before: EventDetail, after: Record<string, unknown>): Partial<EventInput> {
-  const linkKey = (ls: { entity_id: string; role: string }[]) => ls.map((l) => `${l.role}:${l.entity_id}`).sort().join("|");
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(after)) {
-    const was = (before as unknown as Record<string, unknown>)[k];
-    if (k === "spans") {
-      if (spanKey(v as never) !== spanKey(before.spans)) out.spans = v;
-    } else if ((k === "start" || k === "end" || k === "ongoing") && (after.spans || before.spans)) {
-      // With two or more spans the dates travel in the list. Going back to one, they are sent whole.
-      if (!after.spans) out[k] = v;
-    } else if (k === "links") {
-      if (linkKey(v as never) !== linkKey(before.links)) out.links = v;
-    } else if (k === "source") {
-      if (v && v !== before.source) out.source = v;
-    } else if ((was ?? "") !== (v ?? "") && !(was === null && v === "")) {
-      out[k] = v;
-    }
-  }
-  return out as Partial<EventInput>;
-}
-
-const SUBKIND_HINT: Record<string, string> = {
-  place: "e.g. city, neighborhood, venue",
-  person: "e.g. family, friend, bandmate",
-  org: "e.g. job, school, band",
-};
 
 /** Edit a person, place or org: its name, kind of thing, write-up and source. */
 export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
@@ -430,8 +342,8 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
       <details class="more-fields">
         <summary>More options <span class="hint">confidence, visibility, source</span></summary>
       <div class="pair">
-        <label>Confidence <select name="confidence">${options([["confirmed", "Confirmed"], ["inferred", "Inferred"], ["unknown", "Unknown"]], en.confidence)}</select></label>
-        <label>Visibility <select name="visibility">${options([["private", "Private"], ["family", "Family"], ["public", "Public"]], en.visibility)}</select></label>
+        <label>Confidence <select name="confidence">${options(CONFIDENCE, en.confidence)}</select></label>
+        <label>Visibility <select name="visibility">${options(VISIBILITY, en.visibility)}</select></label>
       </div>
       <label class="check"><input type="checkbox" name="sensitive"${en.sensitive ? " checked" : ""}> Sensitive</label>
       ${privateField((en as { private?: boolean }).private)}
@@ -496,13 +408,7 @@ export async function openEntityEditor(ctx: EditorContext, en: EntityDetail) {
       }
       draft.meta = next;
     }
-    const was = en as unknown as Record<string, unknown>;
-    const changes = Object.fromEntries(Object.entries(draft).filter(([k, v]) =>
-      k === "source" ? Boolean(v) && v !== en.source
-        : k === "meta" ? JSON.stringify(was.meta ?? {}) !== JSON.stringify(v)
-        : k === "blocked_by" ? JSON.stringify([...((was.blocked_by as string[]) ?? [])].sort()) !== JSON.stringify(v)
-        : k === "project" ? ((was.project as { id: string } | null | undefined)?.id ?? null) !== v
-        : (was[k] ?? "") !== (v ?? "")));
+    const changes = entityChanges(en, draft);
     if (!Object.keys(changes).length) {
       ctx.status("No changes");
       ctx.cancelEntity(en.id);
