@@ -1,0 +1,25 @@
+// The timeline as a list: pure helpers (no React) so plain node can test them.
+import type { EventSummary } from "./shared";
+
+/** Group events by the year they start, in the order given. Undated events (no start) are left out: the list is by date. */
+export function byYear(events: EventSummary[]): { year: string; events: EventSummary[] }[] {
+  const out: { year: string; events: EventSummary[] }[] = [];
+  for (const e of events) {
+    if (!e.start) continue;
+    const y = e.start.slice(0, 4);
+    const last = out[out.length - 1];
+    if (last?.year === y) last.events.push(e); else out.push({ year: y, events: [e] });
+  }
+  return out;
+}
+
+/** What one change did, in words. */
+export const ACTION: Record<string, string> = { create: "Added", update: "Edited", delete: "Removed", revert: "Undid a change to" };
+/** Note ids carry their kind; anything else in a change is an event. */
+export const kindOfId = (id: string): string => /^(person|place|org|memory|project|topic|goal|note|todo|scratch):/.exec(id)?.[1] ?? "event";
+
+export const addDays = (iso: string, days: number): string => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
