@@ -1,5 +1,6 @@
 // One page: where it sits, its write-up and working notes, then what is inside it (Inside, or its to-dos as Open, Plan, Done).
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect } from "react";
 import { Text, View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../../core/notes";
 import { SHOWN_ROLES, lastLines, plain, withoutRoles, type TodoView } from "../../core/shared";
@@ -25,6 +26,8 @@ export default function Page() {
   const act = useTodoActions(say);
   const v = q.data;
   const scope = v?.scope;
+  // A renamed page has a new id: the old address still opens it, then shows the new one.
+  useEffect(() => { if (scope && scope.id !== p.id) router.replace(`/pages/${encodeURIComponent(scope.id)}` as never); }, [scope, p.id, router]);
   if (v && !scope && !q.isFetching) return <Screen title="Not found"><Meta>This page no longer exists.</Meta><Link href="/pages" style={{ color: t.accent }}>All pages</Link></Screen>;
   const emptyPage = !!scope && todoView === "tree" && !!v?.tree && !withoutRoles(v.tree.children).length;
   return (

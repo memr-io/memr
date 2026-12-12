@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
 import { describeDates, plain, type Backlink, type EventSummary } from "../core/shared";
-import { Group, Meta } from "./bits";
+import { Group, Meta, ROW } from "./bits";
 import { radius, size, useTheme } from "./theme";
 
 export function LaneChip({ lane }: { lane: string }) {
@@ -20,7 +20,7 @@ export function EventRows({ events }: { events: EventSummary[] }) {
       {events.map((e) => (
         <View role="listitem" key={e.id} style={[styles.row, { borderBottomColor: t.grid }]}>
           <LaneChip lane={e.lane} />
-          <Link href={entryPath("event", e.id) as never} style={{ color: t.ink, fontSize: size.body, flexShrink: 1 }}>{plain(e.title)}</Link>
+          <Link href={entryPath("event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body, flexShrink: 1 }}>{plain(e.title)}</Link>
           <Meta>{describeDates(e)}</Meta>
         </View>
       ))}

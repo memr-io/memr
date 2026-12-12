@@ -6,7 +6,9 @@ import { FIXTURE, type Note } from "./tasks-fixture.js";
 const notes: Note[] = structuredClone(FIXTURE);
 // Lanes can be added, renamed, recolored, reordered, hidden and deleted, so the new app's Settings can be tested.
 let LANES = ["life", "education", "career", "home", "travel"].map((key) => ({ key, label: key[0].toUpperCase() + key.slice(1), color: "#888" as string | null, hidden: false, builtin: true }));
-const byId = (id: string) => notes.find((n) => n.id === id);
+/** Old ids of renamed entries, as the service keeps them: an old id still finds the entry. */
+const renamed = new Map<string, string>();
+const byId = (id: string) => { const now = renamed.get(id) ?? id; return notes.find((n) => n.id === now); };
 const status = (n: Note) => n.status ?? (n.kind === "todo" ? "open" : null);
 const ref = (id: string) => { const n = byId(id); return n ? { id: n.id, name: n.name, status: status(n) ?? "open" } : null; };
 const openBlockers = (n: Note) => (n.blocked_by ?? []).map(ref).filter((r): r is NonNullable<typeof r> => !!r && r.status === "open");
@@ -72,8 +74,8 @@ const impl = {
   },
   async entity(id: string): Promise<EntityDetail> {
     const n = byId(id); if (!n) throw new ApiError(404, [`Not found: ${id}`]);
-    const todos = n.kind === "project" ? notes.filter((c) => c.parent === id && c.kind === "todo").map((c) => ref(c.id)!) : undefined;
-    const refs = n.kind === "todo" ? { blockers: (n.blocked_by ?? []).map(ref).filter(Boolean), blocks: notes.filter((c) => c.blocked_by?.includes(id)).map((c) => ref(c.id)), blocked_by: n.blocked_by ?? [], project: parentOf(n) } : {};
+    const todos = n.kind === "project" ? notes.filter((c) => c.parent === n.id && c.kind === "todo").map((c) => ref(c.id)!) : undefined;
+    const refs = n.kind === "todo" ? { blockers: (n.blocked_by ?? []).map(ref).filter(Boolean), blocks: notes.filter((c) => c.blocked_by?.includes(n.id)).map((c) => ref(c.id)), blocked_by: n.blocked_by ?? [], project: parentOf(n) } : {};
     return delay({
       id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null, detail: n.detail ?? "", importance: 6, confidence: "confirmed", source: "", visibility: "private", sensitive: false,
       meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: {}, backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
@@ -86,14 +88,24 @@ const impl = {
     const rank = (n: TreeNode) => (n.kind !== "todo" ? 0 : n.status === "open" ? 1 : 2);
     const build = (id: string): TreeNode[] => notes.filter((n) => n.parent === id).map((n) => ({ id: n.id, kind: n.kind, name: n.name, status: n.kind === "todo" ? status(n) : null, due: n.due ?? null, assignee: n.assignee ?? null, subkind: n.subkind ?? null, children: build(n.id) }))
       .sort((a, b) => rank(a) - rank(b) || (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.name.localeCompare(b.name));
-    return delay({ ancestors, children: build(rootId) });
+    return delay({ ancestors, children: build(root.id) });
   },
   async taskCounts() { return delay({}); },
   async editEntity(id: string, changes: Record<string, any>) {
     const n = byId(id)!; const m = changes.meta ?? {};
     if (m.status) n.status = m.status; if ("due" in m) n.due = m.due; if ("assignee" in m) n.assignee = m.assignee; if (changes.detail !== undefined) n.detail = changes.detail;
-    if (changes.name) n.name = changes.name; if ("subkind" in changes) n.subkind = changes.subkind ?? undefined; if (m.tags) n.tags = m.tags;
-    return impl.entity(id);
+    if ("subkind" in changes) n.subkind = changes.subkind ?? undefined; if (m.tags) n.tags = m.tags;
+    if (changes.name && changes.name !== n.name) {
+      // A new name is a new id (kind:slug), as on the service; the old id keeps working.
+      n.name = changes.name;
+      const now = `${n.id.split(":")[0]}:${changes.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+      if (now !== n.id && !byId(now)) {
+        for (const c of notes) { if (c.parent === n.id) c.parent = now; if (c.blocked_by) c.blocked_by = c.blocked_by.map((b) => (b === n.id ? now : b)); }
+        for (const [o, v] of renamed) if (v === n.id) renamed.set(o, now);
+        renamed.set(n.id, now); n.id = now;
+      }
+    }
+    return impl.entity(n.id);
   },
   async addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, any>; subkind?: string; parent_id?: string }) {
     const id = `${e.kind}:${e.name.toLowerCase().replace(/\W+/g, "-")}`; notes.push({ id, kind: e.kind, name: e.name, detail: e.detail, subkind: e.subkind, parent: e.parent_id, status: e.meta?.status, due: e.meta?.due, assignee: e.meta?.assignee }); return delay({ id });
@@ -136,6 +148,14 @@ const mockExtra = {
     return mockExtra.event(id);
   },
   async removeEvent(id: string) { EV.delete(id); return delay({ id }); },
+  // Pictures, for events: kept as a data URL in the event's meta.
+  async setPicture(id: string, file: Blob) {
+    const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
+    const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(file); });
+    e.meta = { ...e.meta, picture: { path: url, mime: file.type, bytes: file.size } }; return delay(undefined);
+  },
+  async removePicture(id: string) { const e = EV.get(id); if (e) { const { picture: _p, ...rest } = e.meta; e.meta = rest; } return delay(undefined); },
+  async pictureUrl(path: string) { return delay(path); },
   async addLane(label: string, color?: string | null) {
     const key = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if (LANES.some((l) => l.key === key)) throw new ApiError(400, [`A lane called ${label} already exists`]);

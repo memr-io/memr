@@ -42,7 +42,7 @@ export function PageOutline({ nodes }: { nodes: ProjectNode[] }) {
     <View key={n.id} role="listitem">
       <View style={[styles.line, { paddingLeft: depth * 18 }]}>
         <Fold id={n.id} name={n.name} kids={n.children.length} folded={folded.has(n.id)} toggle={toggle} />
-        <EntryLink id={n.id} kind={n.kind}>{plain(n.name)}</EntryLink>
+        <EntryLink id={n.id} kind={n.kind} row>{plain(n.name)}</EntryLink>
         {n.kind !== "project" ? <Tag text={n.kind} /> : null}
         <Count n={n.open} />
       </View>
@@ -72,7 +72,7 @@ export function InsideTree({ nodes, today, showDone, onShowDone, act }: { nodes:
         <View style={[styles.line, { paddingLeft: depth * 18 }]}>
           <Fold id={n.id} name={n.name} kids={kids.length} folded={folded.has(n.id)} toggle={toggle} />
           {todo ? <Check checked={done} onChange={(d) => act.setDone(n, d)} label={`Done: ${plain(n.name)}`} disabled={act.pending} /> : null}
-          <Text style={done ? { color: t.muted, textDecorationLine: "line-through" } : undefined}><EntryLink id={n.id} kind={n.kind}>{plain(n.name)}</EntryLink></Text>
+          <Text style={done ? { color: t.muted, textDecorationLine: "line-through" } : undefined}><EntryLink id={n.id} kind={n.kind} row>{plain(n.name)}</EntryLink></Text>
           {!todo && n.kind !== "project" ? <Tag text={n.kind} /> : null}
           {n.assignee ? <WhoTag name={n.assignee} /> : null}
           {todo && n.due ? <Tag text={`${late ? "overdue" : "due"} ${n.due}`} tone={late ? "danger" : "muted"} /> : null}

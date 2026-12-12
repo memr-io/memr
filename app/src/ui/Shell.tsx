@@ -1,12 +1,13 @@
 // The frame around every screen: a header (the install's name, search), then a sidebar on wide screens or a tab bar on phones.
-import { Link, usePathname, useRouter } from "expo-router";
-import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Link, usePathname } from "expo-router";
+import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
 import { useWide } from "./layout";
 import { StatusLine, StatusProvider } from "./status";
+import { SearchBox } from "./SearchBox";
 import { radius, size, useTheme } from "./theme";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -31,24 +32,37 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function Header() {
   const t = useTheme();
-  const router = useRouter();
-  const [q, setQ] = useState("");
   const name = caps().name || "memr";
+  const box = useRef<ComponentRef<typeof TextInput>>(null);
+  // Ctrl+K (Cmd+K on a Mac), or "/" outside a text field, jumps to the search box.
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const key = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
+      const typing = !!(document.activeElement as HTMLElement | null)?.closest?.("input, select, textarea, [contenteditable]");
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (mod ? ev.key.toLowerCase() === "k" && !(ev.ctrlKey && ev.metaKey) : ev.key === "/" && !typing) {
+        ev.preventDefault();
+        box.current?.focus();
+      } else if (!mod && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+        // The up and down arrows move between the rows of the list on screen (their titles are marked data-row).
+        const at = document.activeElement as HTMLElement | null;
+        if (!at?.matches("[data-row]")) return;
+        const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")].filter((r) => r.getClientRects().length);
+        const next = rows[rows.indexOf(at) + (ev.key === "ArrowDown" ? 1 : -1)];
+        ev.preventDefault();
+        next?.focus();
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
   return (
     <View style={[styles.header, { borderBottomColor: t.grid, backgroundColor: t.surface }]} accessibilityRole="header">
       <Link href="/todos" style={StyleSheet.flatten([styles.brand, { color: t.ink }])}>{name}</Link>
       {caps().version ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
       <View style={{ flex: 1 }} />
-      <TextInput
-        value={q}
-        onChangeText={setQ}
-        onSubmitEditing={() => { if (q.trim()) router.push({ pathname: "/search", params: { q: q.trim() } }); }}
-        placeholder="Search"
-        placeholderTextColor={t.muted}
-        accessibilityLabel="Search events, people and places"
-        returnKeyType="search"
-        style={[styles.search, { color: t.ink, borderColor: t.grid, backgroundColor: t.page }]}
-      />
+      <SearchBox ref={box} />
     </View>
   );
 }
@@ -88,7 +102,7 @@ function TabBar({ active, bottom }: { active: Tab | null; bottom: number }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, height: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  header: { zIndex: 10, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, height: 52, borderBottomWidth: StyleSheet.hairlineWidth },
   brand: { fontSize: size.title, fontWeight: "600" },
   version: { fontSize: size.small },
   search: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, minWidth: 160, maxWidth: 320, flexShrink: 1, fontSize: size.body },

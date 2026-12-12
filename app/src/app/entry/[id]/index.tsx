@@ -10,6 +10,7 @@ import { Btn, Group, Meta, Tag } from "../../../ui/bits";
 import { confirm } from "../../../ui/confirm";
 import { Backlinks, EventRows, Notice, Trail } from "../../../ui/entry-bits";
 import { Markdown } from "../../../ui/Markdown";
+import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { useTheme } from "../../../ui/theme";
@@ -41,7 +42,8 @@ export default function Entry() {
   }
   if (!q.data) return <Screen title="…"><Meta>Loading…</Meta></Screen>;
   const { en, chain, tree } = q.data;
-  if (isPageKind(en.kind)) return <Redirect href={entryPath(en.kind, en.id) as never} />;
+  // Pages open as pages; a renamed entry has a new id, so the old address shows the new one.
+  if (isPageKind(en.kind) || en.id !== id) return <Redirect href={entryPath(en.kind, en.id) as never} />;
   const isNote = !PEOPLE.includes(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string; claimed_by?: string; claimed_at?: string };
   const status = meta.status ?? "open";
@@ -79,6 +81,7 @@ export default function Entry() {
       {info ? <Text style={{ color: t.ink2 }}>{info}</Text> : null}
       {en.kind === "todo" && en.expired ? <Notice><Text style={{ color: t.ink }}>This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</Text></Notice> : null}
       {en.kind === "todo" ? (chain?.isOpen(en.id) ? <Chain id={en.id} chain={chain} /> : <Refs en={en} />) : null}
+      <Picture id={en.id} meta={en.meta} />
       {en.detail ? <Markdown text={en.detail} mentions={en.mentions} /> : null}
       {inside.length ? <View><Group title="Inside this" /><Compact nodes={inside} depth={0} /></View> : null}
       {!isNote ? <View><Group title="On the timeline" />{en.events.length ? <EventRows events={en.events} /> : <Meta>Nothing yet.</Meta>}</View> : null}
