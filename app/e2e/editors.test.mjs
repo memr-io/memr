@@ -93,7 +93,7 @@ test("a to-do is edited: name, status, assignee and tags, on a phone", async () 
   await page.getByLabel("Assignee", { exact: true }).fill("Kim");
   await page.getByLabel("Tags", { exact: true }).fill("beta, launch");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.waitForURL(/\/next\/entry\/todo(%3A|:)beta-list$/);
+  await page.waitForURL(/\/next\/entry\/todo(%3A|:)line-up-12-beta-testers$/); // a new name is a new id
   await page.getByRole("heading", { name: "Line up 12 beta testers", level: 2 }).waitFor();
   await page.getByText("Done · for Kim · due 2026-12-01").waitFor();
   assert.ok(await page.getByText("launch", { exact: true }).isVisible());
@@ -109,6 +109,24 @@ test("a page opens its editor from Edit, and Cancel goes back untouched", async 
   await page.waitForURL(/\/next\/pages\/project(%3A|:)launch$/);
   const edits = await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "editEntity").length);
   assert.equal(edits, 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a renamed page has a new address, and the old one still opens it", async () => {
+  const page = await h.open("/next/pages/project%3Aacme");
+  await page.getByRole("button", { name: "Edit" }).first().click({ timeout: 15_000 });
+  const name = page.getByLabel("Name", { exact: true });
+  await page.waitForFunction(() => document.querySelector('input[aria-label="Name"]')?.value === "Acme Notes", null, { timeout: 8_000 });
+  await name.fill("Acme Docs");
+  assert.equal(await name.inputValue(), "Acme Docs");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/pages/project:acme-docs"), null, { timeout: 8_000 }).catch(async () => { throw new Error(`after Save, at ${page.url()}: ${(await page.innerText("body")).slice(0, 600)}`); });
+  await page.getByRole("heading", { name: "Acme Docs" }).waitFor();
+  // Back is the old address (an in-app navigation, so the mock keeps the rename): it shows the page and the new address.
+  await page.goBack();
+  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/pages/project:acme-docs"), null, { timeout: 8_000 }).catch(async (e) => { throw new Error(`after Back, at ${page.url()}: ${(await page.innerText("body")).slice(0, 400)}`); });
+  await page.getByRole("heading", { name: "Acme Docs" }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
