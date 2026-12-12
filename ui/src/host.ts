@@ -64,6 +64,8 @@ export interface Extensions {
   signOut?(): void | Promise<void>;
   /** A line above the lane manager saying whose lanes these are (hosted: the namespace being viewed). */
   laneScope?(): Promise<string | null>;
+  /** Settings that live elsewhere (hosted: account, spaces, billing in the old app): the new app's Settings links there. */
+  moreSettings?: { text: string; href: string };
   /** Several namespaces to switch between (hosted): the new app's header shows a switcher when this is given. */
   namespaces?: NamespaceSwitch;
   /** Wraps a read-only plan: false when the person's plan does not allow them to keep life data (hides "Add"). */

@@ -21,7 +21,7 @@ before(async () => {
 after(async () => { await mock?.close(); await stub?.close(); });
 
 test("lanes are added, renamed, hidden and reordered, and the list follows", async () => {
-  const page = await mock.open("/next/settings");
+  const page = await mock.open("/settings");
   const list = page.getByRole("list", { name: "Lanes" });
   await list.getByRole("listitem").first().waitFor({ timeout: 15_000 });
   await page.getByLabel("Name of the new lane").fill("Gifts");
@@ -45,7 +45,7 @@ test("lanes are added, renamed, hidden and reordered, and the list follows", asy
 });
 
 test("a self-hosted install's About shows the version, a newer one, and the commands when there is no updater", async () => {
-  const page = await stub.open("/next/settings?tab=about");
+  const page = await stub.open("/settings?tab=about");
   await page.getByRole("heading", { name: "memr self-hosted" }).waitFor({ timeout: 15_000 });
   await page.getByText("Version 9.9.9", { exact: true }).waitFor();
   await page.getByText(/9\.10\.0/).first().waitFor();
@@ -56,7 +56,7 @@ test("a self-hosted install's About shows the version, a newer one, and the comm
 });
 
 test("Connect gives the address and the token; the tabs switch by address", async () => {
-  const page = await stub.open("/next/settings");
+  const page = await stub.open("/settings");
   await page.getByRole("group", { name: "Settings" }).getByRole("button", { name: "Connect" }).click({ timeout: 15_000 });
   await page.waitForURL(/\?tab=connect$/);
   await page.getByText("tok-123", { exact: true }).waitFor();

@@ -9,7 +9,7 @@ before(async () => { h = await start("dist-mock"); });
 after(async () => { await h?.close(); });
 
 test("My to-dos groups open work: ready first, then what waits on others", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   await page.getByRole("heading", { name: /Ready to start/ }).waitFor({ timeout: 15_000 });
   await page.getByRole("heading", { name: /Waiting on others/ }).waitFor();
   assert.ok(await page.getByRole("checkbox", { name: "Done: Line up 10 beta testers" }).isVisible());
@@ -24,7 +24,7 @@ test("My to-dos groups open work: ready first, then what waits on others", async
 });
 
 test("views and the who filter live in the address", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.waitForURL(/view=done/);
   await page.getByText("Talk to 5-10 customers").waitFor();
@@ -41,7 +41,7 @@ test("views and the who filter live in the address", async () => {
 });
 
 test("ticking a to-do marks it done and it leaves the open list", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   const box = page.getByRole("checkbox", { name: "Done: Security summary page" });
   await box.waitFor({ timeout: 15_000 });
   await box.click();
@@ -51,7 +51,7 @@ test("ticking a to-do marks it done and it leaves the open list", async () => {
 });
 
 test("adding a to-do puts it in the list", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   await page.getByRole("heading", { name: /Ready to start/ }).waitFor({ timeout: 15_000 });
   await page.getByLabel("Name", { exact: true }).fill("Buy more coffee");
   await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -60,7 +60,7 @@ test("adding a to-do puts it in the list", async () => {
 });
 
 test("the pages outline nests and folds, with open counts", async () => {
-  const page = await h.open("/next/pages");
+  const page = await h.open("/pages");
   await page.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
   assert.ok(await page.getByRole("link", { name: "Beta program" }).isVisible(), "nested pages show unfolded");
   await page.getByRole("button", { name: "Collapse Acme Notes" }).click();
@@ -72,9 +72,9 @@ test("the pages outline nests and folds, with open counts", async () => {
 });
 
 test("a page shows where it sits, its working notes and what is inside", async () => {
-  const page = await h.open("/next/pages");
+  const page = await h.open("/pages");
   await page.getByRole("link", { name: "Launch" }).click();
-  await page.waitForURL(/\/next\/pages\/project(%3A|:)launch$/);
+  await page.waitForURL(/\/pages\/project(%3A|:)launch$/);
   await page.getByRole("heading", { name: "Launch", level: 2 }).waitFor();
   const trail = page.getByRole("navigation", { name: "Where this page is" });
   assert.ok(await trail.getByRole("link", { name: "Acme Notes" }).isVisible());
@@ -95,7 +95,7 @@ test("a page shows where it sits, its working notes and what is inside", async (
 });
 
 test("a page that no longer exists says so", async () => {
-  const page = await h.open("/next/pages/project%3Agone");
+  const page = await h.open("/pages/project%3Agone");
   await page.getByText("This page no longer exists.").waitFor({ timeout: 15_000 });
   await page.close();
 });

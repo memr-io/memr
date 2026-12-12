@@ -29,7 +29,7 @@ function host() {
 }
 
 test("the app uses a client the host page brings, not /api", async () => {
-  const page = await h.open("/next/todos", { init: host });
+  const page = await h.open("/todos", { init: host });
   const requests = [];
   page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/")) requests.push(r.url()); });
   await page.getByRole("link", { name: "From the embedded host" }).first().waitFor({ timeout: 15_000 });
@@ -58,7 +58,7 @@ function hostWithNamespaces() {
 }
 
 test("the namespace switcher shows the namespaces, switches, and adds one", async () => {
-  const page = await h.open("/next/todos", { init: hostWithNamespaces });
+  const page = await h.open("/todos", { init: hostWithNamespaces });
   const pick = page.getByLabel("Namespace", { exact: true });
   await pick.waitFor({ timeout: 15_000 });
   assert.equal(await pick.evaluate((s) => s.selectedOptions[0].textContent), "Personal");
@@ -73,12 +73,22 @@ test("the namespace switcher shows the namespaces, switches, and adds one", asyn
 });
 
 test("with one namespace and no room for another, there is no switcher", async () => {
-  const page = await h.open("/next/todos", { init: () => {
+  const page = await h.open("/todos", { init: () => {
     const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
     window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { namespaces: { list: async () => [{ id: "n1", name: "Personal", active: true }], choose: async () => {}, allowance: async () => ({ canAdd: false }) } } });
   } });
   await page.getByRole("heading", { name: "To-dos" }).first().waitFor({ timeout: 15_000 });
   await page.waitForTimeout(500);
   assert.equal(await page.getByLabel("Namespace", { exact: true }).count(), 0);
+  await page.close();
+});
+
+test("Settings links to settings the host keeps elsewhere", async () => {
+  const page = await h.open("/settings", { init: () => {
+    const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => [] });
+    window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { moreSettings: { text: "Account and billing are in the classic app.", href: "/app/classic/?settings=plan" } } });
+  } });
+  await page.getByText("Account and billing are in the classic app.").waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("link", { name: "Open them" }).getAttribute("href"), "/app/classic/?settings=plan");
   await page.close();
 });

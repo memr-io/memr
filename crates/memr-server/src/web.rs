@@ -7,11 +7,10 @@
 //!   [`Auth::login`].
 //! * `GET /api/stream`: server-sent events. A `change` event whenever the latest change number moves (the viewer then
 //!   re-reads), so a second tab or Claude's own writes show up without a reload.
-//! * `GET /` and the viewer's assets, from a directory (the viewer's non-hosted build). The page itself needs a session;
-//!   without one it redirects to `/login`. The assets hold nothing private.
-//! * `GET /next/...`: the new app (`app/`, React Native for the web) while it replaces the viewer, from `next/` in the same
-//!   directory. Its page needs a session like `/`; any address under `/next/` without a file extension is a screen of
-//!   that app, so it gets `next/index.html` and the app's router takes it from there.
+//! * The app (`app/`, React Native for the web) from a directory: a file (a name with an extension: scripts, images, the
+//!   manifest) is served as it is and holds nothing private; every other address is one of the app's screens and gets
+//!   `index.html`, which needs a session (without one it redirects to `/login`). The app's router takes it from there.
+//! * `GET /next/...`: where the app was served while it replaced the old viewer; it redirects to the same address at `/`.
 
 use crate::State;
 use axum::Json;
@@ -54,15 +53,13 @@ pub(crate) fn routes(opts: WebOptions) -> Router<State> {
         .route("/logout", post(logout))
         .route("/api/connect", get(connect))
         .route("/api/stream", get(stream_changes));
-    if let Some(dir) = opts.viewer_dir {
-        // The page needs a session; the files beside it (script, styles, logo) do not.
+    if opts.viewer_dir.is_some() {
+        // The page needs a session; the files beside it (scripts, icons) do not.
         r = r
-            .route("/", get(index_page))
-            .route("/index.html", get(index_page))
-            .route("/next", get(|| async { Redirect::permanent("/next/") }))
-            .route("/next/", get(next_page))
-            .route("/next/{*rest}", get(next_page))
-            .fallback_service(ServeDir::new(dir));
+            .route("/next", get(|| async { Redirect::permanent("/") }))
+            .route("/next/", get(|| async { Redirect::permanent("/") }))
+            .route("/next/{*rest}", get(old_next))
+            .fallback(app_page);
     }
     r
 }
@@ -162,37 +159,41 @@ async fn logout() -> Response {
     ([(header::SET_COOKIE, cookie)], Json(json!({"ok": true}))).into_response()
 }
 
-/// The viewer's page, for someone who is signed in.
-async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
-    signed_in_page(&s, &headers, "index.html").await
+/// A bookmark from when the app lived under `/next/`: the same address at `/` (with its query).
+async fn old_next(req: axum::extract::Request) -> Response {
+    let rest = req.uri().path().trim_start_matches("/next/");
+    let query = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    Redirect::permanent(&format!("/{rest}{query}")).into_response()
 }
 
-/// The new app under `/next/`: a file (a name with an extension: scripts, images, the favicon) comes from `next/` like any
-/// asset; every other address is one of the app's screens and gets its page.
-async fn next_page(St(s): St<State>, headers: HeaderMap, req: axum::extract::Request) -> Response {
-    let rest = req.uri().path().trim_start_matches("/next/").to_string();
-    if !is_next_asset(&rest) {
-        return signed_in_page(&s, &headers, "next/index.html").await;
+/// Everything the routes above do not answer: a file of the app comes from its directory; any other address is one of the
+/// app's screens and gets its page. An unknown `/api/...` path is not a screen: it answers 404.
+async fn app_page(St(s): St<State>, headers: HeaderMap, req: axum::extract::Request) -> Response {
+    let path = req.uri().path().trim_start_matches('/').to_string();
+    if path == "api" || path.starts_with("api/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !is_asset(&path) {
+        return signed_in_page(&s, &headers, "index.html").await;
     }
     let Some(dir) = s.web.viewer_dir.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (mut parts, body) = req.into_parts();
-    let Ok(uri) = format!("/{rest}").parse() else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    parts.uri = uri;
-    let req = axum::extract::Request::from_parts(parts, body);
-    match ServeDir::new(dir.join("next")).try_call(req).await {
+    match ServeDir::new(dir).try_call(req).await {
         Ok(r) => r.map(axum::body::Body::new),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-/// Whether a path under `/next/` names a file of the app rather than one of its screens: its last segment has an extension
-/// (`_expo/static/js/web/entry-ab12.js`, `favicon.ico`). The app's addresses never do, and `index.html` is the page itself.
-pub(crate) fn is_next_asset(rest: &str) -> bool {
-    let last = rest.rsplit('/').next().unwrap_or("");
+/// Whether a path (without its leading `/`) names a file of the app rather than one of its screens: its last segment has an
+/// extension (`_expo/static/js/web/entry-ab12.js`, `favicon.ico`). The app's addresses never do, and `index.html` is the page
+/// itself.
+pub(crate) fn is_asset(path: &str) -> bool {
+    let last = path.rsplit('/').next().unwrap_or("");
     last != "index.html" && last.rfind('.').is_some_and(|i| i > 0 && i + 1 < last.len())
 }
 
@@ -289,17 +290,17 @@ async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::is_next_asset;
+    use super::is_asset;
 
     #[test]
-    fn next_asset_or_screen() {
+    fn asset_or_screen() {
         for asset in [
             "_expo/static/js/web/entry-ab12.js",
             "favicon.ico",
             "assets/node_modules/expo-router/assets/file.19ee.png",
             "metadata.json",
         ] {
-            assert!(is_next_asset(asset), "{asset}");
+            assert!(is_asset(asset), "{asset}");
         }
         for screen in [
             "",
@@ -309,7 +310,7 @@ mod tests {
             ".hidden",
             "trailing.",
         ] {
-            assert!(!is_next_asset(screen), "{screen}");
+            assert!(!is_asset(screen), "{screen}");
         }
     }
 }

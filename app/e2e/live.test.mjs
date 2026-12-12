@@ -15,7 +15,7 @@ const png = async (page) => Buffer.from(await page.evaluate(() => {
 }), "base64");
 
 test("a change announced by the service shows without a reload", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   await page.getByRole("link", { name: "Line up 10 beta testers" }).first().waitFor({ timeout: 15_000 });
   await page.evaluate(() => {
     window.__mock.mutate((notes) => notes.push({ id: "todo:from-elsewhere", kind: "todo", name: "Added somewhere else", status: "open" }));
@@ -27,7 +27,7 @@ test("a change announced by the service shows without a reload", async () => {
 });
 
 test("a refresh waits while a form is open, and runs once it closes", async () => {
-  const page = await h.open("/next/entry/todo%3Abeta-list/edit");
+  const page = await h.open("/entry/todo%3Abeta-list/edit");
   await page.getByLabel("Name", { exact: true }).waitFor({ timeout: 15_000 });
   const count = () => page.evaluate(() => window.__mock.calls.filter(([n]) => n === "entity").length);
   const was = await count();
@@ -41,7 +41,7 @@ test("a refresh waits while a form is open, and runs once it closes", async () =
 });
 
 test("/ and Ctrl+K go to the search box, but Ctrl+K in the markdown editor makes a link", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   await page.getByRole("link", { name: "Line up 10 beta testers" }).first().waitFor({ timeout: 15_000 });
   const search = page.getByLabel("Search events, people and places");
   await page.keyboard.press("/");
@@ -49,7 +49,7 @@ test("/ and Ctrl+K go to the search box, but Ctrl+K in the markdown editor makes
   await page.getByRole("link", { name: "Line up 10 beta testers" }).first().focus();
   await page.keyboard.press("Control+k");
   assert.ok(await search.evaluate((el) => el === document.activeElement));
-  await page.goto(`${h.base}/next/event/new`);
+  await page.goto(`${h.base}/event/new`);
   const box = page.getByLabel("Detail", { exact: true });
   await box.fill("memr", { timeout: 15_000 });
   await box.selectText();
@@ -60,7 +60,7 @@ test("/ and Ctrl+K go to the search box, but Ctrl+K in the markdown editor makes
 });
 
 test("the up and down arrows move between the rows of a list", async () => {
-  const page = await h.open("/next/timeline");
+  const page = await h.open("/timeline");
   const first = page.locator("[data-row]").first();
   await first.waitFor({ timeout: 15_000 });
   await first.focus();
@@ -76,7 +76,7 @@ test("the up and down arrows move between the rows of a list", async () => {
 });
 
 test("an event's picture is added, shown and removed where the install keeps pictures", async () => {
-  const page = await h.open("/next/event/ev%3Amove", { mock: { pictures: true } });
+  const page = await h.open("/event/ev%3Amove", { mock: { pictures: true } });
   await page.getByRole("button", { name: "Add picture" }).waitFor({ timeout: 15_000 });
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add picture" }).click();
@@ -91,7 +91,7 @@ test("an event's picture is added, shown and removed where the install keeps pic
 });
 
 test("pointing at a dot on the graph says what it is", async () => {
-  const page = await h.open("/next/timeline/graph");
+  const page = await h.open("/timeline/graph");
   await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
   // The quiet dot for "Started school" (1993) has no card: hover it.
   const dot = page.locator('[aria-label^="Started school"] circle').first();
@@ -101,7 +101,7 @@ test("pointing at a dot on the graph says what it is", async () => {
 });
 
 test("search suggests while typing; the arrows and Enter open a pick, Enter alone lists every match", async () => {
-  const page = await h.open("/next/todos");
+  const page = await h.open("/todos");
   const box = page.getByLabel("Search events, people and places");
   await box.waitFor({ timeout: 15_000 });
   await box.fill("beta");
@@ -110,13 +110,13 @@ test("search suggests while typing; the arrows and Enter open a pick, Enter alon
   await box.press("ArrowDown");
   assert.equal(await option.first().getAttribute("aria-selected"), "true");
   await box.press("Enter");
-  await page.waitForURL(/\/next\/entry\/todo/, { timeout: 5_000 });
+  await page.waitForURL(/\/entry\/todo/, { timeout: 5_000 });
   await box.fill("beta");
   await option.first().waitFor();
   await box.press("Escape");
   await option.first().waitFor({ state: "detached" });
   await box.press("Enter");
-  await page.waitForURL(/\/next\/search\?q=beta/, { timeout: 5_000 });
+  await page.waitForURL(/\/search\?q=beta/, { timeout: 5_000 });
   assert.deepEqual(page.errors, []);
   await page.close();
 });
