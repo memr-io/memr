@@ -38,3 +38,47 @@ test("the app uses a client the host page brings, not /api", async () => {
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+/** The stand-in host, with namespaces to switch between (kept in sessionStorage, so a reload sees the choice). */
+function hostWithNamespaces() {
+  const read = () => JSON.parse(sessionStorage.getItem("ns") ?? '{"active":"n1","list":[["n1","Personal"],["n2","Family"]]}');
+  const write = (s) => sessionStorage.setItem("ns", JSON.stringify(s));
+  const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
+  window.__memrHost = async () => ({
+    api, caps: { mode: "cloud" },
+    ext: {
+      namespaces: {
+        list: async () => read().list.map(([id, name]) => ({ id, name, active: id === read().active })),
+        choose: async (id) => write({ ...read(), active: id }),
+        allowance: async () => ({ canAdd: true, note: "2 of 3" }),
+        create: async (name) => { const s = read(); const id = `n${s.list.length + 1}`; write({ active: id, list: [...s.list, [id, name]] }); },
+      },
+    },
+  });
+}
+
+test("the namespace switcher shows the namespaces, switches, and adds one", async () => {
+  const page = await h.open("/next/todos", { init: hostWithNamespaces });
+  const pick = page.getByLabel("Namespace", { exact: true });
+  await pick.waitFor({ timeout: 15_000 });
+  assert.equal(await pick.evaluate((s) => s.selectedOptions[0].textContent), "Personal");
+  await pick.selectOption({ label: "Family" });
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Namespace"]')?.selectedOptions[0]?.textContent === "Family", null, { timeout: 10_000 });
+  await page.getByLabel("Namespace", { exact: true }).selectOption({ label: "Add a namespace…" });
+  await page.getByLabel("New namespace name").fill("Work");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Namespace"]')?.selectedOptions[0]?.textContent === "Work", null, { timeout: 10_000 });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("with one namespace and no room for another, there is no switcher", async () => {
+  const page = await h.open("/next/todos", { init: () => {
+    const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
+    window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { namespaces: { list: async () => [{ id: "n1", name: "Personal", active: true }], choose: async () => {}, allowance: async () => ({ canAdd: false }) } } });
+  } });
+  await page.getByRole("heading", { name: "To-dos" }).first().waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByLabel("Namespace", { exact: true }).count(), 0);
+  await page.close();
+});

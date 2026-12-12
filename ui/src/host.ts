@@ -64,8 +64,22 @@ export interface Extensions {
   signOut?(): void | Promise<void>;
   /** A line above the lane manager saying whose lanes these are (hosted: the namespace being viewed). */
   laneScope?(): Promise<string | null>;
+  /** Several namespaces to switch between (hosted): the new app's header shows a switcher when this is given. */
+  namespaces?: NamespaceSwitch;
   /** Wraps a read-only plan: false when the person's plan does not allow them to keep life data (hides "Add"). */
   canKeepLifeData?(limits: { allowed_kinds?: string[] }): boolean;
+}
+
+/** The namespaces the person can switch between, and adding one where the plan allows. */
+export interface NamespaceSwitch {
+  /** Every namespace the person is in; `active` marks the one shown. */
+  list(): Promise<{ id: string; name: string; active: boolean }[]>;
+  /** Show this namespace from now on. */
+  choose(id: string): Promise<void>;
+  /** Whether another can be added, and a line saying how many the plan allows. */
+  allowance?(): Promise<{ canAdd: boolean; note?: string } | null>;
+  /** Add a namespace (it becomes the one shown). */
+  create?(name: string): Promise<void>;
 }
 
 /** What an extension may do to the running app. */
