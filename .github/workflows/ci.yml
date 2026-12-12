@@ -58,6 +58,9 @@ jobs:
         working-directory: app
         env:
           CI: "1"
+      - name: Unit tests
+        run: npm test
+        working-directory: app
       - name: Browser tests against a stub API (headless, the runner's preinstalled Chrome)
         run: npm run test:e2e
         working-directory: app

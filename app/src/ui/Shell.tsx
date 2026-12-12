@@ -1,0 +1,98 @@
+// The frame around every screen: a header (the install's name, search), then a sidebar on wide screens or a tab bar on phones.
+import { Link, usePathname, useRouter } from "expo-router";
+import { useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { caps } from "../core/shared";
+import { TABS, tabFor, type Tab } from "../core/routes";
+import { useWide } from "./layout";
+import { radius, size, useTheme } from "./theme";
+
+export function Shell({ children }: { children: ReactNode }) {
+  const t = useTheme();
+  const wide = useWide();
+  const insets = useSafeAreaInsets();
+  const active = tabFor(usePathname());
+  return (
+    <View style={[styles.root, { backgroundColor: t.page, paddingTop: insets.top }]}>
+      <Header />
+      <View style={styles.body}>
+        {wide && <Sidebar active={active} />}
+        <View style={styles.main} accessibilityRole="none">{children}</View>
+      </View>
+      {!wide && <TabBar active={active} bottom={insets.bottom} />}
+    </View>
+  );
+}
+
+function Header() {
+  const t = useTheme();
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const name = caps().name || "memr";
+  return (
+    <View style={[styles.header, { borderBottomColor: t.grid, backgroundColor: t.surface }]} accessibilityRole="header">
+      <Link href="/todos" style={StyleSheet.flatten([styles.brand, { color: t.ink }])}>{name}</Link>
+      {caps().version ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
+      <View style={{ flex: 1 }} />
+      <TextInput
+        value={q}
+        onChangeText={setQ}
+        onSubmitEditing={() => { if (q.trim()) router.push({ pathname: "/search", params: { q: q.trim() } }); }}
+        placeholder="Search"
+        placeholderTextColor={t.muted}
+        accessibilityLabel="Search events, people and places"
+        returnKeyType="search"
+        style={[styles.search, { color: t.ink, borderColor: t.grid, backgroundColor: t.page }]}
+      />
+    </View>
+  );
+}
+
+function Sidebar({ active }: { active: Tab | null }) {
+  const t = useTheme();
+  return (
+    <View style={[styles.sidebar, { borderRightColor: t.grid, backgroundColor: t.surface }]} role="navigation" aria-label="Views" testID="sidebar">
+      {TABS.map((x) => (
+        <Link key={x.tab} href={x.href} asChild>
+          <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined}
+            style={StyleSheet.flatten([styles.sideItem, active === x.tab && { backgroundColor: t.page }])}>
+            <Text style={[styles.sideIcon, { color: t.muted }]}>{x.icon}</Text>
+            <Text style={{ color: active === x.tab ? t.accent : t.ink, fontSize: size.body, fontWeight: active === x.tab ? "600" : "400" }}>{x.label}</Text>
+          </Pressable>
+        </Link>
+      ))}
+    </View>
+  );
+}
+
+function TabBar({ active, bottom }: { active: Tab | null; bottom: number }) {
+  const t = useTheme();
+  return (
+    <View style={[styles.tabbar, { borderTopColor: t.grid, backgroundColor: t.surface, paddingBottom: bottom }]} role="navigation" aria-label="Views" testID="tabbar">
+      {TABS.map((x) => (
+        <Link key={x.tab} href={x.href} asChild>
+          <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined} style={styles.tab}>
+            <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 18 }}>{x.icon}</Text>
+            <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 11 }}>{x.label}</Text>
+          </Pressable>
+        </Link>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, height: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  brand: { fontSize: size.title, fontWeight: "600" },
+  version: { fontSize: size.small },
+  search: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, minWidth: 160, maxWidth: 320, flexShrink: 1, fontSize: size.body },
+  body: { flex: 1, flexDirection: "row" },
+  main: { flex: 1 },
+  sidebar: { width: 220, paddingVertical: 8, borderRightWidth: StyleSheet.hairlineWidth },
+  sideItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+  sideIcon: { width: 18, textAlign: "center" },
+  tabbar: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth },
+  tab: { flex: 1, alignItems: "center", paddingVertical: 6, gap: 2 },
+});

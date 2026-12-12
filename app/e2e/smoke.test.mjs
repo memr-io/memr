@@ -46,19 +46,51 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function openPage(path) {
-  const page = await browser.newPage();
+async function openPage(path, viewport = { width: 1280, height: 800 }) {
+  const page = await browser.newPage({ viewport });
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.goto(base + path);
   return page;
 }
 
-test("the home screen reads the install's config and manifest", async () => {
+test("the front door opens to-dos, with the install's config and manifest", async () => {
   const page = await openPage("/next/");
   await page.getByText("12 events · 34 notes").waitFor({ timeout: 15_000 });
+  assert.equal(new URL(page.url()).pathname, "/next/todos");
   assert.ok(await page.getByText("Test install").isVisible());
-  assert.ok(await page.getByText("v9.9.9", { exact: false }).isVisible());
+  assert.ok(await page.getByText("v9.9.9").isVisible());
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("an address in the old app's form lands on the same place", async () => {
+  const page = await openPage("/next/?tab=pages#entity=project%3Aphone-app");
+  await page.waitForURL(/\/next\/entry\//, { timeout: 15_000 });
+  assert.equal(decodeURIComponent(new URL(page.url()).pathname), "/next/entry/project:phone-app");
+  await page.getByText("project:phone-app").first().waitFor();
+  await page.close();
+});
+
+test("wide screens get a sidebar; following it changes the address and lights the item", async () => {
+  const page = await openPage("/next/todos");
+  const side = page.getByTestId("sidebar");
+  await side.waitFor({ timeout: 15_000 });
+  await side.getByRole("link", { name: /Pages/ }).click();
+  await page.waitForURL(/\/next\/pages$/);
+  assert.equal(await side.getByRole("link", { name: /Pages/ }).getAttribute("aria-current"), "page");
+  assert.equal(await page.getByTestId("tabbar").count(), 0);
+  await page.close();
+});
+
+test("phones get a tab bar instead", async () => {
+  const page = await openPage("/next/timeline", { width: 390, height: 800 });
+  const bar = page.getByTestId("tabbar");
+  await bar.waitFor({ timeout: 15_000 });
+  assert.equal(await bar.getByRole("link", { name: /Timeline/ }).getAttribute("aria-current"), "page");
+  assert.equal(await page.getByTestId("sidebar").count(), 0);
+  await bar.getByRole("link", { name: /Graph/ }).click();
+  await page.waitForURL(/\/next\/timeline\/graph$/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
