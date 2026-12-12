@@ -6,7 +6,7 @@ import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
 import { errorText } from "../core/notes";
 import { api, describeDates, plain, type FindHit } from "../core/shared";
-import { Btn, Meta, Tag } from "../ui/bits";
+import { Btn, Meta, Tag, ROW } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { size, useTheme } from "../ui/theme";
 
@@ -33,7 +33,7 @@ function Hit({ h }: { h: FindHit }) {
   return (
     <View role="listitem" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>
       {look ? <Text style={{ color: look.color, fontSize: 12 }}>● {look.label}</Text> : <Tag text={h.kind} />}
-      <Link href={entryPath(h.kind, h.id) as never} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Link>
+      <Link href={entryPath(h.kind, h.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Link>
       {ev ? <Meta>{describeDates(h as never)}</Meta> : null}
     </View>
   );

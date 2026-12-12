@@ -59,6 +59,22 @@ test("/ and Ctrl+K go to the search box, but Ctrl+K in the markdown editor makes
   await page.close();
 });
 
+test("the up and down arrows move between the rows of a list", async () => {
+  const page = await h.open("/next/timeline");
+  const first = page.locator("[data-row]").first();
+  await first.waitFor({ timeout: 15_000 });
+  await first.focus();
+  const at = () => page.evaluate(() => document.activeElement?.textContent);
+  const a = await at();
+  await page.keyboard.press("ArrowDown");
+  const b = await at();
+  assert.notEqual(b, a, "down moves to the next row");
+  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-row")), true);
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await at(), a);
+  await page.close();
+});
+
 test("an event's picture is added, shown and removed where the install keeps pictures", async () => {
   const page = await h.open("/next/event/ev%3Amove", { mock: { pictures: true } });
   await page.getByRole("button", { name: "Add picture" }).waitFor({ timeout: 15_000 });

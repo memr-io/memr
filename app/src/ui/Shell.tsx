@@ -45,6 +45,14 @@ function Header() {
       if (mod ? ev.key.toLowerCase() === "k" && !(ev.ctrlKey && ev.metaKey) : ev.key === "/" && !typing) {
         ev.preventDefault();
         box.current?.focus();
+      } else if (!mod && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+        // The up and down arrows move between the rows of the list on screen (their titles are marked data-row).
+        const at = document.activeElement as HTMLElement | null;
+        if (!at?.matches("[data-row]")) return;
+        const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")].filter((r) => r.getClientRects().length);
+        const next = rows[rows.indexOf(at) + (ev.key === "ArrowDown" ? 1 : -1)];
+        ev.preventDefault();
+        next?.focus();
       }
     };
     document.addEventListener("keydown", key);

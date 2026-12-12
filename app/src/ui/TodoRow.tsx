@@ -20,7 +20,7 @@ export function TodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions 
       <Check checked={done} onChange={(d) => act.setDone(r, d)} label={`Done: ${plain(r.name)}`} disabled={act.pending} />
       <View style={styles.body}>
         <View style={styles.line}>
-          <Text style={[{ color: done ? t.muted : t.ink }, done && styles.struck]}><EntryLink id={r.id} kind="todo">{plain(r.name)}</EntryLink></Text>
+          <Text style={[{ color: done ? t.muted : t.ink }, done && styles.struck]}><EntryLink id={r.id} kind="todo" row>{plain(r.name)}</EntryLink></Text>
           {r.status === "expired" && <Tag text="expired" tone="danger" />}
           {r.assignee ? <WhoTag name={r.assignee} /> : null}
           {r.due ? <Tag text={`${late ? "overdue" : "due"} ${r.due}`} tone={late ? "danger" : "muted"} /> : null}

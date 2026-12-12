@@ -10,7 +10,7 @@ import { entryPath } from "../../core/markdown";
 import { errorText } from "../../core/notes";
 import { api, describeDates, plain, type EventSummary } from "../../core/shared";
 import { today } from "../../core/today";
-import { Btn, Group, Meta } from "../../ui/bits";
+import { Btn, Group, Meta, ROW } from "../../ui/bits";
 import { Screen } from "../../ui/Screen";
 import { size, useTheme } from "../../ui/theme";
 
@@ -72,7 +72,7 @@ function Item({ e, tasks = 0 }: { e: EventSummary; tasks?: number }) {
   return (
     <View role="listitem" style={{ borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: fuzzy ? "dashed" : "solid", paddingLeft: 10, paddingVertical: 6, marginVertical: 2, gap: 2 }}>
       <Meta>{look.label} · {describeDates(e)}{tasks ? ` · ${tasks} open task${tasks === 1 ? "" : "s"}` : ""}</Meta>
-      <Link href={entryPath("event", e.id) as never} style={{ color: t.ink, fontSize: size.body, fontWeight: "500" }}>{plain(e.title)}</Link>
+      <Link href={entryPath("event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body, fontWeight: "500" }}>{plain(e.title)}</Link>
       {e.summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: size.small }}>{plain(e.summary)}</Text> : null}
     </View>
   );

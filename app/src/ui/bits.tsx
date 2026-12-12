@@ -1,7 +1,7 @@
 // Small shared pieces: segmented control, chips, tags, buttons, section headings.
 import { Link } from "expo-router";
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { cap, isPageKind, whoColor } from "../core/shared";
 import { radius, size, useTheme } from "./theme";
 
@@ -60,11 +60,14 @@ export function Group({ title, count, hint }: { title: string; count?: number; h
   );
 }
 
-/** An entry's title as a link: pages open as pages, everything else as an entry. */
-export function EntryLink({ id, kind, children, strong }: { id: string; kind?: string; children: ReactNode; strong?: boolean }) {
+/** Marks a list row's title on the web, so the up and down arrows move between rows (see Shell). */
+export const ROW = Platform.OS === "web" ? ({ dataSet: { row: "1" } } as object) : {};
+
+/** An entry's title as a link: pages open as pages, everything else as an entry. `row`: it is the title of a list row. */
+export function EntryLink({ id, kind, children, strong, row }: { id: string; kind?: string; children: ReactNode; strong?: boolean; row?: boolean }) {
   const t = useTheme();
   const href = kind === "event" ? `/event/${encodeURIComponent(id)}` : kind && isPageKind(kind) ? `/pages/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
-  return <Link href={href} style={{ color: t.ink, fontSize: size.body, fontWeight: strong ? "600" : "400" }}>{children}</Link>;
+  return <Link href={href} {...(row ? ROW : {})} style={{ color: t.ink, fontSize: size.body, fontWeight: strong ? "600" : "400" }}>{children}</Link>;
 }
 
 export function Meta({ children }: { children: ReactNode }) {
