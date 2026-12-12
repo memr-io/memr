@@ -1,4 +1,5 @@
 // Partial dates: YYYY, YYYY-MM or YYYY-MM-DD.
+import type { EventSummary } from "./api.js";
 
 /** Earliest and latest full day a partial date can mean. */
 export function bounds(text: string): [string, string] {
@@ -13,4 +14,13 @@ export function bounds(text: string): [string, string] {
 
 function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** An event's dates in words: "2014-03 → 2016", "2020 → now", every piece of one that happens in pieces. */
+export function describeDates(e: Pick<EventSummary, "start" | "end" | "ongoing"> & { spans?: EventSummary["spans"] }): string {
+  if (e.spans && e.spans.length > 1) return e.spans.map((s, i, all) => `${s.start} → ${s.end ?? (i === all.length - 1 && e.ongoing ? "now" : "")}`.trim()).join(", ");
+  if (!e.start) return e.end ? `until ${e.end} (start unknown)` : "no date yet";
+  if (e.end) return `${e.start} → ${e.end}`;
+  if (e.ongoing) return `${e.start} → now`;
+  return e.start;
 }

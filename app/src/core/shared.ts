@@ -8,3 +8,4 @@ export * from "../../../ui/src/notes-data.js";
 export { PAGE_KINDS, isPageKind, type TodoView, type Place } from "../../../ui/src/nav.js";
 export { SHOWN_ROLES, lastLines, withoutRoles, type ProjectNode, type ShownRole } from "../../../ui/src/projects.js";
 export { plain } from "../../../ui/src/plain.js";
+export { describeDates, bounds } from "../../../ui/src/dates.js";

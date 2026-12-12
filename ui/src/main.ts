@@ -1,6 +1,6 @@
 import "./style.css";
 
-import { bounds } from "./dates.js";
+import { bounds, describeDates } from "./dates.js";
 import { api, ApiError, NOTE_KINDS, withStatus, type FindHit, type Backlink, type NoteRow, type TaskRow, type EntityDetail, type EntitySummary, type EventDetail, type EventSummary, type Manifest, type Change, type LiveState, type PageTree } from "./api.js";
 import { caps, ext, type AppHandle } from "./host.js";
 import { Feed, type FeedKind } from "./feed.js";
@@ -105,14 +105,6 @@ const today = () => new Date().toISOString().slice(0, 10);
 const toDate = (iso: string) => new Date(`${iso}T00:00:00`);
 const nextDay = (iso: string) => new Date(toDate(iso).getTime() + DAY);
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-function describeDates(e: Pick<EventSummary, "start" | "end" | "ongoing"> & { spans?: EventSummary["spans"] }): string {
-  if (e.spans && e.spans.length > 1) return e.spans.map((s, i, all) => `${s.start} → ${s.end ?? (i === all.length - 1 && e.ongoing ? "now" : "")}`.trim()).join(", ");
-  if (!e.start) return e.end ? `until ${e.end} (start unknown)` : "no date yet";
-  if (e.end) return `${e.start} → ${e.end}`;
-  if (e.ongoing) return `${e.start} → now`;
-  return e.start;
-}
 
 // -- navigation ------------------------------------------------------------------
 
