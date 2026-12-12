@@ -88,6 +88,9 @@ impl Auth for Pass {
             Some(_) => Err(AuthError::Invalid),
         }
     }
+    async fn connect_token(&self) -> Option<String> {
+        Some("ok".into())
+    }
 }
 struct Nobody;
 #[async_trait]
@@ -203,7 +206,9 @@ async fn put_needs_a_sign_in_and_a_good_name() {
 #[tokio::test]
 async fn without_an_install_name_config_is_unchanged_and_put_is_404() {
     let (_, v) = send(app(None), config()).await;
-    assert_eq!(v, selfhost_capabilities());
+    let mut want = selfhost_capabilities();
+    want["sign_in"] = json!(true); // this Auth has an access token, so a browser signs in
+    assert_eq!(v, want);
     let (s, _) = send(app(None), put_name(json!({"name": "x"}), Some("ok"))).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }

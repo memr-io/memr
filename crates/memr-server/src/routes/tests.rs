@@ -122,7 +122,9 @@ fn post(body: &str, token: Option<&str>) -> Request<Body> {
 async fn config_says_selfhost_and_needs_no_login() {
     let (s, v) = send(Request::get("/api/config").body(Body::empty()).unwrap()).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v, selfhost_capabilities());
+    let mut want = selfhost_capabilities();
+    want["sign_in"] = json!(false); // this Auth has no access token to show, so no browser sign-in
+    assert_eq!(v, want);
 }
 
 #[tokio::test]

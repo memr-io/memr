@@ -131,6 +131,7 @@ test("memrd · Settings · About: the install's name becomes the title, is kept,
   await page.getByRole("button", { name: "Save name" }).click();
   await page.getByRole("status").filter({ hasText: "memr again" }).waitFor(T);
   assert.equal(await page.title(), "memr");
+  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0, "no sign-in here (MEMR_AUTH=none), so nothing to sign out of");
   assert.deepEqual(page.errors, []);
 });
 

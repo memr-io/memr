@@ -6,7 +6,7 @@ import { Linking, Platform, Text, View } from "react-native";
 import {
   BUNDLE_URL, ENABLE_UPDATER, MANUAL_COMMANDS, MAX_NAME, about, checkNow, connectToken, connectionView, describeConnection, describeImport,
   describeUpdates, disconnect, displayName, exportAll, exportFileName, importerFor, manualImagesCommand, saveFile, saveUrl, setAutoUpgrade,
-  setInstallName, startConnecting, updatesView, upgradeNow, upgradeSteps, type ConnectionView, type ImportReport, type UpdatesView, type UpgradeStage,
+  caps, ext, setInstallName, startConnecting, updatesView, upgradeNow, upgradeSteps, type ConnectionView, type ImportReport, type UpdatesView, type UpgradeStage,
 } from "../../core/shared";
 import { Btn } from "../bits";
 import { confirm } from "../confirm";
@@ -215,6 +215,19 @@ function Steps({ stage }: { stage: UpgradeStage }) {
   );
 }
 
+/** Sign out of this browser, where the install has sign-in (memrd says so in /api/config; with MEMR_AUTH=none it has none). */
+function SignOut() {
+  const out = ext().signOut;
+  if (!out || caps().sign_in !== true) return null;
+  return (
+    <View style={{ gap: 4 }}>
+      <H>This browser</H>
+      <P tone="hint">Signed in to this install. Signing out ends this browser's session; your notes stay as they are.</P>
+      <View style={{ alignSelf: "flex-start" }}><Btn text="Sign out" onPress={() => void out()} /></View>
+    </View>
+  );
+}
+
 export function AboutTab() {
   const ver = useQuery({ queryKey: ["about"], queryFn: about });
   const [v, setV] = useState<UpdatesView | null>(null);
@@ -261,6 +274,7 @@ export function AboutTab() {
       <H>memr self-hosted</H>
       <P>Version <Text style={{ fontWeight: "600" }}>{ver.data?.version ?? (ver.isPending ? "…" : "unknown")}</Text></P>
       <InstallName />
+      <SignOut />
       <H>Updates</H>
       <Text role="status"><P>{headline}</P></Text>
       {d ? <P tone="hint">{[d.checked, d.versions, d.failure, d.byHand].filter(Boolean).join(" ")}</P> : null}

@@ -11,7 +11,7 @@ let mock, stub;
 before(async () => {
   mock = await start("dist-mock");
   stub = await start("dist", {
-    config: { mode: "selfhost", version: "9.9.9", name: "Test install" },
+    config: { mode: "selfhost", version: "9.9.9", name: "Test install", sign_in: true },
     lanes: [{ key: "life", label: "Life", color: null, position: 0, hidden: false, builtin: true }],
     updates: UPDATES,
     connect: { token: "tok-123" },
@@ -52,6 +52,9 @@ test("a self-hosted install's About shows the version, a newer one, and the comm
   assert.ok(await page.getByText("Upgrade by hand.", { exact: false }).isVisible());
   await page.waitForFunction(() => document.querySelector('input[aria-label="Name of this install"]')?.value === "Test install");
   assert.deepEqual(page.errors, []);
+  // an install with sign-in (it has an access token) offers Sign out, which ends the session and goes to the sign-in page
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL(/\/login$/, { timeout: 15_000 });
   await page.close();
 });
 

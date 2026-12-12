@@ -126,7 +126,13 @@ async fn healthz(St(s): St<State>) -> Response {
 }
 
 async fn config(St(s): St<State>) -> Json<Value> {
-    Json(crate::install::with_name(&s, s.svc.capabilities.clone()))
+    let mut caps = crate::install::with_name(&s, s.svc.capabilities.clone());
+    // whether a browser signs in here (the app then offers Sign out): an install whose scheme has an access token to show
+    let sign_in = s.svc.auth.connect_token().await.is_some();
+    if let Some(obj) = caps.as_object_mut() {
+        obj.insert("sign_in".into(), json!(sign_in));
+    }
+    Json(caps)
 }
 
 /// MCP's optional server-to-client stream is not offered: answers come back as JSON on the POST.
