@@ -11,3 +11,11 @@ export { plain } from "../../../ui/src/plain.js";
 export { describeDates, bounds, formatDigits } from "../../../ui/src/dates.js";
 export * as mdops from "../../../ui/src/mdedit-ops.js";
 export * from "../../../ui/src/editor-data.js";
+export {
+  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, manualImagesCommand, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps,
+  type UpdatesView, type UpgradeStage,
+} from "../../../ui/src/about.js";
+export { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "../../../ui/src/memrio.js";
+export { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, saveFile, saveUrl, type ImportReport } from "../../../ui/src/export.js";
+export { describeUsage, hasUsageReport, type UsageReport } from "../../../ui/src/usage.js";
+export { displayName, MAX_NAME, setInstallName } from "../../../ui/src/install-name.js";

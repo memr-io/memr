@@ -5,6 +5,9 @@ import { fromLegacy, tabFor } from "../src/core/routes.ts";
 test("old addresses go to the same place in the new app", () => {
   assert.equal(fromLegacy("", ""), "/todos");
   assert.equal(fromLegacy("?tab=notes", ""), "/pages");
+  assert.equal(fromLegacy("?settings=about", ""), "/settings?tab=about");
+  assert.equal(fromLegacy("?settings=", ""), "/settings");
+  assert.equal(fromLegacy("?settings=<x>", ""), "/settings");
   assert.equal(fromLegacy("?tab=projects", ""), "/pages");
   assert.equal(fromLegacy("?timeline=1", ""), "/timeline");
   assert.equal(fromLegacy("?tab=pages", "#entity=project%3Aphone-app"), "/entry/project%3Aphone-app");
