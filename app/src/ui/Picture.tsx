@@ -1,5 +1,5 @@
 // An entry's picture: shown when it has one, with Add, Replace and Remove where the install keeps pictures. On the web a picture
-// is picked with the browser's file chooser and shrunk before it is sent (ui/src/picture.ts); a phone shows pictures for now.
+// is picked with the browser's file chooser and shrunk before it is sent (lib/picture.ts); a phone shows pictures for now.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createElement, useRef, useState } from "react";
 import { Image, Platform, View } from "react-native";

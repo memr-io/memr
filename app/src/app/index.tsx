@@ -1,4 +1,4 @@
-// The app's front door: to-dos, or wherever an address in ui/'s form (?tab=, ?timeline=1, #entity=) pointed.
+// The app's front door: to-dos, or wherever an address in the old app's form (?tab=, ?timeline=1, #entity=) pointed.
 import { Redirect } from "expo-router";
 import { fromLegacy } from "../core/routes";
 

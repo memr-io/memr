@@ -1,4 +1,4 @@
-// Event and entry pages, and markdown, against ui/'s fixture-backed mock client (dist-mock/).
+// Event and entry pages, and markdown, against the fixture-backed mock client (e2e/mock; dist-mock/).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { start } from "./helpers.mjs";

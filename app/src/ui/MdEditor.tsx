@@ -1,5 +1,5 @@
 // The markdown editor: a text box with a toolbar, list continuation on Enter, Write / Preview (and Split when wide), and a
-// word count. The edits themselves are ui/src/mdedit-ops.ts, shared with the current app.
+// word count. The edits themselves are lib/mdedit-ops.ts.
 import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { mdops } from "../core/shared";

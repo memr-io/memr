@@ -16,13 +16,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp target/release/memrd /memrd \
  && mkdir /data /updates /scratch
 
-# The app's UI (ui/), built against the same-origin /api that memrd serves.
-# The app (app/, React Native for the web), served at /. It imports ui/src's DOM-free modules, so those come along.
+# The app (app/, React Native for the web), served at / against the same-origin /api that memrd serves.
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS app
 WORKDIR /src/app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --ignore-scripts
-COPY ui/src /src/ui/src
 COPY app ./
 RUN CI=1 npx expo export --platform web --output-dir /out
 

@@ -1,4 +1,4 @@
-// What a list view shows below its controls: the derived body (ui/src/notes-data.ts deriveNotes) as React views.
+// What a list view shows below its controls: the derived body (lib/notes-data.ts deriveNotes) as React views.
 import { useState } from "react";
 import { View } from "react-native";
 import type { NoteRow, NotesView } from "../core/shared";

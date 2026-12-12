@@ -7,7 +7,7 @@ export function useLanes(): LaneDef[] {
   return q.data?.length ? q.data : DEFAULT_LANES;
 }
 
-/** Colors for custom lanes that were not given one (as ui/src/lanes.ts). */
+/** Colors for custom lanes that were not given one. */
 const PALETTE = ["#7b61c9", "#2a9d8f", "#c0392b", "#3b82c4", "#b5651d", "#8e44ad", "#d6336c", "#4d8f3a"];
 
 export function laneLook(lanes: LaneDef[], key: string, builtin: Record<string, string>): { label: string; color: string } {

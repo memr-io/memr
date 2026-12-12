@@ -1,4 +1,4 @@
-// The timeline graph against ui/'s mock client (dist-mock/): it draws, opens an event, and pans and zooms.
+// The timeline graph against the mock client (e2e/mock; dist-mock/): it draws, opens an event, and pans and zooms.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { PHONE, start } from "./helpers.mjs";

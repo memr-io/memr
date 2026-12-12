@@ -1,4 +1,4 @@
-// Step 9: live updates, keyboard, pictures and the graph's tooltips, against ui/'s mock client (dist-mock/).
+// Step 9: live updates, keyboard, pictures and the graph's tooltips, against the mock client (e2e/mock; dist-mock/).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { start } from "./helpers.mjs";

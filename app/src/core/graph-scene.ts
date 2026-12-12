@@ -1,14 +1,14 @@
 // The timeline graph as a scene: where the trunk, branches, dots, labels, cards and axis go for a window of time and a size.
-// Pure (no drawing), so it is tested on its own and drawn by ui/LifeGraph.tsx with react-native-svg. It follows ui/src/graph.ts
-// (the current app's DOM graph, which goes at cutover) and uses its line layout, ui/src/graph-layout.ts, as it is.
+// Pure (no drawing), so it is tested on its own and drawn by ui/LifeGraph.tsx with react-native-svg. Its line layout is
+// lib/graph-layout.ts.
 //
 // A trunk runs from birth to today. Single events are dots on it, with a card below for the most important ones that fit.
 // Anything with a span forks off the trunk above it and merges back when it ends; back-to-back spans on one line stay one branch.
 // Dates known only to the month or year bend across that window, and such a point is a ring.
 // Straight from the DOM-free modules (not through ./shared, whose api.ts node's test runner can't strip), as core/markdown.ts does.
-import { bounds } from "../../../ui/src/dates.js";
-import { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../../../ui/src/graph-layout.js";
-import { plain } from "../../../ui/src/plain.js";
+import { bounds } from "../lib/dates.js";
+import { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../lib/graph-layout.js";
+import { plain } from "../lib/plain.js";
 import type { EventSummary } from "./shared";
 
 export const DAY = 86_400_000;

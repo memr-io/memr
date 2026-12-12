@@ -1,10 +1,10 @@
 // Live updates: the service says something changed (the host's watch, else on a self-hosted install memrd's /api/stream) and what is on screen is read
-// again, quietly. ui/src/live.ts decides when: a burst is one refresh, none runs while the person's own save is in flight or a
+// again, quietly. lib/live.ts decides when: a burst is one refresh, none runs while the person's own save is in flight or a
 // form is open (deferred, not dropped), and one never overlaps another.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
-import { createLive } from "../../../ui/src/live.js";
+import { createLive } from "../lib/live.js";
 import { caps, ext } from "./shared";
 
 /** How many forms are open; a refresh waits until there are none. */
