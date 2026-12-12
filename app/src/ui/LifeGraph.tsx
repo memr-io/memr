@@ -210,7 +210,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
           })}
         </Svg>
       ) : null}
-      {scene?.cards.map((k) => {
+      {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
+      {scene ? [...scene.cards].sort((a, b) => a.left - b.left).map((k) => {
         const summary = plain(k.e.summary ?? "");
         return (
           <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onSelect(k.e.id)}
@@ -220,7 +221,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
             {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12 }}>{summary}</Text> : null}
           </Pressable>
         );
-      })}
+      }) : null}
       {tip ? (
         <View role="tooltip" pointerEvents="none" style={[styles.tip, { left: clampTip(tip.x - 130, box.W - 266), top: tip.y > 120 ? tip.y - 96 : tip.y + 16, backgroundColor: t.raised, borderColor: t.grid }]}>
           <Text style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(tip.e.title)}</Text>
