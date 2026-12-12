@@ -36,7 +36,7 @@ function Hit({ h }: { h: FindHit }) {
     <View role="listitem" style={{ gap: 2, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {look ? <Text style={{ color: look.color, fontSize: 12 }}>● {look.label}</Text> : <Tag text={h.kind} />}
-        <Link href={entryPath(h.kind, h.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Link>
+        <Link href={entryPath(h.kind, h.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body, flexShrink: 1 }}>{plain(h.title)}</Link>
         {ev ? <Meta>{describeDates(h as never)}</Meta> : null}
       </View>
       {/* a line of what it says, so two hits with the same name can be told apart without opening them */}
