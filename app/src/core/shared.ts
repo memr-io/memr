@@ -4,3 +4,7 @@ export * from "../../../ui/src/api.js";
 export { createApi } from "../../../ui/src/api.js";
 export { configureHost, host, caps, ext, type Host, type Capabilities, type Extensions } from "../../../ui/src/host.js";
 export { DEFAULT_LANES, type LaneDef } from "../../../ui/src/lanes.js";
+export * from "../../../ui/src/notes-data.js";
+export { PAGE_KINDS, isPageKind, type TodoView, type Place } from "../../../ui/src/nav.js";
+export { SHOWN_ROLES, lastLines, withoutRoles, type ProjectNode, type ShownRole } from "../../../ui/src/projects.js";
+export { plain } from "../../../ui/src/plain.js";

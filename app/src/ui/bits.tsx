@@ -1,0 +1,82 @@
+// Small shared pieces: segmented control, chips, tags, buttons, section headings.
+import { Link } from "expo-router";
+import type { ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { cap, isPageKind, whoColor } from "../core/shared";
+import { radius, size, useTheme } from "./theme";
+
+export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  const t = useTheme();
+  return (
+    <View role="group" aria-label={label} style={[styles.seg, { borderColor: t.grid }]}>
+      {options.map(([v, text]) => (
+        <Pressable key={v} role="button" aria-pressed={v === value} onPress={() => onChange(v)}
+          style={[styles.segBtn, v === value && { backgroundColor: t.accent }]}>
+          <Text style={{ color: v === value ? t.page : t.ink, fontSize: size.small }}>{text}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function Chip({ text, on, onPress, count }: { text: string; on?: boolean; onPress?: () => void; count?: number }) {
+  const t = useTheme();
+  return (
+    <Pressable role="button" aria-pressed={on} onPress={onPress} style={[styles.chip, { borderColor: on ? t.accent : t.grid, backgroundColor: on ? t.accent : "transparent" }]}>
+      <Text style={{ color: on ? t.page : t.ink2, fontSize: size.small }}>{text}{count != null ? ` ${count}` : ""}</Text>
+    </Pressable>
+  );
+}
+
+const WHO = ["#2f6f8f", "#8f4f2f", "#4f7f3f", "#7f3f6f", "#6f6a2f", "#3f5f9f"];
+export function WhoTag({ name }: { name: string }) {
+  const c = WHO[whoColor(name)];
+  return <Text style={[styles.tag, { color: c, borderColor: c }]}>{cap(name)}</Text>;
+}
+
+export function Tag({ text, tone }: { text: string; tone?: "danger" | "muted" | "accent" }) {
+  const t = useTheme();
+  const color = tone === "danger" ? t.danger : tone === "accent" ? t.accent : t.muted;
+  return <Text style={[styles.tag, { color, borderColor: t.grid }]}>{text}</Text>;
+}
+
+export function Btn({ text, onPress, tone, disabled }: { text: string; onPress: () => void; tone?: "primary" | "danger"; disabled?: boolean }) {
+  const t = useTheme();
+  const bg = tone === "primary" ? t.accent : "transparent";
+  const fg = tone === "primary" ? t.page : tone === "danger" ? t.danger : t.ink;
+  return (
+    <Pressable role="button" onPress={onPress} disabled={disabled} style={[styles.btn, { backgroundColor: bg, borderColor: tone === "primary" ? t.accent : t.grid, opacity: disabled ? 0.5 : 1 }]}>
+      <Text style={{ color: fg, fontSize: size.small }}>{text}</Text>
+    </Pressable>
+  );
+}
+
+export function Group({ title, count, hint }: { title: string; count?: number; hint?: string }) {
+  const t = useTheme();
+  return (
+    <Text role="heading" aria-level={3} style={[styles.group, { color: t.ink2 }]}>
+      {title}{count != null ? <Text style={{ color: t.muted }}>  {count}</Text> : null}{hint ? <Text style={{ color: t.muted, fontWeight: "400" }}>  {hint}</Text> : null}
+    </Text>
+  );
+}
+
+/** An entry's title as a link: pages open as pages, everything else as an entry. */
+export function EntryLink({ id, kind, children, strong }: { id: string; kind?: string; children: ReactNode; strong?: boolean }) {
+  const t = useTheme();
+  const href = kind === "event" ? `/event/${encodeURIComponent(id)}` : kind && isPageKind(kind) ? `/pages/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
+  return <Link href={href} style={{ color: t.ink, fontSize: size.body, fontWeight: strong ? "600" : "400" }}>{children}</Link>;
+}
+
+export function Meta({ children }: { children: ReactNode }) {
+  const t = useTheme();
+  return <Text style={{ color: t.muted, fontSize: size.small }}>{children}</Text>;
+}
+
+const styles = StyleSheet.create({
+  seg: { flexDirection: "row", borderWidth: 1, borderRadius: radius, alignSelf: "flex-start", overflow: "hidden" },
+  segBtn: { paddingHorizontal: 12, paddingVertical: 5 },
+  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
+  tag: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 5, fontSize: 12 },
+  btn: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 4 },
+  group: { fontSize: size.small, fontWeight: "600", marginTop: 12, textTransform: "uppercase", letterSpacing: 0.5 },
+});

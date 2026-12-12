@@ -1,6 +1,6 @@
 # Tests every pull request (the merge with main) and every push to main. No secrets, nothing deployed.
 #   ui       type-checks, builds and unit-tests the browser app, then runs its browser tests against the mock API
-#   app      type-checks and builds the new React Native app (app/, web export served at /next/), then its browser tests against a stub API
+#   app      type-checks, builds and unit-tests the new React Native app (app/, served at /next/), then its browser tests against a stub API and ui's mock client
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
 #   install  runs install.sh as a new user would (against the latest published images)
@@ -61,7 +61,12 @@ jobs:
       - name: Unit tests
         run: npm test
         working-directory: app
-      - name: Browser tests against a stub API (headless, the runner's preinstalled Chrome)
+      - name: Build against the old app's fixture-backed mock client (for the list tests)
+        run: npm run build:mock
+        working-directory: app
+        env:
+          CI: "1"
+      - name: Browser tests against a stub API and the mock client (headless, the runner's preinstalled Chrome)
         run: npm run test:e2e
         working-directory: app
 

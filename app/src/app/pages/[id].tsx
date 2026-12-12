@@ -1,7 +1,60 @@
-import { useLocalSearchParams } from "expo-router";
-import { NotYet, Screen } from "../../ui/Screen";
+// One page: where it sits, its write-up and working notes, then what is inside it (Inside, or its to-dos as Open, Plan, Done).
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
+import { Text, View } from "react-native";
+import { errorText, useNotes, useTodoActions } from "../../core/notes";
+import { SHOWN_ROLES, lastLines, plain, withoutRoles, type TodoView } from "../../core/shared";
+import { AddForm } from "../../ui/AddForm";
+import { Btn, Group, Meta, Seg, Tag } from "../../ui/bits";
+import { NotesBody } from "../../ui/NotesBody";
+import { Screen } from "../../ui/Screen";
+import { useSay } from "../../ui/status";
+import { useTheme } from "../../ui/theme";
+
+const VIEWS: [TodoView, string][] = [["tree", "Inside"], ["open", "Open"], ["plan", "Plan"], ["done", "Done"]];
 
 export default function Page() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  return <Screen title={id}><NotYet step={3} /></Screen>;
+  const p = useLocalSearchParams<{ id: string; view?: string; done?: string }>();
+  const router = useRouter();
+  const t = useTheme();
+  const say = useSay();
+  const todoView = (VIEWS.find(([v]) => v === p.view)?.[0] ?? "tree") as TodoView;
+  const treeShowDone = p.done === "1";
+  const q = useNotes({ place: "pages", pageId: p.id, todoView, todoWho: "", treeShowDone });
+  const act = useTodoActions(say);
+  const v = q.data;
+  const scope = v?.scope;
+  if (v && !scope && !q.isFetching) return <Screen title="Not found"><Meta>This page no longer exists.</Meta><Link href="/pages" style={{ color: t.accent }}>All pages</Link></Screen>;
+  const emptyPage = !!scope && todoView === "tree" && !!v?.tree && !withoutRoles(v.tree.children).length;
+  return (
+    <Screen title={scope ? plain(scope.name) : "…"}>
+      <View role="navigation" aria-label="Where this page is" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+        <Link href="/pages" style={{ color: t.accent, fontSize: 13 }}>Pages</Link>
+        {(v?.tree?.ancestors ?? []).map((a) => (
+          <Text key={a.id} style={{ color: t.muted, fontSize: 13 }}> › <Link href={`/pages/${encodeURIComponent(a.id)}`} style={{ color: t.accent }}>{plain(a.name)}</Link></Text>
+        ))}
+      </View>
+      {scope ? <View style={{ flexDirection: "row", gap: 6 }}><Tag text={scope.kind} />{((scope.meta as { tags?: string[] }).tags ?? []).map((x) => <Tag key={x} text={x} />)}</View> : null}
+      {scope?.detail ? <Text style={{ color: t.ink, lineHeight: 21 }}>{scope.detail}</Text> : null}
+      {v ? SHOWN_ROLES.map(([role, label]) => {
+        const node = v.roleNodes[role];
+        if (!node) return null;
+        const text = v.roleText.get(node.id)?.detail ?? "";
+        const shown = role === "log" || role === "decisions" ? lastLines(text, 5) : { text, cut: false };
+        return (
+          <View key={role} style={{ gap: 2 }}>
+            <Group title={label} />
+            {shown.cut ? <Meta>…</Meta> : null}
+            <Text style={{ color: t.ink2, fontSize: 13, lineHeight: 19 }}>{shown.text || "Empty."}</Text>
+            <Link href={`/entry/${encodeURIComponent(node.id)}`} style={{ color: t.accent, fontSize: 13 }}>Open {label.toLowerCase()}</Link>
+          </View>
+        );
+      }) : null}
+      {scope ? <AddForm placeholder={`Add a to-do or page to ${plain(scope.name)}…`} kinds={["todo", ...(v?.addKinds ?? [])]}
+        onAdd={(e) => act.add({ kind: e.kind, name: e.name, parent_id: scope.id, ...(e.kind === "todo" ? { meta: { status: "open" } } : {}) })} /> : null}
+      {scope && !emptyPage ? <Seg label="Show" value={todoView} options={VIEWS} onChange={(view) => router.setParams({ view: view === "tree" ? undefined : view })} /> : null}
+      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {!v && q.isPending ? <Meta>Loading…</Meta> : null}
+      {v && scope ? <NotesBody v={v} act={act} showDone={treeShowDone} onShowDone={(on) => router.setParams({ done: on ? "1" : undefined })} /> : null}
+    </Screen>
+  );
 }

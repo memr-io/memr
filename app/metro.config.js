@@ -4,7 +4,8 @@ const { getDefaultConfig } = require("expo/metro-config");
 const path = require("node:path");
 
 const config = getDefaultConfig(__dirname);
-config.watchFolders = [path.resolve(__dirname, "../ui/src")];
+// ui/harness holds the mock client the browser tests build against (EXPO_PUBLIC_MEMR_HOST=mock); an image build leaves it out.
+config.watchFolders = ["../ui/src", "../ui/harness"].map((d) => path.resolve(__dirname, d)).filter((d) => require("node:fs").existsSync(d));
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules")];
 config.resolver.disableHierarchicalLookup = true;
 

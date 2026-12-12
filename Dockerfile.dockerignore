@@ -2,3 +2,4 @@
 **/node_modules
 .git
 ui/dist
+app/dist-mock
