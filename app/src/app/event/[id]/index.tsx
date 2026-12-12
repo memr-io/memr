@@ -41,7 +41,12 @@ export default function EventPage() {
       </View>
       <Text style={{ color: t.ink2 }}>{describeDates(e.spans ? e : e.effective ?? e)}</Text>
       {e.date_status === "needs_date" ? <Notice><Text style={{ color: t.ink }}>Dates are approximate.</Text><Btn text="Good enough" onPress={() => act.markDate("good_enough")} /></Notice> : null}
-      {e.date_status === "good_enough" ? <Notice><Text style={{ color: t.ink2 }}>Approximate dates, marked good enough.</Text><Btn text="Flag again" onPress={() => act.markDate("needs_date")} /></Notice> : null}
+      {/* settled, so a quiet line rather than a highlighted box that asks for attention */}
+      {e.date_status === "good_enough" ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <Meta>Approximate dates, marked good enough.</Meta><Btn text="Flag again" onPress={() => act.markDate("needs_date")} />
+        </View>
+      ) : null}
       {flag ? <Notice><Text style={{ color: t.ink }}>Needs more detail: {flag.question ?? ""}</Text><Btn text="Detail is in" onPress={act.unflag} /></Notice> : null}
       <Picture id={e.id} meta={e.meta} />
       {e.summary ? <Markdown text={e.summary} mentions={e.mentions} compact /> : null}
@@ -59,7 +64,7 @@ export default function EventPage() {
       {e.children.length ? <View><Group title="Inside this" /><EventRows events={e.children} /></View> : null}
       <Tasks e={e} act={act} />
       <Backlinks items={e.backlinks} />
-      <Meta>Confidence: {e.confidence} · Source: {e.source}</Meta>
+      <Meta>Confidence: {e.confidence}{e.source ? ` · Source: ${e.source}` : ""}</Meta>
     </Screen>
   );
 }
