@@ -10,6 +10,7 @@ import { Btn, Group, Meta, Tag, WhoTag } from "../../../ui/bits";
 import { Check } from "../../../ui/Check";
 import { Backlinks, EventRows, LaneChip, Notice } from "../../../ui/entry-bits";
 import { Markdown } from "../../../ui/Markdown";
+import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { radius, useTheme } from "../../../ui/theme";
@@ -42,6 +43,7 @@ export default function EventPage() {
       {e.date_status === "needs_date" ? <Notice><Text style={{ color: t.ink }}>Dates are approximate.</Text><Btn text="Good enough" onPress={() => act.markDate("good_enough")} /></Notice> : null}
       {e.date_status === "good_enough" ? <Notice><Text style={{ color: t.ink2 }}>Approximate dates, marked good enough.</Text><Btn text="Flag again" onPress={() => act.markDate("needs_date")} /></Notice> : null}
       {flag ? <Notice><Text style={{ color: t.ink }}>Needs more detail: {flag.question ?? ""}</Text><Btn text="Detail is in" onPress={act.unflag} /></Notice> : null}
+      <Picture id={e.id} meta={e.meta} />
       {e.summary ? <Markdown text={e.summary} mentions={e.mentions} compact /> : null}
       {e.detail ? <Markdown text={e.detail} mentions={e.mentions} /> : null}
       {e.links.length ? (

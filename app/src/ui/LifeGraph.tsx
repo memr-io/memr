@@ -130,6 +130,15 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     setBox({ W: Math.round(width), H: Math.round(height) });
   };
   const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
+  // On the web, pointing at a dot or branch shows what it is (a card already says it all).
+  const [tip, setTip] = useState<{ e: EventSummary; x: number; y: number } | null>(null);
+  const hover = (e: EventSummary) => (Platform.OS !== "web" ? {} : {
+    onMouseEnter: (ev: { clientX: number; clientY: number }) => {
+      const r = (host.current as unknown as HTMLElement | null)?.getBoundingClientRect();
+      if (r) setTip({ e, x: ev.clientX - r.left, y: ev.clientY - r.top });
+    },
+    onMouseLeave: () => setTip(null),
+  });
   const lanesShown = useMemo(() => [...new Set(events.map((e) => e.lane))], [events]);
 
   return (
@@ -168,7 +177,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
             const op = minor ? 0.6 : 1;
             const dash = b.planned ? "5 4" : undefined;
             return (
-              <G key={b.e.id} onPress={() => onSelect(b.e.id)} aria-label={label(b.e)}>
+              <G key={b.e.id} onPress={() => onSelect(b.e.id)} aria-label={label(b.e)} {...(hover(b.e) as object)}>
                 {b.curves.map((d, i) => <Path key={i} d={d} stroke={c} strokeWidth={w} opacity={op} fill="none" strokeDasharray={dash} />)}
                 <Path d={b.body} stroke={b.ongoing ? `url(#fade-${b.e.lane}-${b.variant})` : c} strokeWidth={w} opacity={op} fill="none" strokeLinecap="round" strokeDasharray={dash} />
                 {b.gaps ? <Path d={b.gaps} stroke={c} strokeWidth={w} opacity={op * 0.8} fill="none" strokeDasharray="1 4" strokeLinecap="round" /> : null}
@@ -191,7 +200,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
           {scene.dots.map((d) => {
             const c = color(d.e.lane);
             return (
-              <G key={`d-${d.e.id}`} onPress={() => onSelect(d.e.id)} aria-label={label(d.e)}>
+              <G key={`d-${d.e.id}`} onPress={() => onSelect(d.e.id)} aria-label={label(d.e)} {...(hover(d.e) as object)}>
                 {d.band ? <Rect x={d.band.x} y={d.y - 5} width={d.band.w} height={10} rx={5} fill={c} opacity={0.18} /> : null}
                 <Circle cx={d.cx} cy={d.y} r={d.r + 6} fill="transparent" />
                 <Circle cx={d.cx} cy={d.y} r={d.fuzzy ? d.r - 1 : d.r} fill={d.fuzzy ? t.page : c} stroke={c} strokeWidth={d.fuzzy ? 2 : 0}
@@ -212,6 +221,13 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
           </Pressable>
         );
       })}
+      {tip ? (
+        <View role="tooltip" pointerEvents="none" style={[styles.tip, { left: clampTip(tip.x - 130, box.W - 266), top: tip.y > 120 ? tip.y - 96 : tip.y + 16, backgroundColor: t.raised, borderColor: t.grid }]}>
+          <Text style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(tip.e.title)}</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>{describeDates(tip.e)}</Text>
+          {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
+        </View>
+      ) : null}
       {scene && !events.length ? (
         <View role="status" style={styles.empty} pointerEvents="none">
           {loading ? <Text style={{ color: t.muted }}>Loading the timeline…</Text> : (
@@ -223,7 +239,10 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   );
 }
 
+const clampTip = (x: number, max: number) => Math.max(6, Math.min(x, max));
+
 const styles = StyleSheet.create({
+  tip: { position: "absolute", width: 260, borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
   host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
   card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, padding: 8, gap: 2, overflow: "hidden" },
   empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 4 },

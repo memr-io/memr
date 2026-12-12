@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { startHost } from "../core/host";
+import { useLiveUpdates } from "../core/live";
 import { Shell } from "../ui/Shell";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
@@ -15,8 +16,15 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
+        <Live />
         <Shell><Slot /></Shell>
       </QueryClientProvider>
     </SafeAreaProvider>
   );
+}
+
+/** Live updates need the query client, so they start inside its provider. */
+function Live() {
+  useLiveUpdates();
+  return null;
 }

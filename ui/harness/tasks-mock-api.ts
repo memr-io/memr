@@ -136,6 +136,14 @@ const mockExtra = {
     return mockExtra.event(id);
   },
   async removeEvent(id: string) { EV.delete(id); return delay({ id }); },
+  // Pictures, for events: kept as a data URL in the event's meta.
+  async setPicture(id: string, file: Blob) {
+    const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
+    const url = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(file); });
+    e.meta = { ...e.meta, picture: { path: url, mime: file.type, bytes: file.size } }; return delay(undefined);
+  },
+  async removePicture(id: string) { const e = EV.get(id); if (e) { const { picture: _p, ...rest } = e.meta; e.meta = rest; } return delay(undefined); },
+  async pictureUrl(path: string) { return delay(path); },
   async addLane(label: string, color?: string | null) {
     const key = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if (LANES.some((l) => l.key === key)) throw new ApiError(400, [`A lane called ${label} already exists`]);

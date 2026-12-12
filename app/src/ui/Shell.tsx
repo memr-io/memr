@@ -1,7 +1,7 @@
 // The frame around every screen: a header (the install's name, search), then a sidebar on wide screens or a tab bar on phones.
 import { Link, usePathname, useRouter } from "expo-router";
-import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
@@ -34,12 +34,29 @@ function Header() {
   const router = useRouter();
   const [q, setQ] = useState("");
   const name = caps().name || "memr";
+  const box = useRef<ComponentRef<typeof TextInput>>(null);
+  // Ctrl+K (Cmd+K on a Mac), or "/" outside a text field, jumps to the search box.
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const key = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
+      const typing = !!(document.activeElement as HTMLElement | null)?.closest?.("input, select, textarea, [contenteditable]");
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (mod ? ev.key.toLowerCase() === "k" && !(ev.ctrlKey && ev.metaKey) : ev.key === "/" && !typing) {
+        ev.preventDefault();
+        box.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
   return (
     <View style={[styles.header, { borderBottomColor: t.grid, backgroundColor: t.surface }]} accessibilityRole="header">
       <Link href="/todos" style={StyleSheet.flatten([styles.brand, { color: t.ink }])}>{name}</Link>
       {caps().version ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
       <View style={{ flex: 1 }} />
       <TextInput
+        ref={box}
         value={q}
         onChangeText={setQ}
         onSubmitEditing={() => { if (q.trim()) router.push({ pathname: "/search", params: { q: q.trim() } }); }}

@@ -10,6 +10,7 @@ import { Btn, Group, Meta, Tag } from "../../../ui/bits";
 import { confirm } from "../../../ui/confirm";
 import { Backlinks, EventRows, Notice, Trail } from "../../../ui/entry-bits";
 import { Markdown } from "../../../ui/Markdown";
+import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { useTheme } from "../../../ui/theme";
@@ -79,6 +80,7 @@ export default function Entry() {
       {info ? <Text style={{ color: t.ink2 }}>{info}</Text> : null}
       {en.kind === "todo" && en.expired ? <Notice><Text style={{ color: t.ink }}>This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</Text></Notice> : null}
       {en.kind === "todo" ? (chain?.isOpen(en.id) ? <Chain id={en.id} chain={chain} /> : <Refs en={en} />) : null}
+      <Picture id={en.id} meta={en.meta} />
       {en.detail ? <Markdown text={en.detail} mentions={en.mentions} /> : null}
       {inside.length ? <View><Group title="Inside this" /><Compact nodes={inside} depth={0} /></View> : null}
       {!isNote ? <View><Group title="On the timeline" />{en.events.length ? <EventRows events={en.events} /> : <Meta>Nothing yet.</Meta>}</View> : null}

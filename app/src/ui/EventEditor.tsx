@@ -5,15 +5,17 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { errorText } from "../core/notes";
+import { useFormOpen } from "../core/live";
 import { privateAllowed, useEntities, useLaneChoices } from "../core/editing";
 import {
-  ApiError, CONFIDENCE, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, spanRowsOf, suggest,
+  ApiError, CONFIDENCE, caps, preparePicture, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, spanRowsOf, suggest,
   type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
 } from "../core/shared";
 import { Btn, Meta } from "./bits";
 import { confirm } from "./confirm";
 import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
 import { MdEditor } from "./MdEditor";
+import { useFilePicker } from "./Picture";
 import { useSay } from "./status";
 import { radius, size, useTheme } from "./theme";
 
@@ -21,6 +23,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   const router = useRouter();
   const qc = useQueryClient();
   const say = useSay();
+  useFormOpen();
   const ents = useEntities();
   const e: Partial<EventDetail> = event ?? { lane: "life", importance: 5, confidence: "confirmed", visibility: "private", ...defaults } as Partial<EventDetail>;
   const lanes = useLaneChoices(e.lane);
@@ -36,6 +39,8 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   const [more, setMore] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<File | null>(null);
+  const picker = useFilePicker(setPicked);
 
   const setSpan = (i: number, k: keyof SpanRow) => (v: string) => setSpans((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const back = (id: string | null) => {
@@ -50,6 +55,8 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
     if (local.length) return;
     setBusy(true);
     try {
+      // A picture chosen for a new event is checked and shrunk first, so a bad file stops the save before anything is added.
+      const picture = !event && picked ? await preparePicture(picked) : null;
       // New people, places and orgs first, so the links can point at them.
       const made: DraftLink[] = [];
       for (const l of links) made.push(l.entity_id ? l : { ...l, entity_id: (await api.addEntity({ kind: l.role, name: l.name })).id });
@@ -66,7 +73,12 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
         const { source, ...rest } = draft;
         id = (await api.addEvent({ ...rest, ...(source ? { source } : {}), links: finalLinks,
           ...(defaults.parent_id ? { parent_id: defaults.parent_id } : {}) } as Partial<EventInput>)).id;
-        say("Added");
+        let note = "Added";
+        if (picture) {
+          try { await api.setPicture(id, picture); }
+          catch (err) { note = `Added, but the picture was not saved: ${err instanceof ApiError ? err.problems.join("; ") : errorText(err)}`; }
+        }
+        say(note);
       }
       await qc.invalidateQueries();
       router.replace(`/event/${encodeURIComponent(id)}` as never);
@@ -114,6 +126,15 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
       </View>
       <Field label="Summary"><Input label="Summary" value={f.summary} onChangeText={set("summary")} multiline style={{ minHeight: 48 }} /></Field>
       <Field label="Detail"><MdEditor label="Detail" value={f.detail} onChange={set("detail")} /></Field>
+      {!event && caps().pictures && picker.element ? (
+        <Field label="Picture" hint="optional; one picture, shrunk if it is big">
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <Btn text={picked ? "Choose another" : "Choose a picture"} onPress={picker.open} />
+            {picked ? <><Meta>{picked.name}</Meta><Btn text="Clear" onPress={() => setPicked(null)} /></> : null}
+            {picker.element}
+          </View>
+        </Field>
+      ) : null}
       <LinkPicker links={links} setLinks={setLinks} all={ents.data ?? []} loadError={ents.error ? errorText(ents.error) : null} />
       <More title="More options" hint={`confidence, visibility, source${event ? ", remove" : ""}`} open={more} onToggle={() => setMore((x) => !x)}>
         <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>

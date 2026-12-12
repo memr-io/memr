@@ -6,6 +6,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { errorText } from "../core/notes";
 import { entryPath } from "../core/markdown";
+import { useFormOpen } from "../core/live";
 import { privateAllowed } from "../core/editing";
 import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isLifeEntity, withStatus, type EntityDetail } from "../core/shared";
 import { Btn, Chip, Meta } from "./bits";
@@ -41,6 +42,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
   const router = useRouter();
   const qc = useQueryClient();
   const say = useSay();
+  useFormOpen();
   const isNote = !isLifeEntity(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string };
   const choices = useTodoChoices(en);
