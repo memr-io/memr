@@ -18,6 +18,9 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.getByLabel("Start", { exact: true }).pressSequentially("20190704");
   assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
   await page.getByLabel("Lane", { exact: true }).selectOption("home");
+  // the browser's own <select>, in the app's font and size rather than the default serif
+  const font = await page.getByLabel("Lane", { exact: true }).evaluate((s) => [getComputedStyle(s).fontFamily, getComputedStyle(s).fontSize]);
+  assert.ok(!/Times/.test(font[0]) && font[1] === "15px", `the lane list's font: ${font}`);
   await page.getByLabel("Search people, places, orgs").fill("Durham");
   await page.getByRole("menuitem", { name: /Create new place “Durham”/ }).click();
   await page.getByRole("listitem").filter({ hasText: "Durham" }).getByText("new").waitFor();

@@ -6,6 +6,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { errorText } from "../core/notes";
 import { ext } from "../core/shared";
 import { useSay } from "./status";
+import { webSelectStyle } from "./web-select";
 import { radius, size, useTheme } from "./theme";
 
 const ADD = "__add";
@@ -58,17 +59,10 @@ export function NamespaceSwitcher() {
   const active = all.find((n) => n.active)?.id ?? all[0]?.id ?? "";
   const options: [string, string][] = [...all.map((n) => [n.id, n.name] as [string, string]), ...(canAdd ? [[ADD, "Add a namespace…"] as [string, string]] : [])];
   if (Platform.OS === "web") {
-    const flat = StyleSheet.flatten(input) as Record<string, unknown>;
     return createElement("select", {
       "aria-label": "Namespace", value: active, disabled: busy, title: allowance.data?.note,
       onChange: (e: { target: { value: string } }) => void choose(e.target.value),
-      // plain CSS: this is a DOM element, so React Native's paddingHorizontal means nothing here, and the `font` shorthand
-      // would wipe out fontSize and take the header's (an h1) 32px serif instead
-      style: {
-        borderWidth: flat.borderWidth, borderStyle: "solid", borderRadius: flat.borderRadius, borderColor: flat.borderColor, color: flat.color,
-        backgroundColor: flat.backgroundColor, padding: "5px 8px", fontFamily: "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
-        fontSize: size.small, fontWeight: "normal", minWidth: 0, maxWidth: 200, flexShrink: 1,
-      },
+      style: { ...webSelectStyle(input as never, size.small, "5px 8px"), maxWidth: 200, flexShrink: 1 },
     }, options.map(([v, text]) => createElement("option", { key: v, value: v }, text)));
   }
   // A phone: the namespaces as a row of chips.
