@@ -19,10 +19,12 @@ export function AddForm({ placeholder, kinds, withWho, defaultWho = "", onAdd }:
     setName("");
   };
   const input = [styles.input, { color: t.ink, borderColor: t.grid, backgroundColor: t.surface }];
+  // On a phone the name takes the first line and who + Add share the second (the who box grows to fill it), rather
+  // than who squeezing in beside the name and Add left alone on a third line.
   return (
     <View role="form" aria-label="Add" style={styles.row}>
-      <TextInput value={name} onChangeText={setName} onSubmitEditing={submit} placeholder={placeholder} placeholderTextColor={t.muted} aria-label="Name" style={[input, { flex: 1, minWidth: 180 }]} />
-      {withWho ? <TextInput value={who} onChangeText={setWho} onSubmitEditing={submit} placeholder="Unassigned" placeholderTextColor={t.muted} aria-label="Who does it" style={[input, { width: 120 }]} /> : null}
+      <TextInput value={name} onChangeText={setName} onSubmitEditing={submit} placeholder={placeholder} placeholderTextColor={t.muted} aria-label="Name" style={[input, { flexGrow: 1, flexBasis: 240, minWidth: 180 }]} />
+      {withWho ? <TextInput value={who} onChangeText={setWho} onSubmitEditing={submit} placeholder="Unassigned" placeholderTextColor={t.muted} aria-label="Who does it" style={[input, { flexGrow: 1, flexBasis: 100, maxWidth: 200 }]} /> : null}
       {kinds.length > 1 ? <Seg label="Add as" value={kind} options={kinds.map((k) => [k, k === "todo" ? "To-do" : cap(k)] as [string, string])} onChange={setKind} /> : null}
       <Btn text="Add" tone="primary" onPress={submit} />
     </View>
