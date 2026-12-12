@@ -17,6 +17,7 @@ import { crumbsHtml } from "./crumbs.js";
 import { keepFocus, wireKeyboard } from "./keyboard.js";
 import { Loader, errorText, type LoadResult } from "./loader.js";
 import { createLive } from "./live.js";
+import { registerServiceWorker } from "./pwa.js";
 import { TimeoutError, withTimeout } from "./net.js";
 import { activeTab, hashFor, initialNav, isPageKind, placeFromTab, mainView, merge, parseHash, readMode, tabPatch, viewKey, type Nav, type PanelRef, type TodoView } from "./nav.js";
 
@@ -1568,6 +1569,7 @@ const canUndo = () => caps().undo !== false;
 
 /** Start the app. `configureHost()` must have been called: it says where the data lives and what the deployment offers. */
 export function startApp() {
+  registerServiceWorker();
   document.body.classList.toggle("switch-mode", switchesMode());
   document.body.classList.toggle("no-undo", !canUndo());
   $("signout").addEventListener("click", () => void ext().signOut?.());

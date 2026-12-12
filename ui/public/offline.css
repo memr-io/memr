@@ -1,0 +1,12 @@
+:root { --page: #f6f1e7; --ink: #2a2620; --ink-2: #5c5546; --accent: #2f5d4a; }
+@media (prefers-color-scheme: dark) { :root { --page: #16140f; --ink: #ebe4d3; --ink-2: #cbc2ab; --accent: #7fb89d; } }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid; place-items: center; padding: 24px; box-sizing: border-box;
+  background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 26em; text-align: center; }
+img { border-radius: 22px; }
+h1 { font-size: 22px; margin: 18px 0 8px; }
+p { color: var(--ink-2); margin: 0 0 12px; }
+a { color: var(--accent); font-weight: 600; }

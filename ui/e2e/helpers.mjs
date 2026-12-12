@@ -25,7 +25,7 @@ export function chromePath() {
   throw new Error("No Chrome found: set CHROME_PATH");
 }
 
-export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".map": "application/json" };
+export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".map": "application/json", ".webmanifest": "application/manifest+json" };
 
 /** Build the app (from `entry`, default src/main.ts) and serve it. Returns { url, browser, close }. */
 export async function startHarness({ entry } = {}) {
