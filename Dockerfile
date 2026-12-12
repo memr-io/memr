@@ -24,12 +24,23 @@ RUN npm ci --ignore-scripts
 COPY ui ./
 RUN node build.mjs --out=/out
 
+# The new app (app/, React Native for the web) that is replacing ui/, served at /next/ meanwhile. It imports ui/src's
+# DOM-free modules, so those come along.
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS app
+WORKDIR /src/app
+COPY app/package.json app/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY ui/src /src/ui/src
+COPY app ./
+RUN CI=1 npx expo export --platform web --output-dir /out
+
 FROM scratch
 LABEL org.opencontainers.image.title="memrd" \
       org.opencontainers.image.description="Self-hosted memr: your notes, to-dos and life events, answering MCP on your own machine" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 COPY --from=build /memrd /memrd
 COPY --from=ui /out /viewer
+COPY --from=app /out /viewer/next
 # The install key, the license and the bearer token live here (a volume, so they survive upgrades).
 COPY --from=build --chown=10001:10001 /data /data
 # Scratch space (the image has no /tmp otherwise): an import or export bundle (.zip) passes through a file here on its

@@ -9,6 +9,9 @@
 //!   re-reads), so a second tab or Claude's own writes show up without a reload.
 //! * `GET /` and the viewer's assets, from a directory (the viewer's non-hosted build). The page itself needs a session;
 //!   without one it redirects to `/login`. The assets hold nothing private.
+//! * `GET /next/...`: the new app (`app/`, React Native for the web) while it replaces the viewer, from `next/` in the same
+//!   directory. Its page needs a session like `/`; any address under `/next/` without a file extension is a screen of
+//!   that app, so it gets `next/index.html` and the app's router takes it from there.
 
 use crate::State;
 use axum::Json;
@@ -56,6 +59,9 @@ pub(crate) fn routes(opts: WebOptions) -> Router<State> {
         r = r
             .route("/", get(index_page))
             .route("/index.html", get(index_page))
+            .route("/next", get(|| async { Redirect::permanent("/next/") }))
+            .route("/next/", get(next_page))
+            .route("/next/{*rest}", get(next_page))
             .fallback_service(ServeDir::new(dir));
     }
     r
@@ -158,7 +164,41 @@ async fn logout() -> Response {
 
 /// The viewer's page, for someone who is signed in.
 async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
-    match s.svc.auth.authenticate(&headers).await {
+    signed_in_page(&s, &headers, "index.html").await
+}
+
+/// The new app under `/next/`: a file (a name with an extension: scripts, images, the favicon) comes from `next/` like any
+/// asset; every other address is one of the app's screens and gets its page.
+async fn next_page(St(s): St<State>, headers: HeaderMap, req: axum::extract::Request) -> Response {
+    let rest = req.uri().path().trim_start_matches("/next/").to_string();
+    if !is_next_asset(&rest) {
+        return signed_in_page(&s, &headers, "next/index.html").await;
+    }
+    let Some(dir) = s.web.viewer_dir.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (mut parts, body) = req.into_parts();
+    let Ok(uri) = format!("/{rest}").parse() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    parts.uri = uri;
+    let req = axum::extract::Request::from_parts(parts, body);
+    match ServeDir::new(dir.join("next")).try_call(req).await {
+        Ok(r) => r.map(axum::body::Body::new),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Whether a path under `/next/` names a file of the app rather than one of its screens: its last segment has an extension
+/// (`_expo/static/js/web/entry-ab12.js`, `favicon.ico`). The app's addresses never do, and `index.html` is the page itself.
+pub(crate) fn is_next_asset(rest: &str) -> bool {
+    let last = rest.rsplit('/').next().unwrap_or("");
+    last != "index.html" && last.rfind('.').is_some_and(|i| i > 0 && i + 1 < last.len())
+}
+
+/// A page of the viewer (`file`, relative to its directory), for someone who is signed in.
+async fn signed_in_page(s: &State, headers: &HeaderMap, file: &str) -> Response {
+    match s.svc.auth.authenticate(headers).await {
         Ok(_) => {}
         Err(crate::AuthError::Rejected(why)) => {
             return (StatusCode::FORBIDDEN, why).into_response();
@@ -179,7 +219,7 @@ async fn index_page(St(s): St<State>, headers: HeaderMap) -> Response {
     let Some(dir) = s.web.viewer_dir.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match tokio::fs::read(dir.join("index.html")).await {
+    match tokio::fs::read(dir.join(file)).await {
         Ok(b) => {
             let mut r = Html(b).into_response();
             r.headers_mut()
@@ -245,4 +285,31 @@ async fn stream_changes(St(s): St<State>, headers: HeaderMap) -> Response {
     });
     let sse = Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)));
     sse.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_next_asset;
+
+    #[test]
+    fn next_asset_or_screen() {
+        for asset in [
+            "_expo/static/js/web/entry-ab12.js",
+            "favicon.ico",
+            "assets/node_modules/expo-router/assets/file.19ee.png",
+            "metadata.json",
+        ] {
+            assert!(is_next_asset(asset), "{asset}");
+        }
+        for screen in [
+            "",
+            "tasks",
+            "notes/project:phone-app",
+            "index.html",
+            ".hidden",
+            "trailing.",
+        ] {
+            assert!(!is_next_asset(screen), "{screen}");
+        }
+    }
 }
