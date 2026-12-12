@@ -7,6 +7,8 @@ export interface HostTab {
   id: string;
   label: string;
   Body: ComponentType;
+  /** Show the tab only when this resolves true (asked once a session, e.g. "is this person an admin?"); no `when`: always shown. */
+  when?: () => Promise<boolean>;
 }
 
 export const hostTabs: HostTab[] = [];

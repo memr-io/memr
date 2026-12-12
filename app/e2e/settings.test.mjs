@@ -75,5 +75,9 @@ test("a deployment's own tab, built in with MEMR_HOST_TABS, shows in Settings wi
   const page = await mock.open("/settings?tab=example");
   await page.getByText("From the deployment").waitFor({ timeout: 15_000 });
   assert.equal(await page.getByRole("heading", { name: "From the deployment" }).count(), 1);
+  // a tab with `when` shows only when it resolves true
+  const tabs = page.getByRole("group", { name: "Settings" });
+  await tabs.getByRole("button", { name: "Shown when asked" }).waitFor();
+  assert.equal(await tabs.getByRole("button", { name: "Hidden when asked" }).count(), 0);
   await page.close();
 });
