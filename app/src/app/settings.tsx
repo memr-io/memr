@@ -1,4 +1,4 @@
-// Settings, one tab at a time (?tab=): Lanes, Usage where the deployment reports it, and on a self-hosted install Your data,
+// Settings, one tab at a time (?tab=): Lanes, Usage where the deployment reports it, a deployment's own tabs (src/host/tabs.ts), and on a self-hosted install Your data,
 // Connect, memr.io and About. Old ?settings=<tab> links land here through fromLegacy.
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Text, View } from "react-native";
@@ -8,14 +8,16 @@ import { Screen } from "../ui/Screen";
 import { LanesTab } from "../ui/settings/Lanes";
 import { AboutTab, ConnectTab, DataTab, MemrioTab } from "../ui/settings/SelfHost";
 import { UsageTab } from "../ui/settings/Usage";
+import { hostTabs } from "@memr/host-tabs";
 import { size, useTheme } from "../ui/theme";
 
-type Tab = { id: string; label: string; Body: () => React.JSX.Element };
+type Tab = { id: string; label: string; Body: React.ComponentType };
 
 export function settingsTabs(): Tab[] {
   return [
     { id: "lanes", label: "Lanes", Body: LanesTab },
     ...(hasUsageReport() ? [{ id: "usage", label: "Usage", Body: UsageTab }] : []),
+    ...hostTabs,
     ...(caps().mode === "selfhost" ? [
       { id: "data", label: "Your data", Body: DataTab },
       { id: "connect", label: "Connect", Body: ConnectTab },
