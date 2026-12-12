@@ -30,7 +30,8 @@
     "android": "expo start --android",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && expo export --platform web --output-dir dist",
-    "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs"
+    "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs",
+    "test": "node --test test/*.test.ts"
   },
   "private": true,
   "description": "memr's new app (React Native + react-native-web): one UI for memr.io/app, self-hosted memrd and the phone apps. Replaces ../ui step by step.",
