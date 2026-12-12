@@ -20,6 +20,7 @@ export default function Search() {
       {r.error ? <View style={{ gap: 6 }}><Meta>{errorText(r.error)}</Meta><Btn text="Retry" onPress={() => void r.refetch()} /></View> : null}
       {r.isFetching && !r.data ? <Meta>Searching…</Meta> : null}
       {r.data && !r.data.length ? <Meta>Nothing found.</Meta> : null}
+      {r.data?.length ? <Meta>{r.data.length === 30 ? "The 30 best matches" : `${r.data.length} ${r.data.length === 1 ? "match" : "matches"}`}</Meta> : null}
       <View role="list">{(r.data ?? []).map((h) => <Hit key={h.id} h={h} />)}</View>
     </Screen>
   );
@@ -30,11 +31,16 @@ function Hit({ h }: { h: FindHit }) {
   const lanes = useLanes();
   const ev = h.kind === "event";
   const look = ev ? laneLook(lanes, h.lane ?? "other", t.lanes) : null;
+  const summary = plain(h.summary ?? "").trim();
   return (
-    <View role="listitem" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>
-      {look ? <Text style={{ color: look.color, fontSize: 12 }}>● {look.label}</Text> : <Tag text={h.kind} />}
-      <Link href={entryPath(h.kind, h.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Link>
-      {ev ? <Meta>{describeDates(h as never)}</Meta> : null}
+    <View role="listitem" style={{ gap: 2, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {look ? <Text style={{ color: look.color, fontSize: 12 }}>● {look.label}</Text> : <Tag text={h.kind} />}
+        <Link href={entryPath(h.kind, h.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Link>
+        {ev ? <Meta>{describeDates(h as never)}</Meta> : null}
+      </View>
+      {/* a line of what it says, so two hits with the same name can be told apart without opening them */}
+      {summary ? <Text numberOfLines={2} style={{ color: t.muted, fontSize: size.small }}>{summary}</Text> : null}
     </View>
   );
 }
