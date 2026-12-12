@@ -33,6 +33,8 @@ test("search from the header lists matching entries and opens one", async () => 
   await box.press("Enter");
   await page.waitForURL(/\/search\?q=beta/);
   await page.getByRole("heading", { name: "Search: beta" }).waitFor();
+  await page.getByText(/^\d+ match(es)?$/).waitFor();
+  await page.getByText("What testers said, sorted.").waitFor(); // a hit's summary line
   await page.getByRole("link", { name: "Line up 10 beta testers" }).click();
   await page.getByRole("heading", { name: "Line up 10 beta testers", level: 2 }).waitFor();
   await page.close();
