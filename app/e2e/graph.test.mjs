@@ -17,6 +17,10 @@ test("the graph fits the life, with cards for the milestones, and a card opens i
   const years = await ticks(page);
   assert.ok(years.includes("1990") && years.includes("2020"), `fits the life: ${years}`);
   await page.getByText("today").waitFor();
+  // the cards come in time order, so Tab goes through the life from the start
+  const dates = await page.getByRole("button", { name: /, \d{4}(-\d{2})*$/ }).evaluateAll((els) => els.map((e) => e.getAttribute("aria-label").split(", ").pop()));
+  assert.ok(dates.length >= 2, `cards: ${dates}`);
+  assert.deepEqual(dates, [...dates].sort(), `cards in time order: ${dates}`);
   await page.getByRole("button", { name: /^First job, / }).click();
   await page.waitForURL(/\/event\/ev(%3A|:)first-job$/);
   assert.deepEqual(page.errors, []);
