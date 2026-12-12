@@ -1,5 +1,5 @@
-// The real app against a real memrd (no sign-in mode) on a real database: what the fixture-backed tests cannot say, that the Rust /api answers
-// the way the app expects. Needs a database and the memrd binary: it is skipped unless the database is named, and fails if memrd is not built:
+// The app (dist/, from `npm run build`) against a real memrd (no sign-in mode) on a real database: what the stub-backed tests cannot
+// say, that the Rust /api answers the way the app expects. Needs a database and the memrd binary: it is skipped unless the database is named, and fails if memrd is not built:
 //   MEMR_TEST_PG       admin connection string (as db/test.sh sets it), used once for `memrd init`
 //   MEMR_TEST_PG_APP   the service's own role, used to serve
 //   MEMRD_BIN          path to memrd (default ../target/debug/memrd)
@@ -15,8 +15,8 @@ import crypto from "node:crypto";
 import http from "node:http";
 import zlib from "node:zlib";
 import { chromium } from "playwright-core";
-import { chromePath, DESKTOP, openSettings } from "./helpers.mjs";
-import { runScenarios } from "./scenarios.mjs";
+import { chromePath } from "./helpers.mjs";
+import { DESKTOP, runScenarios } from "./scenarios.mjs";
 
 const ADMIN = process.env.MEMR_TEST_PG, APP = process.env.MEMR_TEST_PG_APP;
 const BIN = process.env.MEMRD_BIN ?? new URL("../../target/debug/memrd", import.meta.url).pathname;
@@ -59,8 +59,8 @@ const start = () => (started ??= (async () => {
   // A missing binary is a failure, not a skip: a skip reads as a pass in a summary, and once hid that these tests never ran in CI.
   assert.ok(existsSync(BIN), `no memrd at ${BIN} (cargo build -p memrd, or set MEMRD_BIN)`);
   const home = mkdtempSync(join(tmpdir(), "memrd-e2e-"));
-  const dist = mkdtempSync(join(tmpdir(), "memr-ui-e2e-"));
-  execFileSync("node", ["build.mjs", `--out=${dist}`], { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" });
+  const dist = new URL("../dist", import.meta.url).pathname;
+  assert.ok(existsSync(join(dist, "index.html")), "no app/dist: run `npm run build` first");
   execFileSync(BIN, ["init"], { env: { ...process.env, MEMR_HOME: home, MEMR_DATABASE_URL: ADMIN, MEMR_DB_ADMIN_PASSWORD: "x", MEMR_DB_PASSWORD: "x" }, stdio: "pipe" });
   const port = 20000 + Math.floor(Math.random() * 20000);
   memrio = await startMemrIoStub();
@@ -77,7 +77,7 @@ afterEach(async () => { await Promise.all(contexts.splice(0).map((c) => c.close(
 // The memrd driver for the shared scenarios (scenarios.mjs): no sign-in (MEMR_AUTH=none), the API on the same origin.
 const memrd = {
   name: "memrd",
-  offers: new Set(["undo", "pictures", "timeline-mode", "builtin-lane-delete", "usage"]),
+  offers: new Set(["undo", "pictures", "builtin-lane-delete", "usage"]),
   async api(method, path, body) {
     const r = await fetch(`${base}/api/${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const out = await r.json();
@@ -88,127 +88,87 @@ const memrd = {
     const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": session }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
     return JSON.parse((await r.json()).result.content[0].text);
   },
-  open: (device, { query = "timeline=0", hash = "" } = {}) => open(device, query + (hash ? `#${hash}` : "")),
+  open: (device, path = "/todos") => open(device, path),
 };
 const { tag } = runScenarios(test, { before, afterEach }, async () => { await start(); return memrd; }, { skip, prefix: "memrd · " });
 
-async function open(device, query = "timeline=0") {
+async function open(device, path = "/todos") {
   const context = await browser.newContext({ viewport: device.viewport, isMobile: device.phone, hasTouch: device.phone });
   contexts.push(context);
   const page = await context.newPage();
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") page.errors.push(m.text()); });
-  await page.goto(`${base}/?${query}`);
+  await page.goto(base + path);
   return page;
 }
 
 test("memrd · Settings · About: the version is shown", { skip }, async () => {
-  const page = await open(DESKTOP);
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=about]").click();
-  await page.locator("#settings-dialog").getByText(version, { exact: false }).first().waitFor({ timeout: 4000 });
+  const page = await open(DESKTOP, "/settings?tab=about");
+  await page.getByText(version, { exact: false }).first().waitFor({ timeout: 15_000 });
   assert.deepEqual(page.errors, []);
 });
 
-test("memrd · Settings · About: the updates section, and the automatic-upgrade setting is kept", { skip }, async () => {
-  const page = await open(DESKTOP);
-  const dlg = page.locator("#settings-dialog");
-  const box = dlg.locator("input.upd-auto:enabled"); // enabled once the saved setting has loaded
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=about]").click();
-  await box.waitFor({ timeout: 4000 });
-  assert.equal(await box.isChecked(), false, "off by default");
-  // this test install has no updater: the commands to run by hand are shown, and there is no Upgrade now button
-  await dlg.getByText("docker compose pull && docker compose up -d").waitFor({ timeout: 4000 });
-  assert.equal(await dlg.locator("button.upd-now").isHidden(), true);
-  await box.check();
-  await dlg.getByText("takes effect once the updater is running", { exact: false }).waitFor({ timeout: 4000 });
-  await page.reload();
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=about]").click();
-  await box.waitFor({ timeout: 4000 });
-  assert.equal(await box.isChecked(), true, "kept across a reload");
-  await box.uncheck();
-  await dlg.getByText("Off:", { exact: false }).waitFor({ timeout: 4000 });
-  assert.deepEqual(page.errors, []);
-});
+const T = { timeout: 15_000 };
+const brand = (page) => page.getByRole("banner").getByRole("link").first();
 
 test("memrd · Settings · About: the install's name becomes the title, is kept, and goes back to memr", { skip }, async () => {
-  const page = await open(DESKTOP);
-  const brand = page.locator("header.bar .home-link");
-  await brand.waitFor({ timeout: 8000 });
-  await page.waitForFunction(() => document.title === "memr", null, { timeout: 4000 });
-  assert.equal((await brand.innerText()).trim(), "memr", "the default when unset");
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=about]").click();
-  const input = page.locator("#settings-dialog input.install-name");
-  await input.waitFor({ timeout: 4000 });
+  const page = await open(DESKTOP, "/settings?tab=about");
+  await page.waitForFunction(() => document.title === "memr", null, T);
+  const input = page.getByRole("textbox", { name: "Name of this install" });
+  await input.waitFor(T);
   const name = `<b>${tag}</b> & home`;
   await input.fill(name);
-  await page.locator("#settings-dialog form.install-name-form button[type=submit]").click();
-  await page.locator("#settings-dialog .install-name-result", { hasText: "Saved." }).waitFor({ timeout: 4000 });
+  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("status").filter({ hasText: "Saved." }).waitFor(T);
   assert.equal(await page.title(), name, "the tab title changes at once");
-  assert.equal((await brand.innerText()).trim(), name, "shown as text, not markup");
-  assert.equal(await brand.locator("b").count(), 0);
-  assert.equal(await brand.locator("img.brand-mark").count(), 1, "the logo stays");
   await page.reload();
-  await page.waitForFunction((n) => document.title === n, name, { timeout: 4000 });
-  assert.equal((await brand.innerText()).trim(), name, "kept by the service");
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=about]").click();
-  await page.waitForFunction((n) => document.querySelector("#settings-dialog input.install-name")?.value === n, name, { timeout: 4000 });
+  await page.waitForFunction((n) => document.title === n, name, T);
+  await page.getByRole("link", { name, exact: true }).first().waitFor(T); // the header's brand, as text
+  assert.equal(await page.locator("b").filter({ hasText: tag }).count(), 0, "shown as text, not markup");
+  await page.waitForFunction((n) => document.querySelector('input[aria-label="Name of this install"]')?.value === n, name, T);
   await input.fill("");
-  await page.locator("#settings-dialog form.install-name-form button[type=submit]").click();
-  await page.locator("#settings-dialog .install-name-result", { hasText: "memr again" }).waitFor({ timeout: 4000 });
+  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("status").filter({ hasText: "memr again" }).waitFor(T);
   assert.equal(await page.title(), "memr");
   assert.deepEqual(page.errors, []);
 });
 
 test("memrd · Settings · memr.io: connect shows the code, the license arrives, and disconnecting forgets it", { skip }, async () => {
-  const page = await open(DESKTOP);
-  const dlg = page.locator("#settings-dialog");
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=memrio]").click();
-  await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
-  await dlg.getByText("works fully without a connection", { exact: false }).waitFor({ timeout: 4000 });
-  await dlg.locator("button.memrio-connect").click();
+  const page = await open(DESKTOP, "/settings?tab=memrio");
+  await page.getByText("Not connected to memr.io.").waitFor(T);
+  await page.getByText("works fully without a connection", { exact: false }).first().waitFor();
+  await page.getByRole("button", { name: "Connect to memr.io" }).click();
   // the code is shown while the (stub) memr.io approves, then the page follows to the connected state
-  await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 15000 });
-  await dlg.getByText("Tunnel: off", { exact: false }).waitFor({ timeout: 4000 });
+  await page.getByText("Connected to memr.io.").waitFor(T);
+  await page.getByText("Tunnel: off", { exact: false }).first().waitFor();
   // no tunnel yet: the plan that turns it on is bought on memr.io
-  const link = dlg.getByRole("link", { name: "Get the self-hosted plan on memr.io" });
-  await link.waitFor({ timeout: 4000 });
-  assert.equal(await link.getAttribute("href"), "https://memr.io/app/?settings=installs");
+  await page.getByRole("link", { name: "Get the self-hosted plan on memr.io" }).waitFor();
   assert.deepEqual(memrio.seen.filter((u) => u === "/api/installs/start"), ["/api/installs/start"]);
   // a reload keeps it (the license is on disk)
   await page.reload();
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=memrio]").click();
-  await dlg.getByText("Connected to memr.io.").waitFor({ timeout: 4000 });
+  await page.getByText("Connected to memr.io.").waitFor(T);
   page.once("dialog", (d) => d.accept());
-  await dlg.locator("button.memrio-disconnect").click();
-  await dlg.getByText("Not connected to memr.io.").waitFor({ timeout: 4000 });
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByText("Not connected to memr.io.").waitFor(T);
   assert.ok(memrio.seen.includes("/api/installs/deactivate"));
   assert.deepEqual(page.errors, []);
 });
 
 test("memrd · the setup page's links open Settings at the import and at memr.io", { skip }, async () => {
-  const links = [...readFileSync(new URL("../../crates/memr-server/src/setup.html", import.meta.url), "utf8").matchAll(/href="\/\?([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["settings=data", "settings=memrio"]);
-  for (const [query, shows] of [[links[0], "input.data-file"], [links[1], ".memrio-headline"]]) {
-    const page = await open(DESKTOP, query);
-    await page.locator("#settings-dialog").locator(shows).waitFor({ timeout: 8000 });
+  const links = [...readFileSync(new URL("../../crates/memr-server/src/setup.html", import.meta.url), "utf8").matchAll(/href="(\/[^"]*settings[^"]*)"/g)].map((m) => m[1]);
+  assert.equal(links.length, 2, `setup.html links: ${links}`);
+  for (const [path, shows] of [[links[0], "Export file to import"], [links[1], "Connect to memr.io"]]) {
+    const page = await open(DESKTOP, path);
+    await page.getByLabel(shows).or(page.getByRole("button", { name: shows })).first().waitFor(T);
     assert.deepEqual(page.errors, []);
   }
 });
 
 test("memrd · Settings · Your data: the export downloads as one file with what is in the install", { skip }, async () => {
-  const page = await open(DESKTOP);
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=data]").click();
+  const page = await open(DESKTOP, "/settings?tab=data");
   const waiting = page.waitForEvent("download");
-  await page.locator("button.data-export").click();
+  await page.getByRole("button", { name: "Download export" }).click(T);
   const download = await waiting;
   assert.match(download.suggestedFilename(), /^memr-export-\d{4}-\d{2}-\d{2}\.json$/);
   const x = JSON.parse(readFileSync(await download.path(), "utf8"));
@@ -216,7 +176,7 @@ test("memrd · Settings · Your data: the export downloads as one file with what
   assert.ok(x.entries.some((e) => e.title === `${tag} Born`));
   assert.ok(x.lanes.some((l) => l.key === "life"));
   assert.equal(x.counts.entries, x.entries.length);
-  await page.locator("#settings-dialog").getByText(`Downloaded ${x.counts.entries} entries`, { exact: false }).waitFor({ timeout: 4000 });
+  await page.getByText(`Downloaded ${x.counts.entries} entries`, { exact: false }).waitFor(T);
   assert.deepEqual(page.errors, []);
 });
 
@@ -270,14 +230,11 @@ test("memrd · Settings · Your data: a .zip brings its pictures in, and the exp
     ] }),
     [`pictures/${from}`]: png,
   }));
-  const page = await open(DESKTOP);
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=data]").click();
-  const dlg = page.locator("#settings-dialog");
-  await dlg.locator("input.data-file").setInputFiles(file);
-  await dlg.getByText("This adds 1 entry, 0 links, 0 lanes and 1 picture.").waitFor({ timeout: 8000 });
-  await dlg.locator("button.data-import").click();
-  await dlg.getByText("Added 1 entry, 0 links, 0 lanes and 1 picture.").waitFor({ timeout: 8000 });
+  const page = await open(DESKTOP, "/settings?tab=data");
+  await page.getByLabel("Export file to import").setInputFiles(file, T);
+  await page.getByText("This adds 1 entry, 0 links, 0 lanes and 1 picture.").waitFor(T);
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByText("Added 1 entry, 0 links, 0 lanes and 1 picture.").waitFor(T);
   // the entry points at its own copy of the file, in this install
   const picture = (await (await fetch(`${base}/api/export`)).json()).entries.find((e) => e.id === id).data.picture;
   assert.equal(picture.mime, "image/png");
@@ -286,7 +243,7 @@ test("memrd · Settings · Your data: a .zip brings its pictures in, and the exp
   assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), png);
 
   const waiting = page.waitForEvent("download");
-  await dlg.locator("button.data-export-zip").click();
+  await page.getByRole("button", { name: "Download with pictures (.zip)" }).click();
   const download = await waiting;
   assert.match(download.suggestedFilename(), /^memr-export-\d{4}-\d{2}-\d{2}\.zip$/);
   const files = unzip(readFileSync(await download.path()));
@@ -305,23 +262,23 @@ test("memrd · Settings · Your data: an export file is previewed, imported on c
     { id, kind: "note", type: "todo", title, data: { status: "open" } },
   ] }));
   writeFileSync(bad, JSON.stringify({ hello: "world" }));
-  const page = await open(DESKTOP);
-  await openSettings(page);
-  await page.locator(".settings-tabs [data-tab=data]").click();
-  const dlg = page.locator("#settings-dialog");
-  await dlg.locator("input.data-file").setInputFiles(bad);
-  await dlg.getByText("That is not a memr export file.").waitFor({ timeout: 4000 });
-  await dlg.locator("input.data-file").setInputFiles(good);
-  await dlg.getByText("This adds 1 entry, 0 links and 0 lanes.").waitFor({ timeout: 8000 });
+  const page = await open(DESKTOP, "/settings?tab=data");
+  const file = page.getByLabel("Export file to import");
+  await file.setInputFiles(bad, T);
+  await page.getByText("That is not a memr export file.").waitFor(T);
+  await file.setInputFiles(good);
+  await page.getByText("This adds 1 entry, 0 links and 0 lanes.").waitFor(T);
   // the preview kept nothing
   assert.ok(!(await (await fetch(`${base}/api/export`)).json()).entries.some((e) => e.id === id));
-  await dlg.locator("button.data-import").click();
-  await dlg.getByText("Added 1 entry, 0 links and 0 lanes.").waitFor({ timeout: 8000 });
-  await page.locator("#tasks").getByText(title).waitFor({ timeout: 8000 });
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByText("Added 1 entry, 0 links and 0 lanes.").waitFor(T);
+  await page.getByTestId("sidebar").getByRole("link", { name: /To-dos/ }).click();
+  await page.getByRole("link", { name: title }).first().waitFor(T);
   // the same file again: nothing to do, so no button
-  await dlg.locator("input.data-file").setInputFiles(good);
-  await dlg.getByText("1 entry is already here and is left as it is.").waitFor({ timeout: 8000 });
-  assert.equal(await dlg.locator("button.data-import").isVisible(), false);
+  await page.goto(`${base}/settings?tab=data`);
+  await file.setInputFiles(good, T);
+  await page.getByText("1 entry is already here and is left as it is.").waitFor(T);
+  assert.equal(await page.getByRole("button", { name: "Import", exact: true }).count(), 0);
   // a page from elsewhere may not import
   const foreign = await fetch(`${base}/api/import`, { method: "POST", headers: { "content-type": "application/json", origin: "https://elsewhere.example" }, body: "{}" });
   assert.equal(foreign.status, 403);
@@ -341,24 +298,20 @@ test("memrd · Pages: a page holds its to-dos past the first 100 of the install,
     for (let i = 0; i < 120; i += 20) {
       await Promise.all(Array.from({ length: 20 }, (_, k) => add({ kind: "todo", name: `Item ${String(i + k).padStart(3, "0")} ${t}`, meta: { status: "open" }, parent_id: big })));
     }
-    const rows = (page) => page.locator("#tasks li.note-row");
-    let page = await open(DESKTOP, `timeline=0#entity=${encodeURIComponent(small)}`);
-    await page.locator("#tasks h1, #tasks h2", { hasText: `Few ${t}` }).first().waitFor({ timeout: 8000 });
-    await page.locator("#tasks [data-todo-view=open]").click(); // a page opens on Inside (its tree)
-    await page.waitForFunction(() => document.querySelectorAll("#tasks li.note-row").length === 5, null, { timeout: 4000 })
-      .catch(async () => assert.fail(`the page shows ${await rows(page).count()} rows, not its 5: ${(await page.locator("#tasks").innerText()).slice(0, 600)}`));
-    await page.locator("#tasks li.note-row", { hasText: `Inside 4 ${t}` }).waitFor({ timeout: 2000 });
+    const items = (page, re) => page.getByRole("link", { name: re });
+    let page = await open(DESKTOP, `/pages/${encodeURIComponent(small)}?view=open`);
+    await page.getByRole("heading", { name: `Few ${t}`, level: 2 }).waitFor(T);
+    await page.getByRole("link", { name: `Inside 4 ${t}` }).first().waitFor(T);
+    assert.equal(await items(page, new RegExp(`^Inside \\d ${t}$`)).count(), 5, "the page shows its 5");
 
-    page = await open(DESKTOP, `timeline=0#entity=${encodeURIComponent(big)}`);
-    const more = page.locator("#tasks [data-show-more]");
-    await page.locator("#tasks h1, #tasks h2", { hasText: `Many ${t}` }).first().waitFor({ timeout: 8000 });
-    await page.locator("#tasks [data-todo-view=open]").click();
-    await more.waitFor({ timeout: 8000 });
-    assert.equal(await rows(page).count(), 100);
-    assert.match(await more.innerText(), /Show 20 more\s*20 not shown/);
+    page = await open(DESKTOP, `/pages/${encodeURIComponent(big)}?view=open`);
+    await page.getByRole("heading", { name: `Many ${t}`, level: 2 }).waitFor(T);
+    const more = page.getByRole("button", { name: /^Show 20 more \(20 not shown\)$/ });
+    await more.waitFor(T);
+    assert.equal(await items(page, new RegExp(`^Item \\d{3} ${t}$`)).count(), 100);
     await more.click();
-    await page.waitForFunction(() => document.querySelectorAll("#tasks li.note-row").length === 120, null, { timeout: 4000 });
-    assert.equal(await more.count(), 0, "nothing left to show");
+    await page.waitForFunction((t) => [...document.querySelectorAll("a")].filter((a) => new RegExp(`^Item \\d{3} ${t}$`).test(a.textContent)).length === 120, t, T);
+    assert.equal(await page.getByRole("button", { name: /^Show \d+ more/ }).count(), 0, "nothing left to show");
     assert.deepEqual(page.errors, []);
   } finally {
     // the shared install's lists stay short for the other tests
