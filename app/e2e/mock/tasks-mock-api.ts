@@ -5,7 +5,7 @@ import { FIXTURE, type Note } from "./tasks-fixture.js";
 
 const notes: Note[] = structuredClone(FIXTURE);
 // Lanes can be added, renamed, recolored, reordered, hidden and deleted, so the new app's Settings can be tested.
-let LANES = ["life", "education", "career", "home", "travel"].map((key) => ({ key, label: key[0].toUpperCase() + key.slice(1), color: "#888" as string | null, hidden: false, builtin: true }));
+let LANES = ["life", "education", "career", "home", "travel"].map((key) => ({ key, label: key[0].toUpperCase() + key.slice(1), color: null as string | null, hidden: false, builtin: true }));
 /** Old ids of renamed entries, as the service keeps them: an old id still finds the entry. */
 const renamed = new Map<string, string>();
 const byId = (id: string) => { const now = renamed.get(id) ?? id; return notes.find((n) => n.id === now); };

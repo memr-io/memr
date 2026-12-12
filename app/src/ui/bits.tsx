@@ -40,12 +40,13 @@ export function Tag({ text, tone }: { text: string; tone?: "danger" | "muted" | 
   return <Text style={[styles.tag, { color, borderColor: t.grid }]}>{text}</Text>;
 }
 
-export function Btn({ text, onPress, tone, disabled }: { text: string; onPress: () => void; tone?: "primary" | "danger"; disabled?: boolean }) {
+/** A button. `label` names it for screen readers when the visible text alone does not (an arrow, say). */
+export function Btn({ text, label, onPress, tone, disabled }: { text: string; label?: string; onPress: () => void; tone?: "primary" | "danger"; disabled?: boolean }) {
   const t = useTheme();
   const bg = tone === "primary" ? t.accent : "transparent";
   const fg = tone === "primary" ? t.page : tone === "danger" ? t.danger : t.ink;
   return (
-    <Pressable role="button" onPress={onPress} disabled={disabled} style={[styles.btn, { backgroundColor: bg, borderColor: tone === "primary" ? t.accent : t.grid, opacity: disabled ? 0.5 : 1 }]}>
+    <Pressable role="button" aria-label={label} onPress={onPress} disabled={disabled} style={[styles.btn, { backgroundColor: bg, borderColor: tone === "primary" ? t.accent : t.grid, opacity: disabled ? 0.5 : 1 }]}>
       <Text style={{ color: fg, fontSize: size.small }}>{text}</Text>
     </Pressable>
   );

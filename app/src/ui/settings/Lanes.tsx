@@ -76,13 +76,16 @@ export function LanesTab() {
               <Swatch color={look.color} label={`Color of ${l.label}`} onPick={(c) => void change(() => api.updateLane(l.key, { color: c }))} />
               <LaneName lane={l} onRename={(label) => void change(() => api.updateLane(l.key, { label }))} />
               <Tag text={l.builtin ? "built-in" : "custom"} />
-              <Btn text="↑" onPress={() => move(i, i - 1)} disabled={i === 0 || busy} />
-              <Btn text="↓" onPress={() => move(i, i + 1)} disabled={i === lanes.length - 1 || busy} />
+              {/* the buttons wrap together, so a phone gets the name on one line and the buttons on the next */}
+              <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <Btn text="↑" label={`Move ${l.label} up`} onPress={() => move(i, i - 1)} disabled={i === 0 || busy} />
+              <Btn text="↓" label={`Move ${l.label} down`} onPress={() => move(i, i + 1)} disabled={i === lanes.length - 1 || busy} />
               <Btn text={l.hidden ? "Show" : "Hide"} onPress={() => void change(() => api.updateLane(l.key, { hidden: !l.hidden }))} />
               {l.color ? <Btn text="Reset color" onPress={() => void change(() => api.updateLane(l.key, { color: null }))} /> : null}
               {l.builtin && !deletable ? null : <Btn text="Delete" tone="danger" onPress={async () => {
                 if (await confirm(`Delete the lane "${l.label}"? This can't be undone.`, "Delete")) void change(() => api.deleteLane(l.key));
               }} />}
+              </View>
             </View>
           );
         })}
