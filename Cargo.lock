@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "memr-core"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "regex",
  "serde",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "memr-embed"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "memr-pg"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "futures-util",
  "memr-core",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "memr-proto"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "memr-server"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "async-trait",
  "axum",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "memr-tls"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "rcgen",
  "rustls",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "memrd"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "anyhow",
  "argon2",
