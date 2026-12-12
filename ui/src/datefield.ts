@@ -3,6 +3,9 @@
 // calendar button opens the native date picker for a full day. A year or month
 // alone is still typed, since a calendar can't say "just 2007".
 import { escapeHtml } from "./markdown.js";
+import { formatDigits } from "./dates.js";
+
+export { formatDigits };
 
 export function dateFieldHtml(name: string, value: string | null | undefined, disabled = false): string {
   const off = disabled ? " disabled" : "";
@@ -13,14 +16,6 @@ export function dateFieldHtml(name: string, value: string | null | undefined, di
       <input type="date" tabindex="-1" aria-label="Pick a day"${off}>
     </span>
   </span>`;
-}
-
-/** Digits typed so far, laid out as a date: 2007, 2007-0, 2007-06-1. */
-export function formatDigits(text: string): string {
-  const d = text.replace(/\D/g, "").slice(0, 8);
-  if (d.length <= 4) return d;
-  if (d.length <= 6) return `${d.slice(0, 4)}-${d.slice(4)}`;
-  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
 }
 
 /** Wire every date field in a form. */

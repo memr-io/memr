@@ -1,0 +1,60 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { entityChanges, eventChanges, eventDraft, eventProblems, linkFor, suggest } from "../../ui/src/editor-data.ts";
+import { formatDigits } from "../../ui/src/dates.ts";
+import { pickerDay } from "../src/ui/pick-day.ts";
+
+const ents = [
+  { id: "place:durham", kind: "place", name: "Durham" }, { id: "person:dana", kind: "person", name: "Dana Smith" },
+  { id: "org:duke", kind: "org", name: "Duke University" }, { id: "place:raleigh-durham", kind: "place", name: "Raleigh-Durham" },
+] as never[];
+const fields = { title: " Trip ", lane: "travel", importance: 5, summary: "", detail: "x  \n", confidence: "confirmed", visibility: "private", sensitive: false, source: "" };
+
+test("the link picker ranks exact, prefix, word prefix, then the rest, and ends with Create new", () => {
+  const s = suggest(ents, "dur", []);
+  assert.deepEqual(s.map((x) => ("ent" in x ? (x.ent as { name: string }).name : `+${x.create}`)), ["Durham", "Raleigh-Durham", "Duke University", "+dur"]);
+  assert.deepEqual(suggest(ents, "  ", []), []);
+  assert.equal(suggest(ents, "dur", [{ entity_id: "place:durham", role: "place", name: "Durham" }]).length, 3, "already linked ones drop out");
+});
+
+test("Add links an exact name, or makes a new one of the chosen kind", () => {
+  assert.equal(linkFor(ents, "durham", "person").entity_id, "place:durham");
+  assert.deepEqual(linkFor(ents, "Chapel Hill", "place"), { entity_id: null, role: "place", name: "Chapel Hill" });
+});
+
+test("an event draft trims, drops trailing space from the detail, and still going clears the last end", () => {
+  const { draft, rows } = eventDraft(fields, [{ start: "2019", end: "2020" }], true, null);
+  assert.equal(draft.title, "Trip");
+  assert.equal(draft.detail, "x");
+  assert.equal(draft.end, null);
+  assert.equal(rows[0].end, "");
+  assert.ok(!("spans" in draft));
+});
+
+test("checks: a title, dates in form, an end needs a start, spans join up", () => {
+  const p = (spans: { start: string; end: string }[], ongoing = false, title = "T") => {
+    const { draft, rows } = eventDraft({ ...fields, title }, spans, ongoing, null);
+    return eventProblems(draft, rows, ongoing);
+  };
+  assert.deepEqual(p([{ start: "", end: "" }], false, ""), ["A title is needed."]);
+  assert.deepEqual(p([{ start: "19", end: "" }]), ["Start should be YYYY, YYYY-MM or YYYY-MM-DD."]);
+  assert.deepEqual(p([{ start: "", end: "2001" }]), ["An end date needs a start date (a year is enough)."]);
+  assert.deepEqual(p([{ start: "2001", end: "" }, { start: "2010", end: "" }], true), ["Span 1 needs an end date (only the last can be still going)."]);
+  assert.deepEqual(p([{ start: "2001", end: "2004" }, { start: "2010", end: "" }], true), []);
+});
+
+test("an edit sends only what changed; a kept source is not sent", () => {
+  const before = { title: "Trip", lane: "travel", summary: "", detail: "", source: "from-kyle", links: [{ entity_id: "place:durham", role: "place" }], start: "2019", end: null, ongoing: false, spans: null } as never;
+  assert.deepEqual(eventChanges(before, { title: "Trip", lane: "home", source: "from-kyle", links: [{ entity_id: "place:durham", role: "place" }], start: "2019", end: null, ongoing: false }), { lane: "home" });
+  const en = { name: "A", source: "s", meta: { status: "open" }, blocked_by: ["b", "a"], project: { id: "p" } } as never;
+  assert.deepEqual(entityChanges(en, { name: "A", source: "s", meta: { status: "open" }, blocked_by: ["a", "b"], project: "p" }), {});
+  assert.deepEqual(entityChanges(en, { name: "B", meta: { status: "done" }, project: null }), { name: "B", meta: { status: "done" }, project: null });
+});
+
+test("dates take digits and the day picker opens on the nearest day", () => {
+  assert.equal(formatDigits("20070615"), "2007-06-15");
+  assert.equal(formatDigits("2007-0"), "2007-0");
+  assert.equal(pickerDay("2007"), "2007-01-01");
+  assert.equal(pickerDay("2007-06"), "2007-06-01");
+  assert.equal(pickerDay("20"), "");
+});

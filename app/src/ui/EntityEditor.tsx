@@ -1,0 +1,161 @@
+// Edit any entry that is not an event: a person, place or org (name, type, write-up), or a note such as a to-do or page (name,
+// tags, write-up; a to-do adds status, due date, assignee, project and what it waits on). Rarer fields sit under "More options".
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { View } from "react-native";
+import { errorText } from "../core/notes";
+import { entryPath } from "../core/markdown";
+import { privateAllowed } from "../core/editing";
+import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isLifeEntity, withStatus, type EntityDetail } from "../core/shared";
+import { Btn, Chip, Meta } from "./bits";
+import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
+import { MdEditor } from "./MdEditor";
+import { useSay } from "./status";
+
+const IMPORTANCE: [number, string][] = Array.from({ length: 10 }, (_, i) => [10 - i, String(10 - i)]);
+
+/** For a to-do: the open to-dos it could wait on, the projects it could sit in, and the names already used as assignees. */
+function useTodoChoices(en: EntityDetail) {
+  return useQuery({
+    queryKey: ["todo-choices", en.id],
+    enabled: en.kind === "todo",
+    queryFn: async () => {
+      const [open, projects, every] = await Promise.all([
+        api.notes("todo", "open,in_progress").catch(() => []),
+        api.notes("project").catch(() => []),
+        api.notes("todo", "open,in_progress,done,archived").catch(() => []),
+      ]);
+      const have = new Map((en.blockers ?? []).map((b) => [b.id, b.name]));
+      const blockers = [...open.map((n) => ({ id: n.id, name: n.name })), ...[...have].filter(([id]) => !open.some((n) => n.id === id)).map(([id, name]) => ({ id, name }))]
+        .filter((o) => o.id !== en.id).sort((a, b) => a.name.localeCompare(b.name));
+      const projectList = projects.map((p) => ({ id: p.id, name: p.name }));
+      if (en.project && en.project.kind !== "event" && !projectList.some((p) => p.id === en.project!.id)) projectList.push({ id: en.project.id, name: en.project.name });
+      const assignees = [...new Set(every.map((r) => (r.assignee ?? "").toLowerCase()).filter(Boolean))].sort();
+      return { blockers, projects: projectList, assignees };
+    },
+  });
+}
+
+export function EntityEditor({ en }: { en: EntityDetail }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const say = useSay();
+  const isNote = !isLifeEntity(en.kind);
+  const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string };
+  const choices = useTodoChoices(en);
+  const [f, setF] = useState({
+    name: en.name, subkind: en.subkind ?? "", tags: (meta.tags ?? []).join(", "), detail: en.detail ?? "",
+    status: meta.status ?? "open", due: meta.due ?? "", assignee: meta.assignee ?? "",
+    project: en.project?.kind === "event" ? "" : en.project?.id ?? "", blocked_by: [...(en.blocked_by ?? [])],
+    confidence: en.confidence, visibility: en.visibility, sensitive: Boolean(en.sensitive),
+    private: Boolean((en as { private?: boolean }).private), importance: en.importance ?? 6, source: en.source ?? "",
+  });
+  const set = <K extends keyof typeof f>(k: K) => (v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const [more, setMore] = useState(false);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const back = () => (router.canGoBack() ? router.back() : router.replace(entryPath(en.kind, en.id) as never));
+
+  async function save() {
+    const draft: Record<string, unknown> = {
+      name: f.name.trim(),
+      ...(isNote ? {} : { subkind: f.subkind.trim() || null }),
+      detail: f.detail.replace(/\s+$/, ""),
+      confidence: f.confidence,
+      visibility: f.visibility,
+      sensitive: f.sensitive,
+      ...(privateAllowed() ? { private: f.private } : {}),
+      importance: f.importance || 6,
+      source: f.source.trim(),
+    };
+    if (!draft.name) return setProblems(["A name is needed."]);
+    if (f.due && !/^\d{4}-\d{2}-\d{2}$/.test(f.due)) return setProblems(["Due should be a day: YYYY-MM-DD."]);
+    const next: Record<string, unknown> = { ...(en.meta ?? {}) };
+    const tags = f.tags.split(",").map((x) => x.trim()).filter(Boolean);
+    if (tags.length) next.tags = tags; else delete next.tags;
+    if (en.kind === "todo") {
+      // Only an assistant's claim makes a to-do in progress: keep it (and who holds it) untouched, or drop it with any other status.
+      Object.assign(next, withStatus(next, f.status || "open"));
+      if (next.status !== "in_progress") for (const k of ["claimed_by", "claimed_at", "claimed_seen"]) delete next[k];
+      if (f.due) next.due = f.due; else delete next.due;
+      if (f.assignee.trim()) next.assignee = f.assignee.trim().toLowerCase(); else delete next.assignee;
+      draft.blocked_by = [...f.blocked_by].sort();
+      draft.project = f.project || null;
+    }
+    draft.meta = next;
+    const changes = entityChanges(en, draft);
+    if (!Object.keys(changes).length) { say("No changes"); return back(); }
+    setProblems([]);
+    setBusy(true);
+    try {
+      const saved = await api.editEntity(en.id, changes); // a new name gives it a new id
+      say("Saved");
+      await qc.invalidateQueries();
+      router.replace(entryPath(en.kind, saved?.id ?? en.id) as never);
+    } catch (err) {
+      setProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const c = choices.data;
+  const statuses: [string, string][] = [["open", "Open"], ...(meta.status === "in_progress" ? [["in_progress", "In progress"] as [string, string]] : []), ["done", "Done"], ["archived", "Archived"]];
+  return (
+    <View role="form" aria-label={`Edit ${en.kind}`} style={{ gap: 12 }}>
+      <Field label="Name"><Input label="Name" value={f.name} onChangeText={set("name")} /></Field>
+      {isNote ? null : <Field label="Type" hint={SUBKIND_HINT[en.kind]}><Input label="Type" value={f.subkind} onChangeText={set("subkind")} /></Field>}
+      <Field label="Tags" hint={`comma separated; searched like words, so "wife, spouse" or "kids" make a person easy to find`}>
+        <Input label="Tags" value={f.tags} onChangeText={set("tags")} />
+      </Field>
+      {en.kind === "todo" ? (
+        <>
+          <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+            <Field label="Status"><Choice label="Status" value={f.status} options={statuses} onChange={set("status")} /></Field>
+            <Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field>
+          </View>
+          <Field label="Assignee" hint="who does it: a name, or an assistant such as claude">
+            <Input label="Assignee" value={f.assignee} onChangeText={set("assignee")} autoCapitalize="none" />
+            {c?.assignees.length ? (
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                {c.assignees.map((a) => <Chip key={a} text={a} on={f.assignee.toLowerCase() === a} onPress={() => set("assignee")(f.assignee.toLowerCase() === a ? "" : a)} />)}
+              </View>
+            ) : null}
+          </Field>
+          <Field label="Project">
+            <Choice label="Project" value={f.project} options={[["", "None"], ...(c?.projects ?? []).map((p): [string, string] => [p.id, p.name])]} onChange={set("project")} />
+          </Field>
+          <Field label="Waiting on" hint="to-dos that must be done first">
+            <View role="group" aria-label="Waiting on" style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+              {(c?.blockers ?? []).map((o) => {
+                const on = f.blocked_by.includes(o.id);
+                return <Chip key={o.id} text={o.name} on={on} onPress={() => set("blocked_by")(on ? f.blocked_by.filter((x) => x !== o.id) : [...f.blocked_by, o.id])} />;
+              })}
+              {c && !c.blockers.length ? <Meta>No open to-dos to wait on.</Meta> : null}
+            </View>
+          </Field>
+        </>
+      ) : null}
+      <Field label={isNote ? "Detail" : "Write-up"}><MdEditor label={isNote ? "Detail" : "Write-up"} value={f.detail} onChange={set("detail")} rows={9} /></Field>
+      <More title="More options" hint="confidence, visibility, source" open={more} onToggle={() => setMore((x) => !x)}>
+        <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+          <Field label="Confidence"><Choice label="Confidence" value={f.confidence} options={CONFIDENCE as [EntityDetail["confidence"], string][]} onChange={set("confidence")} /></Field>
+          <Field label="Visibility"><Choice label="Visibility" value={f.visibility} options={VISIBILITY as [EntityDetail["visibility"], string][]} onChange={set("visibility")} /></Field>
+        </View>
+        <CheckField label="Sensitive" value={f.sensitive} onChange={set("sensitive")} />
+        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared namespace" value={f.private} onChange={set("private")} /> : null}
+        <Field label="Importance" hint="1 to 10. More important people and notes come first among similar search matches">
+          <Choice label="Importance" value={f.importance} options={IMPORTANCE} onChange={set("importance")} />
+        </Field>
+        <Field label="Source"><Input label="Source" value={f.source} onChangeText={set("source")} /></Field>
+        <Meta>Leave it as it is and you're added to the sources. The kind ({en.kind}) is part of its id and can't change.</Meta>
+      </More>
+      <Problems list={problems} />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Btn text="Save" tone="primary" disabled={busy} onPress={() => void save()} />
+        <Btn text="Cancel" onPress={back} />
+      </View>
+    </View>
+  );
+}

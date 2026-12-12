@@ -47,6 +47,7 @@ export default function Timeline() {
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Meta>{d.past.length} {d.past.length === 1 ? "event" : "events"}</Meta>
+            <Btn text="Add event" tone="primary" onPress={() => router.push("/event/new")} />
             <Btn text={oldestFirst ? "Oldest first ⇅" : "Newest first ⇅"} onPress={() => router.setParams({ order: oldestFirst ? undefined : "oldest" })} />
           </View>
           {!all ? <Meta>Smaller details (importance under 3), like individual flights, are hidden. <Text role="button" onPress={() => router.setParams({ all: "1" })} style={{ textDecorationLine: "underline" }}>Show everything</Text></Meta> : null}

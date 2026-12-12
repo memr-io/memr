@@ -35,7 +35,7 @@ export default function Page() {
           <Text key={a.id} style={{ color: t.muted, fontSize: 13 }}> › <Link href={`/pages/${encodeURIComponent(a.id)}`} style={{ color: t.accent }}>{plain(a.name)}</Link></Text>
         ))}
       </View>
-      {scope ? <View style={{ flexDirection: "row", gap: 6 }}><Tag text={scope.kind} />{((scope.meta as { tags?: string[] }).tags ?? []).map((x) => <Tag key={x} text={x} />)}</View> : null}
+      {scope ? <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}><Btn text="Edit" onPress={() => router.push(`/entry/${encodeURIComponent(scope.id)}/edit` as never)} /><Tag text={scope.kind} />{((scope.meta as { tags?: string[] }).tags ?? []).map((x) => <Tag key={x} text={x} />)}</View> : null}
       {scope?.detail ? <Markdown text={scope.detail} mentions={scope.mentions} /> : null}
       {v ? SHOWN_ROLES.map(([role, label]) => {
         const node = v.roleNodes[role];

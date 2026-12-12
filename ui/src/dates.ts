@@ -24,3 +24,11 @@ export function describeDates(e: Pick<EventSummary, "start" | "end" | "ongoing">
   if (e.ongoing) return `${e.start} → now`;
   return e.start;
 }
+
+/** Digits typed so far, laid out as a date: 2007, 2007-0, 2007-06-1. */
+export function formatDigits(text: string): string {
+  const d = text.replace(/\D/g, "").slice(0, 8);
+  if (d.length <= 4) return d;
+  if (d.length <= 6) return `${d.slice(0, 4)}-${d.slice(4)}`;
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
+}

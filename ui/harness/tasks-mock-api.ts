@@ -74,7 +74,7 @@ const impl = {
     const refs = n.kind === "todo" ? { blockers: (n.blocked_by ?? []).map(ref).filter(Boolean), blocks: notes.filter((c) => c.blocked_by?.includes(id)).map((c) => ref(c.id)), blocked_by: n.blocked_by ?? [], project: parentOf(n) } : {};
     return delay({
       id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null, detail: n.detail ?? "", importance: 6, confidence: "confirmed", source: "", visibility: "private", sensitive: false,
-      meta: { ...(n.status ? { status: n.status } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: {}, backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
+      meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: {}, backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
       ...refs, ...(todos ? { todos } : {}),
     } as unknown as EntityDetail);
   },
@@ -90,6 +90,7 @@ const impl = {
   async editEntity(id: string, changes: Record<string, any>) {
     const n = byId(id)!; const m = changes.meta ?? {};
     if (m.status) n.status = m.status; if ("due" in m) n.due = m.due; if ("assignee" in m) n.assignee = m.assignee; if (changes.detail !== undefined) n.detail = changes.detail;
+    if (changes.name) n.name = changes.name; if ("subkind" in changes) n.subkind = changes.subkind ?? undefined; if (m.tags) n.tags = m.tags;
     return impl.entity(id);
   },
   async addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, any>; subkind?: string; parent_id?: string }) {
@@ -109,15 +110,32 @@ const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number])
   id, parent_id: null, lane, level: importance >= 8 ? 1 : 2, importance, title, summary: "", start, start_precision: "day", end: null, end_precision: null, ongoing: false,
   date_status: "good_enough", status: "confirmed", confidence: "confirmed", visibility: "private", sensitive: false, private: false,
 });
+// Events can be added, edited and removed, so the new app's editors can be tested end to end.
+const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detail: "", source: "", meta: {}, links: [] }]));
+const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
-    return EVENTS.map(eventRow).filter((e) => e.start >= q.from && e.start <= q.to && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)));
+    return [...EV.values()].filter((e) => e.start && e.start >= q.from && e.start <= q.to && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
+      .sort((a, b) => a.start.localeCompare(b.start)).map(({ detail: _d, source: _s, meta: _m, links: _l, ...row }) => row);
   },
   async event(id: string) {
-    const e = EVENTS.find((x) => x[0] === id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
-    return { ...eventRow(e), detail: "", source: "", meta: {}, links: [], children: [], tasks: [], mentions: {}, backlinks: [] };
+    const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
+    return delay({ ...e, links: e.links.map((l: any) => ({ ...l, name: byId(l.entity_id)?.name ?? l.entity_id })), children: [], tasks: [], mentions: {}, backlinks: [] });
   },
-  async gaps() { return []; }, async detailGaps() { return []; }, async changes() { return []; }, async entities() { return []; },
+  async addEvent(e: Record<string, any>) {
+    if (!e.title) throw new ApiError(400, ["title is required"]);
+    const id = evSlug(e.title);
+    EV.set(id, { ...eventRow([id, "life", "", "", 5] as never), start: null, ...e, id, source: e.source ?? "from-you", meta: {}, links: e.links ?? [], detail: e.detail ?? "" });
+    return delay({ id });
+  },
+  async editEvent(id: string, changes: Record<string, any>) {
+    const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
+    Object.assign(e, changes);
+    return mockExtra.event(id);
+  },
+  async removeEvent(id: string) { EV.delete(id); return delay({ id }); },
+  async gaps() { return []; }, async detailGaps() { return []; }, async changes() { return []; },
+  async entities() { return delay(notes.filter((n) => ["person", "place", "org"].includes(n.kind)).map((n) => ({ id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null }))); },
 };
 const all: Record<string, any> = { ...impl, ...mockExtra };
 export const api: any = new Proxy(all, {

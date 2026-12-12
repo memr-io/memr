@@ -1,0 +1,189 @@
+// Add or edit an event: title, lane, importance, its dates (one span or several), what it says, who and what it links to,
+// and the rarer fields under "More options". The checks and "what changed" are ui/src/editor-data.ts, shared.
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { errorText } from "../core/notes";
+import { privateAllowed, useEntities, useLaneChoices } from "../core/editing";
+import {
+  ApiError, CONFIDENCE, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, spanRowsOf, suggest,
+  type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
+} from "../core/shared";
+import { Btn, Meta } from "./bits";
+import { confirm } from "./confirm";
+import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
+import { MdEditor } from "./MdEditor";
+import { useSay } from "./status";
+import { radius, size, useTheme } from "./theme";
+
+export function EventEditor({ event, defaults = {} }: { event: EventDetail | null; defaults?: Partial<EventInput> }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const say = useSay();
+  const ents = useEntities();
+  const e: Partial<EventDetail> = event ?? { lane: "life", importance: 5, confidence: "confirmed", visibility: "private", ...defaults } as Partial<EventDetail>;
+  const lanes = useLaneChoices(e.lane);
+  const [f, setF] = useState({
+    title: e.title ?? "", lane: e.lane ?? "life", importance: e.importance ?? 5, summary: e.summary ?? "", detail: e.detail ?? "",
+    confidence: e.confidence ?? "confirmed", visibility: e.visibility ?? "private", sensitive: Boolean(e.sensitive),
+    private: Boolean((e as { private?: boolean }).private), source: e.source ?? "",
+  });
+  const set = <K extends keyof typeof f>(k: K) => (v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const [spans, setSpans] = useState<SpanRow[]>(spanRowsOf(e));
+  const [ongoing, setOngoing] = useState(Boolean(e.ongoing));
+  const [links, setLinks] = useState<DraftLink[]>((event?.links ?? []).map((l) => ({ entity_id: l.entity_id, role: l.role, name: l.name })));
+  const [more, setMore] = useState(false);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const setSpan = (i: number, k: keyof SpanRow) => (v: string) => setSpans((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const back = (id: string | null) => {
+    if (router.canGoBack()) router.back();
+    else router.replace((id ? `/event/${encodeURIComponent(id)}` : "/timeline") as never);
+  };
+
+  async function save() {
+    const { rows, draft } = eventDraft({ ...f, private: privateAllowed() ? f.private : undefined }, spans, ongoing, event);
+    const local = eventProblems(draft, rows, ongoing);
+    setProblems(local);
+    if (local.length) return;
+    setBusy(true);
+    try {
+      // New people, places and orgs first, so the links can point at them.
+      const made: DraftLink[] = [];
+      for (const l of links) made.push(l.entity_id ? l : { ...l, entity_id: (await api.addEntity({ kind: l.role, name: l.name })).id });
+      setLinks(made);
+      const finalLinks = made.map((l) => ({ entity_id: l.entity_id!, role: l.role as "place" | "person" | "org" }));
+      let id: string;
+      if (event) {
+        const changes = eventChanges(event, { ...draft, links: finalLinks });
+        if (!Object.keys(changes).length) { say("No changes"); return back(event.id); }
+        await api.editEvent(event.id, changes);
+        id = event.id;
+        say("Saved");
+      } else {
+        const { source, ...rest } = draft;
+        id = (await api.addEvent({ ...rest, ...(source ? { source } : {}), links: finalLinks,
+          ...(defaults.parent_id ? { parent_id: defaults.parent_id } : {}) } as Partial<EventInput>)).id;
+        say("Added");
+      }
+      await qc.invalidateQueries();
+      router.replace(`/event/${encodeURIComponent(id)}` as never);
+    } catch (err) {
+      setProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!event || !(await confirm(`Remove “${event.title}” from the timeline? You can undo it from Recent changes.`, "Remove"))) return;
+    try {
+      await api.removeEvent(event.id);
+      say("Removed. Undo it from Recent changes.");
+      await qc.invalidateQueries();
+      router.replace("/timeline");
+    } catch (err) {
+      setProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
+    }
+  }
+
+  return (
+    <View role="form" aria-label={event ? "Edit event" : "New event"} style={{ gap: 12 }}>
+      {event ? null : <Meta>Added straight to the timeline, with you as the source.{defaults.parent_id ? " It goes inside the event you came from." : ""}</Meta>}
+      <Field label="Title"><Input label="Title" value={f.title} onChangeText={set("title")} /></Field>
+      <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+        <Field label="Lane"><Choice label="Lane" value={f.lane} options={lanes} onChange={set("lane")} /></Field>
+        <Field label="Importance"><Choice label="Importance" value={f.importance} options={IMPORTANCE} onChange={set("importance")} /></Field>
+      </View>
+      {spans.map((r, i) => (
+        <View key={i} style={{ flexDirection: "row", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <Field label={spans.length > 1 ? `Span ${i + 1} start` : "Start"}><DateField label={spans.length > 1 ? `Span ${i + 1} start` : "Start"} value={r.start} onChange={setSpan(i, "start")} /></Field>
+          <Field label={spans.length > 1 ? `Span ${i + 1} end` : "End"}>
+            <DateField label={spans.length > 1 ? `Span ${i + 1} end` : "End"} value={r.end} onChange={setSpan(i, "end")} disabled={ongoing && i === spans.length - 1} />
+          </Field>
+          {spans.length > 1 ? <Btn text="Remove" onPress={() => setSpans((rows) => rows.filter((_, j) => j !== i))} /> : null}
+        </View>
+      ))}
+      <Meta>Digits only: 2007, 200706 or 20070615, as precise as you know. Leave End empty for a single moment.</Meta>
+      <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+        {/* A new span comes after the last one, so the one before it needs an end: not "still going" any more. */}
+        <Btn text="Add another span" onPress={() => { setOngoing(false); setSpans((rows) => [...rows, { start: "", end: "" }]); }} />
+        <CheckField label="Still going" value={ongoing} onChange={(on) => { setOngoing(on); if (on) setSpan(spans.length - 1, "end")(""); }} />
+      </View>
+      <Field label="Summary"><Input label="Summary" value={f.summary} onChangeText={set("summary")} multiline style={{ minHeight: 48 }} /></Field>
+      <Field label="Detail"><MdEditor label="Detail" value={f.detail} onChange={set("detail")} /></Field>
+      <LinkPicker links={links} setLinks={setLinks} all={ents.data ?? []} loadError={ents.error ? errorText(ents.error) : null} />
+      <More title="More options" hint={`confidence, visibility, source${event ? ", remove" : ""}`} open={more} onToggle={() => setMore((x) => !x)}>
+        <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+          <Field label="Confidence"><Choice label="Confidence" value={f.confidence} options={CONFIDENCE as [EventDetail["confidence"], string][]} onChange={set("confidence")} /></Field>
+          <Field label="Visibility"><Choice label="Visibility" value={f.visibility} options={VISIBILITY as [EventDetail["visibility"], string][]} onChange={set("visibility")} /></Field>
+        </View>
+        <CheckField label="Sensitive" value={f.sensitive} onChange={set("sensitive")} />
+        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared namespace" value={f.private} onChange={set("private")} /> : null}
+        <Field label="Source"><Input label="Source" value={f.source} onChangeText={set("source")} placeholder={event ? "" : "from you, if left empty"} /></Field>
+        {event ? <Meta>Leave it as it is and you're added to the sources.</Meta> : null}
+        {event ? <View style={{ alignSelf: "flex-start" }}><Btn text="Remove this event…" tone="danger" onPress={() => void remove()} /></View> : null}
+      </More>
+      <Problems list={problems} />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Btn text={event ? "Save" : "Add to timeline"} tone="primary" disabled={busy} onPress={() => void save()} />
+        <Btn text="Cancel" onPress={() => back(event?.id ?? null)} />
+      </View>
+    </View>
+  );
+}
+
+/** Linked people, places and orgs, and a search box to add more: pick a match, or "Create new" adds one that isn't there yet. */
+function LinkPicker({ links, setLinks, all, loadError }: { links: DraftLink[]; setLinks: (f: (l: DraftLink[]) => DraftLink[]) => void; all: import("../core/shared").EntitySummary[]; loadError: string | null }) {
+  const t = useTheme();
+  const [kind, setKind] = useState("place");
+  const [typed, setTyped] = useState("");
+  const [active, setActive] = useState(0);
+  const shown = suggest(all, typed, links);
+  const push = (l: DraftLink) => { setLinks((ls) => (hasLink(ls, l) ? ls : [...ls, l])); setTyped(""); setActive(0); };
+  const choose = (x: Suggestion) => push("ent" in x ? { entity_id: x.ent.id, role: x.ent.kind, name: x.ent.name } : { entity_id: null, role: kind, name: x.create });
+  const add = () => { if (typed.trim()) push(linkFor(all, typed.trim(), kind)); };
+  const key = (e: { nativeEvent: { key: string }; preventDefault?: () => void }) => {
+    const k = e.nativeEvent.key;
+    if (!shown.length) return;
+    if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault?.(); setActive((a) => (a + (k === "ArrowDown" ? 1 : shown.length - 1)) % shown.length); }
+    else if (k === "Escape") setTyped("");
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <Text role="heading" aria-level={3} style={{ color: t.ink2, fontSize: size.small, fontWeight: "600" }}>People, places, orgs</Text>
+      <View role="list" aria-label="Linked" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {links.length ? links.map((l, i) => (
+          <View role="listitem" key={`${l.role}:${l.entity_id ?? l.name}`} style={{ flexDirection: "row", gap: 6, alignItems: "center", borderWidth: 1, borderColor: t.grid, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 2 }}>
+            <Text style={{ color: t.muted, fontSize: size.small }}>{l.role}</Text>
+            <Text style={{ color: t.ink }}>{l.name}</Text>
+            {l.entity_id ? null : <Text style={{ color: t.accent, fontSize: size.small }}>new</Text>}
+            <Pressable role="button" aria-label={`Remove ${l.name}`} onPress={() => setLinks((ls) => ls.filter((_, j) => j !== i))} hitSlop={6}><Text style={{ color: t.muted }}>×</Text></Pressable>
+          </View>
+        )) : <Meta>None yet.</Meta>}
+      </View>
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Choice label="Kind of new entry" value={kind} options={KINDS} onChange={setKind} />
+        <Input label="Search people, places, orgs" placeholder="Search people, places, orgs" value={typed} onChangeText={(v) => { setTyped(v); setActive(0); }}
+          onKeyPress={key as never} onSubmitEditing={() => (shown.length ? choose(shown[Math.min(active, shown.length - 1)]) : add())} style={{ flex: 1, minWidth: 180 }}
+          role="combobox" aria-expanded={shown.length > 0} />
+        <Btn text="Add" onPress={add} />
+      </View>
+      {shown.length ? (
+        <View role="menu" aria-label="Matches" style={{ borderWidth: 1, borderColor: t.grid, borderRadius: radius }}>
+          {shown.map((x, i) => (
+            <Pressable key={"ent" in x ? x.ent.id : "create"} role="menuitem" aria-selected={i === active} onPress={() => choose(x)}
+              style={{ paddingHorizontal: 10, paddingVertical: 6, backgroundColor: i === active ? t.surface : "transparent" }}>
+              {"ent" in x
+                ? <Text style={{ color: t.ink }}><Text style={{ color: t.muted, fontSize: size.small }}>{x.ent.kind}  </Text>{x.ent.name}{x.ent.subkind ? <Text style={{ color: t.muted, fontSize: size.small }}>  {x.ent.subkind}</Text> : null}</Text>
+                : <Text style={{ color: t.accent }}>Create new {kind} “{x.create}”</Text>}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {loadError ? <Meta>Couldn't load people and places: {loadError}</Meta> : <Meta>Pick from the list so it links to the right one. "Create new" adds one that isn't there yet.</Meta>}
+    </View>
+  );
+}
