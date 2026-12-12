@@ -15,6 +15,8 @@ npm ci
 npm run web        # dev server (point it at a memrd with a proxy, or use the e2e stub)
 npm run build      # type-check, then export the web app to dist/ (paths under /; MEMR_BASE_URL sets another base)
 npm run test:e2e   # the built app against a stub /api, in headless Chrome
+../db/test.sh        # the Rust tests, then e2e/memrd.test.mjs: the built app (dist) against a real memrd and a throwaway database;
+                     # e2e/scenarios.mjs holds the browser scenarios memr.io's service runs too
 ```
 
 Node 24. `metro.config.js` lets Metro read `../ui/src` and its `./x.js` imports of `.ts` files.
