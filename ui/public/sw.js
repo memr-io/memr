@@ -1,7 +1,7 @@
 // memr's service worker: just enough to make the app installable and to show a page when there is no network.
 // It answers page navigations only, network first, and falls back to offline.html when the network fails. It caches nothing
 // fetched at run time: no API answer (they are private and change), and no app build (so nobody is stuck on an old one).
-const CACHE = "memr-offline-v1";
+const CACHE = "memr-offline-v2";
 const OFFLINE = ["offline.html", "offline.css", "icon-192.png"];
 
 self.addEventListener("install", (event) => {
@@ -28,7 +28,10 @@ self.addEventListener("fetch", (event) => {
     try {
       return (await event.preloadResponse) ?? (await fetch(req));
     } catch {
-      return (await caches.match(new URL("offline.html", self.registration.scope).href)) ?? Response.error();
+      const page = await caches.match(new URL("offline.html", self.registration.scope).href);
+      // A fresh copy: a host may have redirected offline.html (Cloudflare sends it to /offline), and a browser refuses to
+      // answer a navigation with a response that says it was redirected.
+      return page ? new Response(await page.blob(), { status: 200, headers: page.headers }) : Response.error();
     }
   })());
 });
