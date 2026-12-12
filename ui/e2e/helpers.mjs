@@ -28,10 +28,13 @@ export function chromePath() {
 export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".map": "application/json", ".webmanifest": "application/manifest+json" };
 
 /** Build the app (from `entry`, default src/main.ts) and serve it. Returns { url, browser, close }. */
-export async function startHarness({ entry } = {}) {
+export async function startHarness({ entry, prettyUrls = false } = {}) {
   const dir = await buildHarness(mkdtempSync(join(tmpdir(), "memr-e2e-")), { entry });
   const server = http.createServer((req, res) => {
-    const path = decodeURIComponent(req.url.split("?")[0]);
+    let path = decodeURIComponent(req.url.split("?")[0]);
+    // prettyUrls: answer like Cloudflare's static assets, which redirect /x.html to /x and serve /x from x.html.
+    if (prettyUrls && path.endsWith(".html") && path !== "/index.html") { res.writeHead(307, { location: path.slice(0, -5) }); res.end(); return; }
+    if (prettyUrls && path !== "/" && !extname(path)) path += ".html";
     try {
       const file = join(dir, path === "/" ? "index.html" : path);
       if (!file.startsWith(dir)) throw new Error("outside");

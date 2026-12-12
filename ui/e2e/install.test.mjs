@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { startHarness } from "./helpers.mjs";
 
 let h;
-before(async () => { h = await startHarness(); });
+// prettyUrls: offline.html is redirected, as memr.io's host does; the worker must still answer with it.
+before(async () => { h = await startHarness({ prettyUrls: true }); });
 after(async () => { await h?.close(); });
 
 test("the manifest parses and the offline page answers navigations without a network", async () => {
@@ -21,7 +22,7 @@ test("the manifest parses and the offline page answers navigations without a net
     // The worker registers after load and claims the page.
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
     const cached = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => new URL(r.url).pathname)))).flat().sort());
-    assert.deepEqual(cached, ["/icon-192.png", "/offline.css", "/offline.html"]);
+    assert.deepEqual(cached, ["/icon-192.png", "/offline.css", "/offline.html"]); // keyed by the URL asked for
 
     await ctx.setOffline(true);
     await page.reload();
