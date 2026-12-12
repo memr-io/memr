@@ -11,6 +11,8 @@ export interface Capabilities {
   mode: "selfhost" | "cloud" | (string & {});
   /** This build's version, shown in the header and under Settings > About (self-hosted). */
   version?: string | null;
+  /** A browser signs in here (self-hosted with a password): Settings > About offers Sign out. */
+  sign_in?: boolean;
   /** The install's own name, shown as the app's title (self-hosted; null or absent: "memr"). Set under Settings > About. */
   name?: string | null;
   /** Entries can have a picture (the client implements `pictureUrl`, `setPicture` and `removePicture`). */
