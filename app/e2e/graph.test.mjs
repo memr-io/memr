@@ -10,7 +10,7 @@ after(async () => { await h?.close(); });
 const ticks = (page) => page.$$eval("svg text", (els) => els.map((e) => e.textContent).filter((t) => /^\d{4}$/.test(t)));
 
 test("the graph fits the life, with cards for the milestones, and a card opens its event", async () => {
-  const page = await h.open("/next/timeline/graph");
+  const page = await h.open("/timeline/graph");
   const born = page.getByRole("button", { name: /^Born, / });
   await born.waitFor({ timeout: 15_000 });
   assert.ok(await page.getByRole("button", { name: /^First job, / }).isVisible());
@@ -18,13 +18,13 @@ test("the graph fits the life, with cards for the milestones, and a card opens i
   assert.ok(years.includes("1990") && years.includes("2020"), `fits the life: ${years}`);
   await page.getByText("today").waitFor();
   await page.getByRole("button", { name: /^First job, / }).click();
-  await page.waitForURL(/\/next\/event\/ev(%3A|:)first-job$/);
+  await page.waitForURL(/\/event\/ev(%3A|:)first-job$/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
 test("zoom and drag move the window, and Fit brings the whole life back", async () => {
-  const page = await h.open("/next/timeline/graph");
+  const page = await h.open("/timeline/graph");
   await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
   const before = await ticks(page);
   await page.getByRole("button", { name: "Zoom in" }).click();
@@ -46,7 +46,7 @@ test("zoom and drag move the window, and Fit brings the whole life back", async 
 });
 
 test("the wheel zooms on the web, and a phone gets the graph too", async () => {
-  const page = await h.open("/next/timeline/graph");
+  const page = await h.open("/timeline/graph");
   await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
   const before = await ticks(page);
   const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
@@ -55,7 +55,7 @@ test("the wheel zooms on the web, and a phone gets the graph too", async () => {
   await page.waitForTimeout(200);
   assert.notDeepEqual(await ticks(page), before);
   await page.close();
-  const phone = await h.open("/next/timeline/graph", { viewport: PHONE });
+  const phone = await h.open("/timeline/graph", { viewport: PHONE });
   await phone.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
   assert.deepEqual(phone.errors, []);
   await phone.close();

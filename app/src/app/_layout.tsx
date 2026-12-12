@@ -5,7 +5,10 @@ import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { startHost } from "../core/host";
 import { useLiveUpdates } from "../core/live";
+import { installable } from "../core/pwa";
 import { Shell } from "../ui/Shell";
+
+installable();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
 

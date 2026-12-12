@@ -79,8 +79,8 @@ async fn a_sign_in_that_cannot_be_checked_answers_503_everywhere() {
         ("GET", "/api/connect", ""),
         ("PUT", "/api/install/name", "{}"),
         ("GET", "/", ""),
-        ("GET", "/next/", ""),
-        ("GET", "/next/tasks", ""),
+        ("GET", "/todos", ""),
+        ("GET", "/pages/project:x", ""),
     ] {
         let req = Request::builder()
             .method(method)

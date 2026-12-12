@@ -1028,11 +1028,9 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
         .unwrap();
     let dir = std::env::temp_dir().join(format!("memr-viewer-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("index.html"), "<h1>the viewer</h1>").unwrap();
-    std::fs::write(dir.join("app.js"), "console.log(1)").unwrap();
-    std::fs::create_dir_all(dir.join("next/_expo")).unwrap();
-    std::fs::write(dir.join("next/index.html"), "<h1>the new app</h1>").unwrap();
-    std::fs::write(dir.join("next/_expo/entry.js"), "console.log(2)").unwrap();
+    std::fs::write(dir.join("index.html"), "<h1>the app</h1>").unwrap();
+    std::fs::create_dir_all(dir.join("_expo")).unwrap();
+    std::fs::write(dir.join("_expo/entry.js"), "console.log(1)").unwrap();
     let app = memr_server::router_with(
         Db::new(app_url),
         Services {
@@ -1083,25 +1081,37 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
         call("GET", "/login", None, None).await.status(),
         StatusCode::OK
     );
-    assert_eq!(
-        text(call("GET", "/app.js", None, None).await).await,
-        "console.log(1)"
-    );
-    // the new app (/next/) works the same way: its page and screens need a session, its files do not
-    for path in ["/next/", "/next/tasks", "/next/index.html"] {
+    // the app's screens need a session too; its files do not
+    for path in ["/todos", "/pages/project:x", "/index.html"] {
         let r = call("GET", path, None, None).await;
         assert_eq!(r.status(), StatusCode::SEE_OTHER, "{path}");
     }
     assert_eq!(
-        text(call("GET", "/next/_expo/entry.js", None, None).await).await,
-        "console.log(2)"
+        text(call("GET", "/_expo/entry.js", None, None).await).await,
+        "console.log(1)"
     );
     assert_eq!(
-        call("GET", "/next/_expo/missing.js", None, None)
-            .await
-            .status(),
+        call("GET", "/_expo/missing.js", None, None).await.status(),
         StatusCode::NOT_FOUND
     );
+    // an unknown API path is not a screen
+    assert_eq!(
+        call("GET", "/api/no-such-thing", None, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // bookmarks from when the app was at /next/ go to the same address at /
+    for (from, to) in [
+        ("/next", "/"),
+        ("/next/", "/"),
+        ("/next/timeline?view=graph", "/timeline?view=graph"),
+    ] {
+        let r = call("GET", from, None, None).await;
+        assert_eq!(
+            (r.status(), r.headers()["location"].to_str().unwrap()),
+            (StatusCode::PERMANENT_REDIRECT, to),
+            "{from}"
+        );
+    }
     assert_eq!(
         call("GET", "/api/manifest", None, None).await.status(),
         StatusCode::UNAUTHORIZED
@@ -1122,14 +1132,10 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
     assert!(!set.contains(TOKEN));
     let cookie = set.split(';').next().unwrap().to_string();
 
-    assert_eq!(
-        text(call("GET", "/", Some(&cookie), None).await).await,
-        "<h1>the viewer</h1>"
-    );
-    for path in ["/next/", "/next/notes/project:x", "/next/index.html"] {
+    for path in ["/", "/todos", "/pages/project:x", "/index.html"] {
         assert_eq!(
             text(call("GET", path, Some(&cookie), None).await).await,
-            "<h1>the new app</h1>",
+            "<h1>the app</h1>",
             "{path}"
         );
     }

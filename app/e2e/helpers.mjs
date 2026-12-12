@@ -1,4 +1,4 @@
-// Serve a built web app (dist/ or dist-mock/) at /next/ as memrd does, plus an optional stub /api, and drive it in headless Chrome.
+// Serve a built web app (dist/ or dist-mock/) at / as memrd does, plus an optional stub /api, and drive it in headless Chrome.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -18,7 +18,7 @@ export function chromePath() {
   throw new Error("No Chrome found: set CHROME_PATH");
 }
 
-/** Serve `dir` (relative to app/) at /next/, answering /api/<name> from `api`. Returns { base, browser, open, close }. */
+/** Serve `dir` (relative to app/) at /, answering /api/<name> from `api`. Returns { base, browser, open, close }. */
 export async function start(dir, api = {}) {
   const DIST = new URL(`../${dir}/`, import.meta.url).pathname;
   if (!existsSync(join(DIST, "index.html"))) throw new Error(`no ${dir}/index.html: run the build first`);
@@ -29,8 +29,7 @@ export async function start(dir, api = {}) {
       res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
       return res.end(JSON.stringify(body ?? { error: "not found" }));
     }
-    if (!path.startsWith("/next/") && path !== "/next") { res.statusCode = 404; return res.end(); }
-    let file = normalize(join(DIST, path.slice("/next".length)));
+    let file = normalize(join(DIST, path));
     if (!file.startsWith(DIST)) { res.statusCode = 404; return res.end(); }
     if (!existsSync(file) || !extname(file)) file = join(DIST, "index.html");
     res.setHeader("content-type", TYPES[extname(file)] ?? "application/octet-stream");

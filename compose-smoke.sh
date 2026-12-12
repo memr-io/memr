@@ -39,10 +39,12 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/jso
 [ "$code" = 400 ] && echo "ok  a wrong setup code is refused" || { echo "FAILED: expected 400, got $code"; exit 1; }
 JAR=$(mktemp); trap 'rm -f "$JAR"; down "${1:-}"' EXIT
 want setup          "$(curl -sS -c "$JAR" -H 'Content-Type: application/json' -d "{\"code\":\"$SETUP\",\"password\":\"$PW\"}" "$URL/setup")" "\"token\":\"$TOKEN\""
-want viewer-page    "$(curl -sS -b "$JAR" "$URL/")" '<script'
-want next-page      "$(curl -sS -b "$JAR" "$URL/next/todos")" '/next/_expo/static/js/web/entry-'
-js=$(curl -sS "$URL/app.js")
-want viewer-js      "${js:0:200}" '.'
+want app-page       "$(curl -sS -b "$JAR" "$URL/")" '/_expo/static/js/web/entry-'
+want app-screen     "$(curl -sS -b "$JAR" "$URL/todos")" '/_expo/static/js/web/entry-'
+entry=$(curl -sS -b "$JAR" "$URL/" | grep -o '/_expo/static/js/web/entry-[^"]*' | head -1)
+js=$(curl -sS "$URL$entry")
+want app-js         "${js:0:200}" '.'
+want manifest       "$(curl -sS "$URL/manifest.webmanifest")" '"name": "memr"'
 want connect-page   "$(curl -sS -b "$JAR" "$URL/api/connect")" "\"token\":\"$TOKEN\""
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "$URL/api/connect")" = 401 ] && echo "ok  the token is shown only when signed in" || { echo "FAILED: /api/connect without a session"; exit 1; }
 want api-via-cookie "$(curl -sS -b "$JAR" "$URL/api/manifest")" '"counts"'
