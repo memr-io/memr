@@ -1,0 +1,383 @@
+// The timeline graph as a scene: where the trunk, branches, dots, labels, cards and axis go for a window of time and a size.
+// Pure (no drawing), so it is tested on its own and drawn by ui/LifeGraph.tsx with react-native-svg. It follows ui/src/graph.ts
+// (the current app's DOM graph, which goes at cutover) and uses its line layout, ui/src/graph-layout.ts, as it is.
+//
+// A trunk runs from birth to today. Single events are dots on it, with a card below for the most important ones that fit.
+// Anything with a span forks off the trunk above it and merges back when it ends; back-to-back spans on one line stay one branch.
+// Dates known only to the month or year bend across that window, and such a point is a ring.
+// Straight from the DOM-free modules (not through ./shared, whose api.ts node's test runner can't strip), as core/markdown.ts does.
+import { bounds } from "../../../ui/src/dates.js";
+import { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../../../ui/src/graph-layout.js";
+import { plain } from "../../../ui/src/plain.js";
+import type { EventSummary } from "./shared";
+
+export const DAY = 86_400_000;
+export const YEAR = 365.25 * DAY;
+export const MIN_SPAN = 60 * DAY;
+export const MAX_SPAN = 150 * YEAR;
+const CHAIN_GAP = 62 * DAY;
+export const AXIS_H = 30;
+const TRACK_GAP = 24;
+const MIN_TRACK_GAP = 12;
+const CARD_W = 184;
+const CARD_H = 102;
+const CARD_ROWS = 2;
+const MILESTONE = 7;
+const ANY_CARD_SPAN = 12 * YEAR;
+const MIN_BRANCH_PX = 16;
+const LANE_PRIORITY: Record<string, number> = { life: 0, relationship: 1, career: 2, education: 3, home: 4, band: 5, travel: 6, other: 7 };
+const MINOR_LANES = new Set(["home", "band", "travel"]);
+export const VARIANTS = 5;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const ms = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
+export const startOf = (iso: string) => ms(bounds(iso)[0]);
+const endOf = (iso: string) => ms(bounds(iso)[1]) + DAY;
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Text width in pixels (a canvas on the web, an estimate elsewhere). */
+export type Measure = (text: string, size: number, weight: number) => number;
+/** About right for a system sans-serif when nothing better is at hand. */
+export const estimate: Measure = (text, size, weight) => text.length * size * (weight >= 600 ? 0.58 : 0.54);
+
+export interface SceneInput {
+  events: EventSummary[];
+  birth: number;
+  w0: number;
+  w1: number;
+  W: number;
+  H: number;
+  now: number;
+  /** Lane order, nearest the trunk first (the namespace's shown lanes). */
+  laneOrder: string[];
+  measure: Measure;
+}
+
+export interface SceneBranch {
+  e: EventSummary;
+  variant: number;
+  ongoing: boolean;
+  planned: boolean;
+  curves: string[];
+  /** The solid body and, for an event in pieces, the dotted stretches between them. */
+  body: string;
+  gaps: string;
+  hit: string;
+  joint: { x: number; y: number } | null;
+  label: { x: number; y: number; tag: string; text: string; small: boolean; weight: number } | null;
+}
+export interface SceneDot { e: EventSummary; cx: number; y: number; r: number; fuzzy: boolean; prominent: boolean; planned: boolean; band: { x: number; w: number } | null }
+export interface SceneCard { e: EventSummary; left: number; top: number; leader: { x: number; y1: number; y2: number }; date: string }
+export interface SceneTick { x: number; label: string; major: boolean }
+
+export interface Scene {
+  trunkY: number;
+  trunk: { x0: number; x1: number; root: number };
+  nowX: number | null;
+  /** Where today's fade starts: an ongoing line fades out from here to today. */
+  fadeFrom: number;
+  ticks: SceneTick[];
+  branches: SceneBranch[];
+  dots: SceneDot[];
+  cards: SceneCard[];
+  card: { w: number; h: number };
+}
+
+interface Branch {
+  e: EventSummary;
+  lo: number; loHi: number; hiLo: number; hi: number;
+  ongoing: boolean;
+  track: number;
+  chainIn: boolean;
+  prev: Branch | null;
+  next: Branch | null;
+  line: Line;
+  placed: Placed<LaneSpan & { e: EventSummary }>;
+}
+interface Dot { e: EventSummary; lo: number; hi: number; fuzzy: boolean; branch: Branch | null; viaOrg?: boolean }
+
+/** Keep a window between two months and 150 years wide, and near the life. */
+export function clampWindow(a: number, b: number, birth: number, now: number): [number, number] {
+  const span = clamp(b - a, MIN_SPAN, MAX_SPAN);
+  const mid = clamp((a + b) / 2, birth - 10 * YEAR, now + 10 * YEAR);
+  return [mid - span / 2, mid + span / 2];
+}
+
+/** The least important event worth loading at a zoom: everything within about three years, importance 5 and up across a life. */
+export function minImportanceForSpan(spanMs: number): number {
+  const t = Math.log(Math.max(spanMs / YEAR, 3) / 3) / Math.log(40 / 3);
+  return Math.round(1 + 4 * Math.min(1, t));
+}
+
+/** A card's date: "4 Jul 2019", "Mar 2014 – Jun", "2001 – now". */
+export function shortDate(e: EventSummary): string {
+  const s = e.start!;
+  const fmt = (d: string) => {
+    const [y, m, day] = d.split("-");
+    if (!m) return y;
+    return day ? `${Number(day)} ${MONTHS[Number(m) - 1]} ${y}` : `${MONTHS[Number(m) - 1]} ${y}`;
+  };
+  if (e.end) return e.end.slice(0, 4) === s.slice(0, 4) && e.end.length > 4 ? `${fmt(s)} – ${fmt(e.end).replace(/ \d{4}$/, "")}` : `${fmt(s)} – ${fmt(e.end)}`;
+  return e.ongoing ? `${fmt(s)} – now` : fmt(s);
+}
+
+/** Year ticks across the window, about 64 pixels apart at least, or month ticks once a year is wide. */
+export function axisTicks(w0: number, w1: number, W: number, x: (t: number) => number): SceneTick[] {
+  const pxPerYear = (W / (w1 - w0)) * YEAR;
+  const out: SceneTick[] = [];
+  const first = new Date(w0), last = new Date(w1);
+  // A year wider than 600px has room for months (the current app's graph shows years only, however far in).
+  const yearStep = pxPerYear >= 600 ? undefined : [1, 2, 5, 10, 20, 50].find((s) => s * pxPerYear >= 64);
+  if (yearStep) {
+    for (let y = Math.floor(first.getFullYear() / yearStep) * yearStep; y <= last.getFullYear(); y += yearStep) {
+      out.push({ x: r1(x(new Date(y, 0, 1).getTime())), label: String(y), major: y % (yearStep * 5) === 0 || yearStep >= 10 });
+    }
+  } else {
+    const step = [1, 2, 3, 6].find((s) => (s * pxPerYear) / 12 >= 52) ?? 1;
+    for (let d = new Date(first.getFullYear(), Math.floor(first.getMonth() / step) * step, 1); d <= last; d = new Date(d.getFullYear(), d.getMonth() + step, 1)) {
+      const jan = d.getMonth() === 0;
+      out.push({ x: r1(x(d.getTime())), label: jan ? String(d.getFullYear()) : MONTHS[d.getMonth()], major: jan });
+    }
+  }
+  return out;
+}
+
+/** The text, cut with an ellipsis to fit, or "" if not even a few letters fit. */
+function fit(measure: Measure, text: string, max: number, size: number, weight: number): string {
+  if (measure(text, size, weight) <= max) return text;
+  let lo = 0, hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measure(`${text.slice(0, mid).trimEnd()}…`, size, weight) <= max) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo >= 4 ? `${text.slice(0, lo).trimEnd()}…` : "";
+}
+
+export function buildScene(o: SceneInput): Scene {
+  const { W, H, now, w0, w1, birth, measure } = o;
+  const events = o.events.filter((e) => e.start);
+  const span = w1 - w0;
+  const x = (t: number) => ((t - w0) / span) * W;
+  const xNow = x(now);
+  const planned = (e: EventSummary) => !!e.start && startOf(e.start) > now;
+
+  const dots: Dot[] = [];
+  const spans = events.filter((e) => e.end || e.ongoing).map((e) => {
+    const lo = Math.max(startOf(e.start!), birth), loHi = Math.max(endOf(e.start!), lo);
+    const hi = e.end ? endOf(e.end) : now, hiLo = e.end ? startOf(e.end) : now;
+    return { e, id: e.id, lane: e.lane, org: e.org?.id ?? null, orgName: e.org?.name ?? null, importance: e.importance, lo, loHi, hiLo: Math.max(hiLo, lo), hi: Math.max(hi, loHi), ongoing: !e.end };
+  });
+  const spanIds = new Set(spans.map((s) => s.e.id));
+  const childSpans = spans.filter((s) => s.e.parent_id && spanIds.has(s.e.parent_id));
+  const rank = (l: string) => { const i = o.laneOrder.indexOf(l); return i < 0 ? 99 : i; };
+  const splitLane = (l: string) => !MINOR_LANES.has(l) || span < ANY_CARD_SPAN;
+  const layout = layoutLines(spans.filter((s) => !childSpans.includes(s)), {
+    x, split: splitLane, laneRank: rank, chainGap: CHAIN_GAP, minPx: Math.max(MIN_BRANCH_PX, W * 0.03),
+    visible: (a, b) => b >= w0 - span * 0.05 && a <= w1 + span * 0.05,
+  });
+  const branches: Branch[] = layout.placed.map((p) => ({
+    e: p.span.e, lo: p.span.lo, loHi: p.span.loHi, hiLo: p.span.hiLo, hi: p.span.hi, ongoing: p.span.ongoing,
+    track: p.track, chainIn: p.chainIn, prev: null, next: null, line: p.line, placed: p,
+  }));
+  const ofPlaced = new Map(branches.map((b) => [b.placed, b]));
+  for (const b of branches) { b.prev = b.placed.prev ? ofPlaced.get(b.placed.prev) ?? null : null; b.next = b.placed.next ? ofPlaced.get(b.placed.next) ?? null : null; }
+  const onLine = (s: { lane: string; org: string | null }, t: number): Branch | null => {
+    if (!s.org) return null;
+    const p = branchAt(layout.placed, lineKey(s.lane, s.org, splitLane(s.lane)), t);
+    return p ? ofPlaced.get(p) ?? null : null;
+  };
+  for (const s of layout.dots) dots.push({ e: s.e, lo: s.lo, hi: s.hi, fuzzy: false, branch: onLine(s, s.lo), viaOrg: true });
+  const byId = new Map(branches.map((b) => [b.e.id, b]));
+  for (const s of childSpans) {
+    const parent = byId.get(s.e.parent_id!) ?? null;
+    dots.push({ e: s.e, lo: s.lo, hi: s.hi, fuzzy: s.e.start_precision !== "day", branch: parent && s.lo >= parent.lo && s.lo <= parent.hi ? parent : null });
+  }
+  for (const e of events) {
+    if (e.end || e.ongoing) continue;
+    const [lo, hiIso] = bounds(e.start!);
+    const t0 = ms(lo), t1 = ms(hiIso) + DAY;
+    const parent = e.parent_id ? byId.get(e.parent_id) ?? null : null;
+    const own = parent && t0 >= parent.lo && t0 <= parent.hi ? parent : onLine({ lane: e.lane, org: e.org?.id ?? null }, t0);
+    dots.push({ e, lo: t0, hi: t1, fuzzy: e.start_precision !== "day", branch: own, viaOrg: !!own && own !== parent });
+  }
+
+  // Which dots get a card, and in how many rows.
+  const narrow = W < 560;
+  const cw = narrow ? 150 : CARD_W;
+  const described = events.some((e) => e.summary && !e.end && !e.ongoing);
+  const ch = described ? (narrow ? 92 : CARD_H) : 72;
+  const rowH = ch + 14;
+  const maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
+  const callouts: { d: Dot; cx: number; r: number; a: number }[] = [];
+  const rows: { a: number; b: number; cx: number }[][] = Array.from({ length: maxRows }, () => []);
+  const priority = (d: Dot) => -d.e.importance * 10 + (LANE_PRIORITY[d.e.lane] ?? 9);
+  const anyCard = span < ANY_CARD_SPAN;
+  const sorted = [...dots].filter((d) => (!d.branch || d.viaOrg) && (anyCard || d.e.importance >= MILESTONE)).sort((p, q) => priority(p) - priority(q) || p.lo - q.lo);
+  for (const d of sorted) {
+    const cx = x((d.lo + d.hi) / 2);
+    if (cx < 0 || cx > W) continue;
+    const offsets = [cw / 2, 16, cw - 16, 8, cw - 8];
+    place: for (let r = 0; r < maxRows; r++) {
+      if (rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))) break;
+      for (const off of offsets) {
+        const a = clamp(cx - off, 4, W - cw - 4), bnd = a + cw;
+        if (cx < a + 3 || cx > bnd - 3) continue;
+        const clash = rows[r].some((c) => a < c.b + 8 && bnd > c.a - 8) || rows.slice(r + 1).some((row) => row.some((c) => c.cx > a - 3 && c.cx < bnd + 3));
+        if (clash) continue;
+        rows[r].push({ a, b: bnd, cx });
+        callouts.push({ d, cx, r, a });
+        break place;
+      }
+    }
+  }
+  const usedRows = callouts.reduce((m, c) => Math.max(m, c.r + 1), 0);
+
+  // Vertical layout: branches above the trunk, cards below it.
+  const nTracks = layout.tracks;
+  const below = usedRows ? 28 + usedRows * rowH : 26;
+  let gap = TRACK_GAP;
+  if (nTracks) gap = clamp((H - below - AXIS_H - 40) / nTracks, MIN_TRACK_GAP, 36);
+  let trunkY = Math.min(AXIS_H + 30 + nTracks * gap, H - below);
+  trunkY = Math.max(trunkY, AXIS_H + 60);
+  if (nTracks) gap = Math.max(MIN_TRACK_GAP, Math.min(gap, (trunkY - AXIS_H - 22) / nTracks));
+  const trackY = (k: number) => trunkY - (k + 1) * gap;
+
+  const shape = (b: Branch, xs: number, xe: number) => {
+    const width = xe - xs;
+    const bend = Math.min(18, gap * 0.9);
+    const forkW = b.chainIn ? 0 : Math.min(Math.max(bend, x(b.loHi) - xs), width * 0.45);
+    const mergeW = b.ongoing || b.next ? 0 : Math.min(Math.max(bend, xe - x(b.hiLo)), width * 0.45);
+    return { width, forkW, mergeW, bodyStart: xs + forkW, bodyEnd: b.ongoing ? xNow : xe - mergeW };
+  };
+  const gapsPx = (e: EventSummary, from: number, to: number): [number, number][] => {
+    const sp = e.spans;
+    if (!sp || sp.length < 2) return [];
+    const out: [number, number][] = [];
+    for (let i = 0; i + 1 < sp.length; i++) {
+      const a = sp[i].end;
+      if (!a) continue;
+      const lo = Math.max(x(endOf(a)), from), hi = Math.min(x(startOf(sp[i + 1].start)), to);
+      if (hi > lo) out.push([lo, hi]);
+    }
+    return out;
+  };
+
+  // A label may run past its branch's end, up to the next branch on the same track.
+  const room = new Map<Branch, number>();
+  const perTrack = new Map<number, Branch[]>();
+  for (const b of branches) perTrack.set(b.track, [...(perTrack.get(b.track) ?? []), b]);
+  for (const list of perTrack.values()) {
+    list.sort((p, q) => p.lo - q.lo);
+    list.forEach((b, i) => room.set(b, i + 1 < list.length ? x(list[i + 1].lo) - 10 : b.ongoing ? xNow - 24 : W - 4));
+  }
+  const curves = branches.map((b) => {
+    const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
+    const sh = shape(b, xs, xe);
+    const iv: [number, number][] = [];
+    if (!b.chainIn) iv.push([xs, sh.bodyStart]);
+    if (sh.mergeW) iv.push([sh.bodyEnd, xe]);
+    return { b, iv };
+  });
+  const tagged = new Set<Branch>();
+  const seenLine = new Set<Line>();
+  for (const b of [...branches].sort((p, q) => p.lo - q.lo)) {
+    const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
+    if (!b.line.name || seenLine.has(b.line) || xe < 0 || xs > W) continue;
+    seenLine.add(b.line);
+    tagged.add(b);
+  }
+
+  const out: SceneBranch[] = [];
+  for (const b of [...branches].sort((p, q) => q.track - p.track)) {
+    const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
+    if (!((b.ongoing ? xNow : xe) >= -40 && xs <= W + 40)) continue;
+    const y = trackY(b.track);
+    const { width, forkW, mergeW, bodyEnd } = shape(b, xs, xe);
+    const bodyStart = xs + forkW;
+    const curveList: string[] = [];
+    if (!b.chainIn) { const m = xs + forkW / 2; curveList.push(`M${r1(xs)} ${r1(trunkY)}C${r1(m)} ${r1(trunkY)} ${r1(m)} ${r1(y)} ${r1(bodyStart)} ${r1(y)}`); }
+    const gaps = gapsPx(b.e, bodyStart, bodyEnd);
+    const solid: string[] = [];
+    let at = bodyStart;
+    for (const [ga, gb] of gaps) { if (ga > at) solid.push(`M${r1(at)} ${r1(y)}H${r1(ga)}`); at = gb; }
+    if (bodyEnd > at || !solid.length) solid.push(`M${r1(at)} ${r1(y)}H${r1(Math.max(at, bodyEnd))}`);
+    if (mergeW) { const m = xe - mergeW / 2; curveList.push(`M${r1(bodyEnd)} ${r1(y)}C${r1(m)} ${r1(y)} ${r1(m)} ${r1(trunkY)} ${r1(xe)} ${r1(trunkY)}`); }
+    const hit = `M${r1(xs)} ${r1(b.chainIn ? y : trunkY)}${b.chainIn ? "" : `L${r1(bodyStart)} ${r1(y)}`}H${r1(bodyEnd)}${mergeW ? `L${r1(xe)} ${r1(trunkY)}` : ""}`;
+    const joint = b.prev && width >= 36 && xs - x(b.prev.lo) >= 36 ? { x: r1(xs), y: r1(y) } : null;
+
+    // The label runs along the branch, clear of the fork and merge curves of branches above it.
+    let label: SceneBranch["label"] = null;
+    if (gap >= 11) {
+      const crossed = curves.filter((c) => c.b.track > b.track).flatMap((c) => c.iv);
+      const small = gap < 16;
+      const size = small ? 10 : 12, weight = b.e.importance >= 8 ? 600 : 450;
+      const lx0 = Math.max(bodyStart + (b.chainIn ? 7 : 4), 6);
+      let rx = Math.min(room.get(b)!, b.ongoing ? xNow - 24 : Infinity);
+      const tag = b.line.name && tagged.has(b) ? `${b.line.name} · ` : "";
+      const full = plain(b.e.title);
+      const want = Math.min(measure(tag + full, size, weight), 110);
+      const runs: [number, number][] = [];
+      let from = lx0;
+      for (const [a, z] of [...crossed, [rx + 1, rx + 1] as [number, number]].sort((p, q) => p[0] - q[0])) {
+        if (z < from) continue;
+        const to = Math.min(a - 3, rx);
+        if (to > from && from < bodyEnd - 12) runs.push([from, to]);
+        from = Math.max(from, z + 3);
+        if (from > rx) break;
+      }
+      const best = runs.find(([f, t]) => t - f >= want) ?? runs.reduce<[number, number]>((m, g) => (g[1] - g[0] > m[1] - m[0] ? g : m), [lx0, lx0]);
+      const clear = best[1] - best[0] >= Math.min(want, 70);
+      const run: [number, number] = clear || narrow ? best : [lx0, rx];
+      const stub = clear || narrow ? 8 : 16;
+      let lx: number;
+      [lx, rx] = run;
+      const text = rx > lx ? fit(measure, tag + full, rx - lx, size, weight) : "";
+      const ty = r1(y - (small ? 3 : 5));
+      if (text && (text === tag + full || text.length >= stub)) {
+        const cut = Math.min(tag.length, text.length);
+        label = { x: r1(lx), y: ty, tag: text.slice(0, cut), text: text.slice(cut), small, weight };
+      } else if (tag && rx > lx) {
+        const name = fit(measure, b.line.name!, rx - lx, 10.5, 700);
+        if (name) label = { x: r1(lx), y: ty, tag: name, text: "", small, weight: 700 };
+      }
+    }
+    out.push({
+      e: b.e, variant: b.line.variant % VARIANTS, ongoing: b.ongoing, planned: planned(b.e), curves: curveList, body: solid.join(""),
+      gaps: gaps.map(([ga, gb]) => `M${r1(ga)} ${r1(y)}H${r1(gb)}`).join(""), hit, joint, label,
+    });
+  }
+
+  const labeled = new Set(callouts.map((c) => c.d));
+  const sceneCards: SceneCard[] = callouts.map((c) => {
+    const top = trunkY + 20 + c.r * rowH;
+    return { e: c.d.e, left: Math.round(c.a), top: Math.round(top), date: shortDate(c.d.e), leader: { x: r1(c.cx), y1: r1(c.d.branch ? trackY(c.d.branch.track) + 7 : trunkY + 7), y2: top } };
+  });
+  const sceneDots: SceneDot[] = [];
+  for (const d of [...dots].sort((p, q) => Number(labeled.has(p)) - Number(labeled.has(q)))) {
+    const y = d.branch ? trackY(d.branch.track) : trunkY;
+    const cx = x((d.lo + d.hi) / 2);
+    if (cx < -20 || cx > W + 20) continue;
+    const prominent = labeled.has(d);
+    const r = !prominent ? 3.5 : d.e.importance >= 8 ? 6.5 : d.e.importance >= 5 ? 5.5 : 4.5;
+    const xa = x(d.lo), xb = x(d.hi);
+    sceneDots.push({
+      e: d.e, cx: r1(cx), y: r1(y), r, fuzzy: d.fuzzy, prominent, planned: planned(d.e),
+      band: prominent && d.fuzzy && xb - xa > 2 * r + 2 ? { x: r1(xa), w: r1(xb - xa) } : null,
+    });
+  }
+
+  const xb = x(birth);
+  return {
+    trunkY: r1(trunkY),
+    trunk: { x0: r1(Math.max(xb, -10)), x1: r1(Math.min(xNow, W + 10)), root: r1(xb) },
+    nowX: xNow > -50 && xNow < W + 50 ? r1(xNow) : null,
+    fadeFrom: r1(xNow - clamp((xNow - xb) * 0.08, 36, 140)),
+    ticks: axisTicks(w0, w1, W, x),
+    branches: out,
+    dots: sceneDots,
+    cards: sceneCards,
+    card: { w: cw, h: ch },
+  };
+}

@@ -1,5 +1,86 @@
-import { NotYet, Screen } from "../../ui/Screen";
+// The timeline as a graph: the life as one line from birth to today, spans forking off it. It loads the events of the window
+// on screen (plus half a window either side) at the detail that zoom calls for, and refits to the whole life on "Fit".
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+import { addDays } from "../../core/feed";
+import { YEAR, clampWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
+import { useLanes } from "../../core/lanes";
+import { errorText } from "../../core/notes";
+import { api, plain } from "../../core/shared";
+import { today } from "../../core/today";
+import { Btn, Meta } from "../../ui/bits";
+import { LifeGraph } from "../../ui/LifeGraph";
+import { size, useTheme } from "../../ui/theme";
+import { Text } from "react-native";
+
+const iso = (t: number) => today(new Date(t));
+
+/** Birth starts the trunk: the life lane's "Born" event, else the earliest date known. And the last planned event in the next year. */
+async function lifeBounds() {
+  const m = await api.manifest().catch(() => null);
+  const from = m?.span.from ?? "1900-01-01";
+  const life = await api.range({ from, to: today(), min_importance: 1, lanes: ["life"] }).catch(() => []);
+  const born = life.find((e) => /^born\b/i.test(plain(e.title)))?.start ?? null;
+  const ahead = await api.range({ from: addDays(today(), 1), to: addDays(today(), 365), min_importance: 1, lanes: [] }).catch(() => []);
+  const starts = ahead.filter((e) => e.start && e.start > today()).map((e) => startOf(e.start!));
+  return { birth: born ?? m?.span.from ?? null, plannedUntil: starts.length ? Math.max(...starts) : null };
+}
 
 export default function Graph() {
-  return <Screen title="Graph"><NotYet step={8} /></Screen>;
+  const t = useTheme();
+  const router = useRouter();
+  const p = useLocalSearchParams<{ all?: string }>();
+  const all = p.all === "1";
+  const lanes = useLanes();
+  const life = useQuery({ queryKey: ["life-bounds"], queryFn: lifeBounds, staleTime: 5 * 60_000 });
+  const birth = life.data?.birth ? startOf(life.data.birth) : Date.now() - 40 * YEAR;
+  const fit = (): [number, number] => {
+    const now = Date.now();
+    const to = life.data?.plannedUntil && life.data.plannedUntil > now ? life.data.plannedUntil : now;
+    const pad = (to - birth) * 0.04;
+    return clampWindow(birth - pad, to + pad * 1.5, birth, now);
+  };
+  const [win, setWin] = useState<[number, number] | null>(null);
+  useEffect(() => { if (life.data && !win) setWin(fit()); }, [life.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [w0, w1] = win ?? fit();
+  const move = (a: number, b: number) => setWin(clampWindow(a, b, birth, Date.now()));
+
+  // What to load: the window and half a window either side, at the detail for this zoom. Asked a moment after the last move.
+  const want = (() => {
+    const span = w1 - w0;
+    const min = all ? 1 : minImportanceForSpan(span);
+    return `${iso(w0 - span / 2)}|${iso(Math.min(w1 + span / 2, Date.now() + 2 * 365 * 86_400_000))}|${min}`;
+  })();
+  const [asked, setAsked] = useState(want);
+  useEffect(() => { const id = setTimeout(() => setAsked(want), 120); return () => clearTimeout(id); }, [want]);
+  const q = useQuery({
+    queryKey: ["graph", asked],
+    enabled: !!life.data,
+    queryFn: () => {
+      const [from, to, min] = asked.split("|");
+      return api.range({ from, to, min_importance: Number(min), lanes: [] });
+    },
+    placeholderData: keepPreviousData,
+  });
+  const hidden = new Set(lanes.filter((l) => l.hidden).map((l) => l.key));
+  const events = (q.data ?? []).filter((e) => !hidden.has(e.lane));
+  const min = Number(asked.split("|")[2]);
+
+  return (
+    <View style={{ flex: 1, padding: 12, gap: 8 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Text role="heading" aria-level={2} style={{ color: t.ink, fontSize: size.title, fontWeight: "600", marginRight: 8 }}>Graph</Text>
+        <Btn text="Zoom in" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) / 3; move(m - h, m + h); }} />
+        <Btn text="Zoom out" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) * 0.75; move(m - h, m + h); }} />
+        <Btn text="Fit" onPress={() => setWin(fit())} />
+        <Btn text={all ? "Auto detail" : "Show everything"} onPress={() => router.setParams({ all: all ? undefined : "1" })} />
+        <Meta>{min <= 1 ? "Showing everything" : `Showing importance ${min} and up (zoom in for more)`}</Meta>
+      </View>
+      {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      <LifeGraph events={events} lanes={lanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move}
+        onSelect={(id) => router.push(`/event/${encodeURIComponent(id)}` as never)} />
+    </View>
+  );
 }

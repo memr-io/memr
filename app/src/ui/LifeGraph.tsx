@@ -1,0 +1,230 @@
+// The timeline graph, drawn with react-native-svg from core/graph-scene.ts. Drag to pan; pinch (two fingers) or the mouse wheel
+// to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from "react-native-svg";
+import { laneLook } from "../core/lanes";
+import { AXIS_H, VARIANTS, buildScene, estimate, type Measure } from "../core/graph-scene";
+import { describeDates, plain, type EventSummary, type LaneDef } from "../core/shared";
+import { radius, size, useTheme, type Theme } from "./theme";
+
+/** Mix two #rrggbb colors: `p` of the first. */
+function mix(a: string, b: string, p: number): string {
+  const n = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  if (!/^#[0-9a-f]{6}$/i.test(a) || !/^#[0-9a-f]{6}$/i.test(b)) return a;
+  const [x, y] = [n(a), n(b)];
+  return `#${x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, "0")).join("")}`;
+}
+/** Subtle variations of a lane's color, so the lines of one lane stay apart (as the current app's graph). */
+const variantColor = (base: string, v: number, t: Theme) =>
+  [base, mix(base, t.ink, 0.78), mix(base, t.surface, 0.68), mix(base, t.ink, 0.62), mix(base, t.surface, 0.5)][v % VARIANTS];
+
+/** Text widths from a canvas on the web; an estimate elsewhere. */
+function useMeasure(): Measure {
+  return useMemo(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return estimate;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return estimate;
+    const cache = new Map<string, number>();
+    return (text, px, weight) => {
+      const key = `${weight} ${px} ${text}`;
+      let w = cache.get(key);
+      if (w === undefined) { ctx.font = `${weight} ${px}px system-ui, sans-serif`; w = ctx.measureText(text).width; cache.set(key, w); }
+      return w;
+    };
+  }, []);
+}
+
+const FONT = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+const MINOR = new Set(["home", "band", "travel"]);
+
+export interface GraphProps {
+  events: EventSummary[];
+  lanes: LaneDef[];
+  birth: number;
+  w0: number;
+  w1: number;
+  loading: boolean;
+  /** Pan or zoom: the window moved to [a, b] (the screen clamps it). */
+  onWindow(a: number, b: number): void;
+  onSelect(id: string): void;
+}
+
+export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect }: GraphProps) {
+  const t = useTheme();
+  const measure = useMeasure();
+  const [box, setBox] = useState({ W: 0, H: 0 });
+  const now = Date.now();
+  const laneOrder = useMemo(() => lanes.filter((l) => !l.hidden).map((l) => l.key), [lanes]);
+  const scene = useMemo(() => (box.W && box.H ? buildScene({ events, birth, w0, w1, W: box.W, H: box.H, now, laneOrder, measure }) : null),
+    // `now` moves every render; the scene only needs a fresh one when its inputs change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [events, birth, w0, w1, box.W, box.H, laneOrder, measure]);
+  const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t.lanes).color, v, t);
+
+  // Pan and zoom work on the latest window, held in a ref so the gesture handlers (made once) see it.
+  const win = useRef({ w0, w1, W: box.W, onWindow });
+  win.current = { w0, w1, W: box.W, onWindow };
+  const zoomAt = (px: number, factor: number) => {
+    const { w0: a, w1: b, W } = win.current;
+    const at = a + (px / (W || 1)) * (b - a);
+    win.current.onWindow(at - (at - a) * factor, at + (b - at) * factor);
+  };
+  const panBy = (px: number) => {
+    const { w0: a, w1: b, W } = win.current;
+    const d = (px / (W || 1)) * (b - a);
+    win.current.onWindow(a + d, b + d);
+  };
+  const gesture = useRef({ x: 0, pinch: 0 });
+  const responder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    // Capture: a drag that starts on a dot or card still pans (a tap still opens it).
+    onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4 || g.numberActiveTouches === 2,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => { gesture.current = { x: 0, pinch: 0 }; },
+    onPanResponderMove: (e, g) => {
+      const touches = e.nativeEvent.touches;
+      if (touches && touches.length === 2) {
+        const [p, q] = touches;
+        const d = Math.hypot(p.pageX - q.pageX, p.pageY - q.pageY);
+        const mid = (p.locationX + q.locationX) / 2;
+        if (gesture.current.pinch && d > 0) zoomAt(mid, gesture.current.pinch / d);
+        gesture.current.pinch = d;
+        return;
+      }
+      panBy(-(g.dx - gesture.current.x));
+      gesture.current.x = g.dx;
+    },
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The web's wheel (and trackpad pinch, which arrives as a wheel with ctrl) and keys.
+  const host = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const el = host.current as unknown as HTMLElement | null;
+    if (!el) return;
+    const wheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1;
+      const dx = ev.deltaX * unit, dy = ev.deltaY * unit;
+      const px = ev.clientX - el.getBoundingClientRect().left;
+      if (Math.abs(dx) > Math.abs(dy) && !ev.ctrlKey) panBy(dx);
+      else zoomAt(px, Math.exp(dy * (ev.ctrlKey ? 0.01 : 0.0015)));
+    };
+    const key = (ev: KeyboardEvent) => {
+      const W = el.clientWidth;
+      if (ev.key === "ArrowLeft") panBy(-W * 0.15);
+      else if (ev.key === "ArrowRight") panBy(W * 0.15);
+      else if (ev.key === "+" || ev.key === "=") zoomAt(W / 2, 1 / 1.5);
+      else if (ev.key === "-" || ev.key === "_") zoomAt(W / 2, 1.5);
+      else return;
+      ev.preventDefault();
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("keydown", key);
+    return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setBox({ W: Math.round(width), H: Math.round(height) });
+  };
+  const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
+  const lanesShown = useMemo(() => [...new Set(events.map((e) => e.lane))], [events]);
+
+  return (
+    <View ref={host} onLayout={onLayout} {...responder.panHandlers} focusable aria-label="Timeline graph. Drag to pan; pinch, the wheel, or plus and minus to zoom; arrow keys pan."
+      style={[styles.host, { backgroundColor: t.page }]}>
+      {scene ? (
+        <Svg width={box.W} height={box.H} style={StyleSheet.absoluteFill}>
+          <Defs>
+            {[["trunk", t.trunk] as [string, string], ...lanesShown.flatMap((l) => Array.from({ length: VARIANTS }, (_, v): [string, string] => [`${l}-${v}`, color(l, v)]))].map(([id, c]) => (
+              <LinearGradient key={id} id={`fade-${id}`} gradientUnits="userSpaceOnUse" x1={scene.fadeFrom} y1={0} x2={scene.nowX ?? box.W} y2={0}>
+                <Stop offset="0" stopColor={c} stopOpacity={1} />
+                <Stop offset="1" stopColor={c} stopOpacity={0} />
+              </LinearGradient>
+            ))}
+          </Defs>
+          <G>
+            {scene.ticks.map((k) => (
+              <G key={`${k.x}-${k.label}`}>
+                {k.major ? <SvgLine x1={k.x} x2={k.x} y1={AXIS_H - 6} y2={box.H} stroke={t.grid} strokeWidth={1} /> : null}
+                <SvgText fontFamily={FONT} x={k.x + 4} y={AXIS_H - 12} fill={k.major ? t.ink2 : t.muted} fontSize={11} fontWeight={k.major ? "600" : "400"}>{k.label}</SvgText>
+              </G>
+            ))}
+          </G>
+          {scene.nowX !== null ? (
+            <G>
+              <SvgLine x1={scene.nowX} x2={scene.nowX} y1={AXIS_H} y2={box.H} stroke={t.accent} strokeWidth={1} strokeDasharray="3 3" />
+              <SvgText fontFamily={FONT} x={scene.nowX - 4} y={AXIS_H + 12} fill={t.accent} fontSize={11} textAnchor="end">today</SvgText>
+            </G>
+          ) : null}
+          <Path d={`M${scene.trunk.x0} ${scene.trunkY}H${scene.trunk.x1}`} stroke="url(#fade-trunk)" strokeWidth={3} strokeLinecap="round" fill="none" />
+          <Circle cx={scene.trunk.root} cy={scene.trunkY} r={4.5} fill={t.trunk} />
+          {scene.branches.map((b) => {
+            const c = color(b.e.lane, b.variant);
+            const minor = MINOR.has(b.e.lane);
+            const w = minor ? 1.5 : b.e.importance >= 8 ? 3 : 2.25;
+            const op = minor ? 0.6 : 1;
+            const dash = b.planned ? "5 4" : undefined;
+            return (
+              <G key={b.e.id} onPress={() => onSelect(b.e.id)} aria-label={label(b.e)}>
+                {b.curves.map((d, i) => <Path key={i} d={d} stroke={c} strokeWidth={w} opacity={op} fill="none" strokeDasharray={dash} />)}
+                <Path d={b.body} stroke={b.ongoing ? `url(#fade-${b.e.lane}-${b.variant})` : c} strokeWidth={w} opacity={op} fill="none" strokeLinecap="round" strokeDasharray={dash} />
+                {b.gaps ? <Path d={b.gaps} stroke={c} strokeWidth={w} opacity={op * 0.8} fill="none" strokeDasharray="1 4" strokeLinecap="round" /> : null}
+                <Path d={b.hit} stroke="transparent" strokeWidth={14} fill="none" />
+                {b.joint ? <Circle cx={b.joint.x} cy={b.joint.y} r={3} fill={t.page} stroke={c} strokeWidth={1.5} /> : null}
+                {b.label ? (
+                  <G>
+                    {/* A halo in the page color first, so a label stays readable where it crosses a line. */}
+                    <SvgText fontFamily={FONT} x={b.label.x} y={b.label.y} fontSize={b.label.small ? 10 : 12} fontWeight={String(b.label.weight) as never} fill={t.page}
+                      stroke={t.page} strokeWidth={3} strokeLinejoin="round">{b.label.tag}{b.label.text}</SvgText>
+                    <SvgText fontFamily={FONT} x={b.label.x} y={b.label.y} fontSize={b.label.small ? 10 : 12} fontWeight={String(b.label.weight) as never} fill={t.ink2}>
+                      {b.label.tag ? <TSpan fill={c} fontWeight="700">{b.label.tag}</TSpan> : null}{b.label.text}
+                    </SvgText>
+                  </G>
+                ) : null}
+              </G>
+            );
+          })}
+          {scene.cards.map((k) => <SvgLine key={`l-${k.e.id}`} x1={k.leader.x} x2={k.leader.x} y1={k.leader.y1} y2={k.leader.y2} stroke={t.axis} strokeWidth={1} />)}
+          {scene.dots.map((d) => {
+            const c = color(d.e.lane);
+            return (
+              <G key={`d-${d.e.id}`} onPress={() => onSelect(d.e.id)} aria-label={label(d.e)}>
+                {d.band ? <Rect x={d.band.x} y={d.y - 5} width={d.band.w} height={10} rx={5} fill={c} opacity={0.18} /> : null}
+                <Circle cx={d.cx} cy={d.y} r={d.r + 6} fill="transparent" />
+                <Circle cx={d.cx} cy={d.y} r={d.fuzzy ? d.r - 1 : d.r} fill={d.fuzzy ? t.page : c} stroke={c} strokeWidth={d.fuzzy ? 2 : 0}
+                  opacity={d.prominent ? 1 : 0.55} strokeDasharray={d.planned ? "2 2" : undefined} />
+              </G>
+            );
+          })}
+        </Svg>
+      ) : null}
+      {scene?.cards.map((k) => {
+        const summary = plain(k.e.summary ?? "");
+        return (
+          <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onSelect(k.e.id)}
+            style={[styles.card, { left: k.left, top: k.top, width: scene.card.w, height: scene.card.h, borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
+            <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(k.e.title)}</Text>
+            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12 }}>{k.date}</Text>
+            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12 }}>{summary}</Text> : null}
+          </Pressable>
+        );
+      })}
+      {scene && !events.length ? (
+        <View role="status" style={styles.empty} pointerEvents="none">
+          {loading ? <Text style={{ color: t.muted }}>Loading the timeline…</Text> : (
+            <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>Zoom out, pan, or show everything.</Text></>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
+  card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, padding: 8, gap: 2, overflow: "hidden" },
+  empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 4 },
+});

@@ -19,3 +19,4 @@ export { connectionView, describeConnection, disconnect, startConnecting, type C
 export { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, saveFile, saveUrl, type ImportReport } from "../../../ui/src/export.js";
 export { describeUsage, hasUsageReport, type UsageReport } from "../../../ui/src/usage.js";
 export { displayName, MAX_NAME, setInstallName } from "../../../ui/src/install-name.js";
+export { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../../../ui/src/graph-layout.js";
