@@ -1,10 +1,14 @@
 # Tests every pull request (the merge with main) and every push to main. No secrets, nothing deployed.
+#   tested   on a push to main, looks for a pull request run of this workflow that already passed on exactly this tree (the
+#            squash merge of a pull request whose last run was against the same main); when there is one, the jobs below are
+#            skipped, so a change is built once. When main moved in between, the tree is new and everything runs.
 #   ui       type-checks, builds and unit-tests the browser app, then runs its browser tests against the mock API
 #   app      type-checks, builds and unit-tests the new React Native app (app/, served at /next/), then its browser tests against a stub API and ui's mock client
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
 #   install  runs install.sh as a new user would (against the latest published images)
 #   compose-arm64  the same on an arm64 runner (releases are published for amd64 and arm64)
+#   passed   on a pull request where every job passed, records the tree it tested (an artifact named ci-passed-<tree>) for `tested`
 name: ci
 on:
   push:
@@ -19,9 +23,41 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read      # `tested` lists this repository's artifacts and runs
 
 jobs:
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.find.outputs.skip }}
+    steps:
+      - name: Has a pull request run already passed on this tree?
+        id: find
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)
+          echo "tree $tree"
+          for run in $(gh api "repos/$REPO/actions/artifacts?name=ci-passed-$tree&per_page=20" \
+                         --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); do
+            # Only a finished, passing pull request run of this workflow from a branch of this repository counts.
+            ok=$(gh api "repos/$REPO/actions/runs/$run" --jq \
+              '.event == "pull_request" and .path == ".github/workflows/ci.yml" and .conclusion == "success" and .head_repository.full_name == "'"$REPO"'"')
+            if [ "$ok" = true ]; then
+              echo "run $run passed on this tree: skipping the jobs"
+              echo skip=true >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "no passing pull request run on this tree: running everything"
+
   ui:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,6 +80,8 @@ jobs:
         run: node --test harness/retrieval/test/*.test.mjs && node harness/retrieval/run.mjs
 
   app:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -71,6 +109,8 @@ jobs:
         working-directory: app
 
   rust:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -101,6 +141,8 @@ jobs:
         run: db/test.sh
 
   compose:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -109,6 +151,8 @@ jobs:
         run: ./compose-smoke.sh
 
   install:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,9 +168,34 @@ jobs:
           cmp env.before "$MEMR_DIR/.env"
 
   compose-arm64:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Compose stack, end to end, on arm64
         run: ./compose-smoke.sh
+
+  passed:
+    needs: [ui, app, rust, compose, install, compose-arm64]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The tree this run tested (the merge with main)
+        id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "$SHA" > tested-commit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-passed-${{ steps.tree.outputs.tree }}
+          path: tested-commit
+          retention-days: 7
+          overwrite: true
