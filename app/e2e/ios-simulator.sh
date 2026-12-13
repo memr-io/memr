@@ -14,7 +14,7 @@ xcrun simctl boot "$dev" || true
 xcrun simctl bootstatus "$dev" -b
 xcrun simctl install "$dev" "$app"
 since=$(date '+%Y-%m-%d %H:%M:%S')
-running() { xcrun simctl spawn "$dev" launchctl list | grep -q "UIKitApplication:$id"; }
+running() { local list; list=$(xcrun simctl spawn "$dev" launchctl list); [[ "$list" == *"UIKitApplication:$id"* ]]; } # no grep -q: it closes the pipe early (pipefail)
 look() { # name, deep link (empty: launch)
   if [ -z "$2" ]; then xcrun simctl launch "$dev" "$id" >/dev/null; else xcrun simctl openurl "$dev" "$2"; fi
   sleep 20 # the first launch reads the JavaScript and draws
