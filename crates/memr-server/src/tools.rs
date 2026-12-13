@@ -658,6 +658,7 @@ async fn call_project_tool(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R>
         "whats_next" => whats_next(cx, a).await,
         "set_picture" => set_picture(cx, a).await,
         "remove_picture" => remove_picture(cx, a).await,
+        "delete" => delete(cx, a).await,
         _ => return None,
     })
 }
@@ -2329,8 +2330,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     let mut row = Ctx::saveable(&cur);
     let reason = s(a, "reason");
     if b(a, "delete") == Some(true) {
-        row["deleted"] = json!(true);
-        let change = cx.save(&row, &json!([]), &[], reason).await?;
+        let change = hide(cx, &cur, reason).await?;
         return Ok(done(id, change, json!({})));
     }
     apply_shared_changes(a, &c, &cur, &mut row)?;
@@ -2355,6 +2355,30 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
         out = merge(out, cx.rules_echo(&now).await?);
     }
     Ok(out)
+}
+
+/// The delete tool: hides an event or note (a person, place, page, to-do...), the same as update with delete. It stays in
+/// history, so revert brings it back.
+pub(crate) async fn delete(cx: &mut Ctx<'_>, a: &Value) -> R {
+    let id = s(a, "id").ok_or("id is required")?;
+    let cur = cx
+        .raw(id, false)
+        .await?
+        .ok_or_else(|| format!("not found: entry {id}"))?;
+    let change = hide(cx, &cur, s(a, "reason")).await?;
+    let mut out = done(id, change, json!({}));
+    if change.is_some() {
+        out["deleted"] = json!(txt(&cur["title"]));
+        out["undo"] = json!("revert this change");
+    }
+    Ok(out)
+}
+
+/// Marks an entry deleted; the change number, or None when nothing changed.
+async fn hide(cx: &mut Ctx<'_>, cur: &Value, reason: Option<&str>) -> Result<Option<i64>, String> {
+    let mut row = Ctx::saveable(cur);
+    row["deleted"] = json!(true);
+    cx.save(&row, &json!([]), &[], reason).await
 }
 
 impl Ctx<'_> {

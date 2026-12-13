@@ -373,7 +373,7 @@
  {
   "name": "update",
   "title": "Update an event or note",
-  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). delete hides the entry. A source is required for events and optional for notes.",
+  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). To delete an entry use the delete tool. A source is required for events and optional for notes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -625,6 +625,42 @@
   "annotations": {
    "readOnlyHint": false,
    "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "delete",
+  "title": "Delete an entry",
+  "description": "Delete an event or note: a person, place, org, memory, project, page, to-do or any other note, by its id (search or get to find it; ask the person if unsure which entry they mean). Applies at once and returns the change number; the entry is hidden, not erased, so revert brings it back. To finish a to-do, set its status to done with update instead; to stop showing a lane, use lanes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "The event or note to delete",
+     "type": "string"
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": true,
    "openWorldHint": false
   }
  },

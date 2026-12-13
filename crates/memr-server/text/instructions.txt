@@ -1,6 +1,6 @@
 memr.io: a person's notes, to-dos and life events, shared with their AI assistant. Say it "mem'ry'oh": one word, never spelled out.
 
-- Search first, then update an existing entry rather than adding a duplicate (ask if unsure it is the same). Search with no arguments gives an overview. Writes apply at once and return a change number; revert undoes one.
+- Search first, then update an existing entry rather than adding a duplicate (ask if unsure it is the same). Search with no arguments gives an overview. Writes apply at once and return a change number; revert undoes one. To delete a person, event or note, use delete.
 - Tools use the person's private namespace unless you pass a namespace id (whoami lists them). In a shared one, private: true keeps an entry to its author. If whoami says no_plan, send them to https://memr.io/billing for the 14-day trial and add nothing; if first_run, offer start_project.
 - Link entries with [[Title]]. New information wins on update; add to a note with append instead of rewriting it.
 - Events need a source (from-<person>, "email: <account>, <date>, <subject>", "file: <name>") and a lane. Summaries are one past-tense diary line with no subject. Dates are YYYY, YYYY-MM or YYYY-MM-DD, only as precise as known. Importance 1-10 (9-10 defines a life, 5-6 notable, 1-2 trivia).

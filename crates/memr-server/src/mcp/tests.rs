@@ -58,6 +58,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
         "blocked_by",
         "Titles are the status",
         "revert",
+        "use delete",
         "namespace",
     ] {
         assert!(
@@ -428,9 +429,12 @@ async fn add_search_revert_through_the_tools() {
     );
     let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
     assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
-    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql)
+    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql) and delete
     let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 18);
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 19);
+    let delete = tools.iter().find(|t| t["name"] == "delete").unwrap();
+    assert_eq!(delete["annotations"]["destructiveHint"], true);
 }
 
 /// Picture files kept in memory, for the tests.
@@ -1440,6 +1444,26 @@ async fn add_and_update_follow_hosted() {
     assert!(!e && v["change"].is_number(), "{v}");
     let (e, v) = call_tool(&mut cx, "get", json!({"id": t2["id"]})).await;
     assert!(e && v.as_str().unwrap().starts_with("not found: entry"));
+
+    // the delete tool does the same, says what it deleted, and revert brings it back
+    let (e, v) = call_tool(&mut cx, "delete", json!({"id": t1["id"], "reason": "test"})).await;
+    assert!(
+        !e && v["change"].is_number() && v["deleted"] == "Measure",
+        "{v}"
+    );
+    let (e, _) = call_tool(&mut cx, "get", json!({"id": t1["id"]})).await;
+    assert!(e);
+    let (e, again) = call_tool(&mut cx, "delete", json!({"id": t1["id"]})).await;
+    assert!(
+        e && again.as_str().unwrap().starts_with("not found: entry"),
+        "{again}"
+    );
+    let (e, _) = call_tool(&mut cx, "revert", json!({"change": v["change"]})).await;
+    assert!(!e);
+    let (e, back) = call_tool(&mut cx, "get", json!({"id": t1["id"]})).await;
+    assert!(!e && back["name"] == "Measure", "{back}");
+    let (e, v) = call_tool(&mut cx, "delete", json!({})).await;
+    assert!(e, "{v}");
     let (e, v) = call_tool(
         &mut cx,
         "update",
