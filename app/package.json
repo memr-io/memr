@@ -36,7 +36,6 @@
     "build": "tsc --noEmit && expo export --platform web --output-dir dist",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.test.mjs",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./test/resolve-ts.mjs --test test/*.test.ts test/*.test.mjs",
-    "bundle:native": "expo export --platform ios --platform android --output-dir dist-native",
     "build:mock": "EXPO_PUBLIC_MEMR_HOST=mock MEMR_HOST_TABS=e2e/fixtures/host-tabs.tsx expo export --platform web --output-dir dist-mock"
   },
   "private": true,

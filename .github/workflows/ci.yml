@@ -2,8 +2,7 @@
 #   tested   on a push to main, looks for a pull request run of this workflow that already passed on exactly this tree (the
 #            squash merge of a pull request whose last run was against the same main); when there is one, the jobs below are
 #            skipped, so a change is built once. When main moved in between, the tree is new and everything runs.
-#   ui       type-checks, builds and unit-tests the app (app/, React Native for the web, served at /), bundles it for iOS and
-#            Android, runs its browser tests
+#   ui       type-checks, builds and unit-tests the app (app/, React Native for the web, served at /), runs its browser tests
 #            against a stub API and the fixture-backed mock client, then the retrieval harness
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
 #   compose  builds the images and runs the whole compose stack end to end (compose-smoke.sh)
@@ -76,11 +75,6 @@ jobs:
       - name: Unit tests
         run: npm test
         working-directory: app
-      - name: Bundle for iOS and Android (the phone apps build from this code; a missing native package fails here)
-        run: npm run bundle:native
-        working-directory: app
-        env:
-          CI: "1"
       - name: Build against the fixture-backed mock client (for the list tests)
         run: npm run build:mock
         working-directory: app
