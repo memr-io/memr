@@ -1,7 +1,7 @@
 // Settings tabs a deployment builds into the app (none here). A build that sets MEMR_HOST_TABS to a module of its own gets
 // that module instead (metro.config.js): it exports `hostTabs` the same way and may import the app's own modules as
 // "@memr/app/<path under src>", so its screens share the app's React, theme and pieces.
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 export interface HostTab {
   id: string;
@@ -12,3 +12,9 @@ export interface HostTab {
 }
 
 export const hostTabs: HostTab[] = [];
+
+/** What comes before the app, where the deployment needs it: on a phone there is no page of its own to sign in on and set
+ *  `globalThis.__memrHost` (core/embedded.ts) before the app starts, so the deployment's module may export a gate that does
+ *  both and then draws its children (the app). It is drawn inside the safe-area provider, before the host is started. None:
+ *  the app starts at once. */
+export const HostGate: ComponentType<{ children: ReactNode }> | undefined = undefined;
