@@ -19,6 +19,7 @@ export async function startHost(): Promise<Capabilities> {
     const init = (globalThis as { __mockInit?: { pictures?: boolean } }).__mockInit;
     const caps: Capabilities = { mode: "selfhost", version: "0.0.0-mock", pictures: init?.pictures === true, undo: true };
     configureHost({ api: m.api, caps, ext: { watch: m.watchEntries, invalidate: m.invalidateData } });
+    if (process.env.EXPO_PUBLIC_MEMR_TOUR === "1") void import("../../e2e/mock/tour").then((t) => t.startTour());
     return caps;
   }
   return startSelfHost();

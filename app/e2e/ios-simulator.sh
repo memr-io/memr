@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the simulator build of the app, opens it on a few screens (by deep link, memr://), and fails if it stopped
+# Installs the simulator build of the app, lets it tour a few screens (a mock build with EXPO_PUBLIC_MEMR_TOUR=1), and fails if it stopped
 # running or its log shows a JavaScript error. Screenshots go to $2. Run from app/ on a Mac: bash e2e/ios-simulator.sh APP DIR
 set -euo pipefail
 app="$1"; shots="$2"; mkdir -p "$shots" # app: relative to app/
@@ -15,17 +15,20 @@ xcrun simctl bootstatus "$dev" -b
 xcrun simctl install "$dev" "$app"
 since=$(date '+%Y-%m-%d %H:%M:%S')
 running() { local list; list=$(xcrun simctl spawn "$dev" launchctl list); [[ "$list" == *"UIKitApplication:$id"* ]]; } # no grep -q: it closes the pipe early (pipefail)
-look() { # name, deep link (empty: launch)
-  if [ -z "$2" ]; then xcrun simctl launch "$dev" "$id" >/dev/null; else xcrun simctl openurl "$dev" "$2"; fi
-  sleep 20 # the first launch reads the JavaScript and draws
-  xcrun simctl io "$dev" screenshot "$shots/$1.png" >/dev/null
-  running || { echo "the app stopped on $1"; exit 1; }
-  echo "ok: $1"
-}
-look todos ""
-look search "memr://search"
-look timeline "memr://timeline"
-look settings "memr://settings"
+# The app tours its screens by itself (e2e/mock/tour.ts): To-dos, Search, Timeline, Settings, one every 20 seconds from
+# launch. Each is screenshotted 10 seconds after it opens.
+xcrun simctl launch "$dev" "$id" >/dev/null
+sleep 35 # the tour's clock starts once the app has started (a few seconds after launch)
+for name in todos search timeline settings; do
+  xcrun simctl io "$dev" screenshot "$shots/$name.png" >/dev/null
+  running || { echo "the app stopped by $name"; exit 1; }
+  echo "ok: $name"
+  sleep 20
+done
+# Each screen was really opened: four different pictures (a stuck screen, or a system prompt over it, repeats one).
+if [ "$(md5 -q "$shots"/{todos,search,timeline,settings}.png | sort -u | wc -l | tr -d ' ')" != 4 ]; then
+  echo "two screenshots are the same: the app did not move through its screens"; exit 1
+fi
 xcrun simctl spawn "$dev" log show --start "$since" --predicate "process == \"memr\"" --style compact > "$shots/app.log" || true
 if grep -E "Unhandled JS Exception|ReferenceError|TypeError|Invariant Violation" "$shots/app.log"; then
   echo "the app logged a JavaScript error (above; whole log in the artifact)"; exit 1

@@ -1,7 +1,7 @@
 # Runs the app in the iOS simulator, so a change that breaks it on a phone shows up before it reaches the store apps.
 # The app is built for the simulator (Release, with its JavaScript inside, no signing) against the fixture-backed mock
-# client, launched, and checked: still running after it has drawn, and no JavaScript error in its log. A screenshot of
-# each screen it opens is kept as the run's artifact. No secrets.
+# client, launched, and checked while it tours its screens by itself (e2e/mock/tour.ts): still running, and no JavaScript
+# error in its log. A screenshot of each screen is kept as the run's artifact. No secrets.
 name: ios
 on:
   pull_request:
@@ -32,10 +32,12 @@ jobs:
         env:
           CI: "1"
           EXPO_PUBLIC_MEMR_HOST: mock
+          EXPO_PUBLIC_MEMR_TOUR: "1"
       - name: Build for the simulator
         working-directory: app/ios
         env:
           EXPO_PUBLIC_MEMR_HOST: mock
+          EXPO_PUBLIC_MEMR_TOUR: "1"
         run: |
           xcodebuild -version
           mkdir -p "$RUNNER_TEMP/shots"
