@@ -3,7 +3,7 @@
 # running or its log shows a JavaScript error. Screenshots go to $2. Run from app/ on a Mac: bash e2e/ios-simulator.sh APP DIR
 set -euo pipefail
 app="$1"; shots="$2"; mkdir -p "$shots" # app: relative to app/
-id=io.memr.app
+id=dev.memr.simulator # MEMR_BUNDLE_ID in the ios workflow
 dev=$(xcrun simctl list devices available -j | node -e '
   const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;
   const all = Object.entries(d).filter(([rt]) => rt.includes("iOS")).flatMap(([, l]) => l);

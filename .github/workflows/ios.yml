@@ -33,6 +33,7 @@ jobs:
           CI: "1"
           EXPO_PUBLIC_MEMR_HOST: mock
           EXPO_PUBLIC_MEMR_TOUR: "1"
+          MEMR_BUNDLE_ID: dev.memr.simulator
       - name: Build for the simulator
         working-directory: app/ios
         env:
