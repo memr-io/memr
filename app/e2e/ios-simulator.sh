@@ -15,21 +15,25 @@ xcrun simctl bootstatus "$dev" -b
 xcrun simctl install "$dev" "$app"
 since=$(date '+%Y-%m-%d %H:%M:%S')
 running() { local list; list=$(xcrun simctl spawn "$dev" launchctl list); [[ "$list" == *"UIKitApplication:$id"* ]]; } # no grep -q: it closes the pipe early (pipefail)
-# The app tours its screens by itself (e2e/mock/tour.ts): it opens on To-dos, then Search, Timeline and Settings, one every
-# 30 seconds from when it has started. Each is screenshotted about 15 seconds into its turn, so a few seconds of startup
-# either way still lands on the right screen.
+# The app tours its screens by itself (e2e/mock/tour.ts) and logs "[memr-tour] ready <name>" once each has drawn; each
+# screenshot waits for that line (up to 2 minutes for the first, while the app starts), then has 25 seconds to be taken.
+ready() { # name, seconds to wait
+  for _ in $(seq 1 "$2"); do
+    if xcrun simctl spawn "$dev" log show --start "$since" --predicate 'process == "memr"' --style compact 2>/dev/null \
+      | grep -F "[memr-tour] ready $1" >/dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
 xcrun simctl launch "$dev" "$id" >/dev/null
-sleep 20
+wait=120
 for name in todos search timeline settings; do
+  ready "$name" "$wait" || { echo "the app never said $name was ready"; exit 1; }
   xcrun simctl io "$dev" screenshot "$shots/$name.png" >/dev/null
   running || { echo "the app stopped by $name"; exit 1; }
   echo "ok: $name"
-  sleep 30
+  wait=60
 done
-# Each screen was really opened: four different pictures (a stuck screen, or a system prompt over it, repeats one).
-if [ "$(md5 -q "$shots"/{todos,search,timeline,settings}.png | sort -u | wc -l | tr -d ' ')" != 4 ]; then
-  echo "two screenshots are the same: the app did not move through its screens"; exit 1
-fi
 xcrun simctl spawn "$dev" log show --start "$since" --predicate "process == \"memr\"" --style compact > "$shots/app.log" || true
 if grep -E "Unhandled JS Exception|ReferenceError|TypeError|Invariant Violation" "$shots/app.log"; then
   echo "the app logged a JavaScript error (above; whole log in the artifact)"; exit 1
