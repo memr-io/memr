@@ -2,7 +2,7 @@
 # Installs the simulator build of the app, opens it on a few screens (by deep link, memr://), and fails if it stopped
 # running or its log shows a JavaScript error. Screenshots go to $2. Run from app/ on a Mac: bash e2e/ios-simulator.sh APP DIR
 set -euo pipefail
-app="../${1#app/}"; shots="$2"; mkdir -p "$shots"
+app="$1"; shots="$2"; mkdir -p "$shots" # app: relative to app/
 id=io.memr.app
 dev=$(xcrun simctl list devices available -j | node -e '
   const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;

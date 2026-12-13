@@ -48,7 +48,7 @@ jobs:
           tail -5 "$RUNNER_TEMP/shots/xcodebuild.log"
       - name: Run it and look
         working-directory: app
-        run: bash e2e/ios-simulator.sh app/ios/build/Build/Products/Release-iphonesimulator/memr.app "$RUNNER_TEMP/shots"
+        run: bash e2e/ios-simulator.sh ios/build/Build/Products/Release-iphonesimulator/memr.app "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
