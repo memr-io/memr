@@ -3,8 +3,9 @@
 // Only in a mock build with EXPO_PUBLIC_MEMR_TOUR=1.
 import { router } from "expo-router";
 
-export const TOUR = ["/todos", "/search?q=house", "/timeline", "/settings"] as const;
-export const TOUR_MS = 20_000;
+// The app opens on To-dos; then Search, Timeline and Settings, one every TOUR_MS.
+export const TOUR = ["/search?q=house", "/timeline", "/settings"] as const;
+export const TOUR_MS = 30_000;
 
 export function startTour(): void {
   TOUR.forEach((path, i) => setTimeout(() => router.navigate(path as never), (i + 1) * TOUR_MS));

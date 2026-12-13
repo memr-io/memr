@@ -15,15 +15,16 @@ xcrun simctl bootstatus "$dev" -b
 xcrun simctl install "$dev" "$app"
 since=$(date '+%Y-%m-%d %H:%M:%S')
 running() { local list; list=$(xcrun simctl spawn "$dev" launchctl list); [[ "$list" == *"UIKitApplication:$id"* ]]; } # no grep -q: it closes the pipe early (pipefail)
-# The app tours its screens by itself (e2e/mock/tour.ts): To-dos, Search, Timeline, Settings, one every 20 seconds from
-# launch. Each is screenshotted 10 seconds after it opens.
+# The app tours its screens by itself (e2e/mock/tour.ts): it opens on To-dos, then Search, Timeline and Settings, one every
+# 30 seconds from when it has started. Each is screenshotted about 15 seconds into its turn, so a few seconds of startup
+# either way still lands on the right screen.
 xcrun simctl launch "$dev" "$id" >/dev/null
-sleep 35 # the tour's clock starts once the app has started (a few seconds after launch)
+sleep 20
 for name in todos search timeline settings; do
   xcrun simctl io "$dev" screenshot "$shots/$name.png" >/dev/null
   running || { echo "the app stopped by $name"; exit 1; }
   echo "ok: $name"
-  sleep 20
+  sleep 30
 done
 # Each screen was really opened: four different pictures (a stuck screen, or a system prompt over it, repeats one).
 if [ "$(md5 -q "$shots"/{todos,search,timeline,settings}.png | sort -u | wc -l | tr -d ' ')" != 4 ]; then
