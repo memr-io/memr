@@ -81,3 +81,15 @@ test("a deployment's own tab, built in with MEMR_HOST_TABS, shows in Settings wi
   assert.equal(await tabs.getByRole("button", { name: "Hidden when asked" }).count(), 0);
   await page.close();
 });
+
+test("a deployment's gate (HostGate) is drawn before the app, which starts once the gate lets it through", async () => {
+  const page = await mock.open("/todos", { mock: { gate: true } });
+  const gate = page.getByRole("button", { name: "Sign in (the deployment's gate)" });
+  await gate.waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("heading", { name: /Ready to start/ }).count(), 0, "the app has not started behind the gate");
+  assert.equal(await page.evaluate(() => (window.__mock?.calls ?? []).length), 0, "no data was asked for before the gate opened");
+  await gate.click();
+  await page.getByRole("heading", { name: /Ready to start/ }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
