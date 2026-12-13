@@ -494,7 +494,7 @@ async fn call_in(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Result<Value, Strin
     {
         cx.enter(x).await?;
     }
-    if matches!(name, "add" | "update" | "revert") && !cx.writes {
+    if matches!(name, "add" | "update" | "delete" | "revert") && !cx.writes {
         return Err("read-only: this install's license has lapsed. Renew at memr.io; nothing has been hidden or deleted.".into());
     }
     let a = &cx.with_current_ids(a).await?;
