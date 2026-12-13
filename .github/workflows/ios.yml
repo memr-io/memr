@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -37,9 +37,15 @@ jobs:
         env:
           EXPO_PUBLIC_MEMR_HOST: mock
         run: |
-          set -o pipefail
-          xcodebuild -workspace memr.xcworkspace -scheme memr -configuration Release -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/shots"
+          if ! xcodebuild -workspace memr.xcworkspace -scheme memr -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build \
+            > "$RUNNER_TEMP/shots/xcodebuild.log" 2>&1; then
+            grep -nE "error:|error |fatal|FAILED|failed" "$RUNNER_TEMP/shots/xcodebuild.log" | grep -v "note:" | head -60
+            exit 1
+          fi
+          tail -5 "$RUNNER_TEMP/shots/xcodebuild.log"
       - name: Run it and look
         working-directory: app
         run: bash e2e/ios-simulator.sh app/ios/build/Build/Products/Release-iphonesimulator/memr.app "$RUNNER_TEMP/shots"
