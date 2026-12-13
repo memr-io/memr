@@ -1,0 +1,50 @@
+# Runs the app in the iOS simulator, so a change that breaks it on a phone shows up before it reaches the store apps.
+# The app is built for the simulator (Release, with its JavaScript inside, no signing) against the fixture-backed mock
+# client, launched, and checked: still running after it has drawn, and no JavaScript error in its log. A screenshot of
+# each screen it opens is kept as the run's artifact. No secrets.
+name: ios
+on:
+  pull_request:
+    paths: ["app/**", ".github/workflows/ios.yml"]
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: app
+      - name: Generate the iOS project (against the mock client)
+        run: npx expo prebuild --platform ios --clean
+        working-directory: app
+        env:
+          CI: "1"
+          EXPO_PUBLIC_MEMR_HOST: mock
+      - name: Build for the simulator
+        working-directory: app/ios
+        env:
+          EXPO_PUBLIC_MEMR_HOST: mock
+        run: |
+          set -o pipefail
+          xcodebuild -workspace memr.xcworkspace -scheme memr -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+      - name: Run it and look
+        working-directory: app
+        run: bash e2e/ios-simulator.sh app/ios/build/Build/Products/Release-iphonesimulator/memr.app "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-simulator
+          path: ${{ runner.temp }}/shots
