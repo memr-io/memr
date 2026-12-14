@@ -52,6 +52,8 @@
     if (key === last) return;
     last = key;
     const n = ++seq;
+    // the frame has no color-scheme (it would be painted opaque), so its scrollbar takes the app's colors from the job
+    if (typeof job.scrollbar === "string" && /^#[0-9a-f]{3,8}$/i.test(job.scrollbar)) root.style.setProperty("scrollbar-color", `${job.scrollbar} transparent`);
     const mermaid = window.mermaid;
     if (!mermaid) { send({ event: "error", message: "Mermaid did not load." }); return; }
     mermaid.initialize({

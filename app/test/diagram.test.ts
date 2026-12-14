@@ -25,6 +25,7 @@ test("the job carries the text and the theme's colors", () => {
   assert.equal(j.themeVariables.primaryBorderColor, "#7fb89d");
   assert.equal(j.themeVariables.lineColor, "#cbc2ab");
   assert.equal(j.themeVariables.textColor, "#ebe4d3");
+  assert.equal(j.scrollbar, "#574f3c");
   for (const [k, v] of Object.entries(j.themeVariables)) assert.equal(typeof v, "string", k);
   assert.ok(!Object.values(j.themeVariables).includes(undefined as never));
 });
