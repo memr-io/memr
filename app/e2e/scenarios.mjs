@@ -57,6 +57,19 @@ export const scenarios = [
     },
   },
   {
+    name: "a page's [[links]] open the pages they name, and the page named lists it under Mentioned in",
+    async run(d, { tag }) {
+      const plan = await d.api("POST", "entities", { kind: "project", name: `${tag} Plan`, detail: `Next: [[${tag} Garden]] and [[${tag} Nowhere]].` });
+      const page = await d.open(DESKTOP, at("pages", plan.id));
+      await page.getByLabel(`${tag} Nowhere (no entry with this name yet)`).waitFor(T);
+      await page.locator("[dir=auto]", { hasText: /^Next: / }).getByRole("link", { name: `${tag} Garden` }).click(T);
+      await page.getByRole("heading", { name: `${tag} Garden`, level: 2 }).waitFor(T);
+      const mentioned = page.getByRole("heading", { name: /Mentioned in/i }).locator("..");
+      await mentioned.getByRole("link", { name: `${tag} Plan` }).waitFor(T);
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
     name: "adding a to-do reaches the database, with any name as its assignee (none is built in)",
     async run(d, { tag }) {
       const page = await d.open(DESKTOP);

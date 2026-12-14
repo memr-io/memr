@@ -9,6 +9,13 @@ let LANES = ["life", "education", "career", "home", "travel"].map((key) => ({ ke
 /** Old ids of renamed entries, as the service keeps them: an old id still finds the entry. */
 const renamed = new Map<string, string>();
 const byId = (id: string) => { const now = renamed.get(id) ?? id; return notes.find((n) => n.id === now); };
+/** As the server: each [[target]] (lowercased) to the note whose id it is, or the one note with that title, else null. */
+const mentionsIn = (text: string) => Object.fromEntries([...text.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]+)?\]\]/g)].map(([, raw]) => {
+  const t = raw.trim();
+  const named = notes.filter((c) => c.name.toLowerCase() === t.toLowerCase());
+  const hit = byId(t) ?? (named.length === 1 ? named[0] : null);
+  return [t.toLowerCase(), hit ? { id: hit.id, kind: hit.kind, title: hit.name } : null];
+}));
 const status = (n: Note) => n.status ?? (n.kind === "todo" ? "open" : null);
 const ref = (id: string) => { const n = byId(id); return n ? { id: n.id, name: n.name, status: status(n) ?? "open" } : null; };
 const openBlockers = (n: Note) => (n.blocked_by ?? []).map(ref).filter((r): r is NonNullable<typeof r> => !!r && r.status === "open");
@@ -78,7 +85,7 @@ const impl = {
     const refs = n.kind === "todo" ? { blockers: (n.blocked_by ?? []).map(ref).filter(Boolean), blocks: notes.filter((c) => c.blocked_by?.includes(n.id)).map((c) => ref(c.id)), blocked_by: n.blocked_by ?? [], project: parentOf(n) } : {};
     return delay({
       id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null, detail: n.detail ?? "", importance: 6, confidence: "confirmed", source: "", visibility: "private", sensitive: false,
-      meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: {}, backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
+      meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: mentionsIn(n.detail ?? ""), backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
       ...refs, ...(todos ? { todos } : {}),
     } as unknown as EntityDetail);
   },

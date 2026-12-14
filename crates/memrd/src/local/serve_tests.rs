@@ -665,6 +665,106 @@ async fn the_viewer_api_reads_what_the_tools_wrote() {
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// A page's [[links]] reach the pages they name, so the app draws them as links, and the page they name lists it under
+/// "Mentioned in". A name nothing has, and a name two pages share, reach nothing.
+#[tokio::test]
+async fn the_viewer_api_resolves_wikilinks_and_backlinks() {
+    let (Ok(admin), Ok(app_url)) = (
+        std::env::var("MEMR_TEST_PG"),
+        std::env::var("MEMR_TEST_PG_APP"),
+    ) else {
+        return;
+    };
+    let mut pg = Pg::connect(&admin).await.unwrap();
+    pg.bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
+    let app = router(
+        Db::new(app_url),
+        Services {
+            auth: Box::new(TokenAuth::new(TOKEN.into())),
+            tenancy: Box::new(OwnerTenancy),
+            entitlements: Box::new(LocalEntitlements),
+            capabilities: memr_server::selfhost_capabilities(),
+            pictures: None,
+            embedder: None,
+        },
+    );
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let page = |name: String| json!({"kind":"project","name":name});
+    let mvp = tool(&app, "add", page(format!("MVP {tag}"))).await;
+    let roadmap = tool(&app, "add", page(format!("Roadmap {tag}"))).await;
+    for _ in 0..2 {
+        tool(&app, "add", page(format!("Twin {tag}"))).await;
+    }
+    let detail = format!(
+        "**Pages:** [[mvp {tag}]] (first), [[Roadmap {tag}|later]], [[{}#Next]], [[Nowhere {tag}]], [[Twin {tag}]].",
+        roadmap["id"].as_str().unwrap()
+    );
+    let home = tool(
+        &app,
+        "add",
+        json!({"kind":"project","name":format!("Home {tag}"),"detail":detail}),
+    )
+    .await;
+    let ev = tool(&app, "add", json!({"kind":"event","title":format!("Kickoff {tag}"),"lane":"career","confidence":"confirmed","source":"from-test","detail":format!("Planned in [[MVP {tag}]].")})).await;
+
+    let (st, h) = get(
+        &app,
+        &format!("/api/entities/{}", home["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{h}");
+    let m = &h["mentions"];
+    assert_eq!(
+        m[format!("mvp {tag}")],
+        json!({"id": mvp["id"], "kind": "project", "title": format!("MVP {tag}")}),
+        "{h}"
+    );
+    assert_eq!(
+        m[format!("roadmap {tag}")]["id"],
+        roadmap["id"],
+        "a |label does not change the target: {h}"
+    );
+    assert_eq!(
+        m[roadmap["id"].as_str().unwrap().to_lowercase()]["id"],
+        roadmap["id"],
+        "an id reaches its page: {h}"
+    );
+    assert!(
+        m[format!("nowhere {tag}")].is_null()
+            && m.as_object()
+                .unwrap()
+                .contains_key(&format!("nowhere {tag}")),
+        "{h}"
+    );
+    assert!(
+        m[format!("twin {tag}")].is_null(),
+        "a shared title is ambiguous: {h}"
+    );
+
+    let (_, e) = get(&app, &format!("/api/events/{}", ev["id"].as_str().unwrap())).await;
+    assert_eq!(e["mentions"][format!("mvp {tag}")]["id"], mvp["id"], "{e}");
+
+    let (_, b) = get(
+        &app,
+        &format!("/api/entities/{}", mvp["id"].as_str().unwrap()),
+    )
+    .await;
+    let back: Vec<&Value> = b["backlinks"].as_array().unwrap().iter().collect();
+    assert!(
+        back.iter()
+            .any(|x| x["id"] == home["id"] && x["kind"] == "project"),
+        "{b}"
+    );
+    assert!(
+        back.iter()
+            .any(|x| x["id"] == ev["id"] && x["kind"] == "event"),
+        "{b}"
+    );
+    assert_eq!(b["mentions"], json!({}), "no links of its own: {b}");
+}
+
 async fn send(
     app: &axum::Router,
     method: &str,
