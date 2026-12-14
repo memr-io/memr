@@ -7,9 +7,11 @@ import * as hostModule from "@memr/host-tabs";
 import { startHost } from "../core/host";
 import { useLiveUpdates } from "../core/live";
 import { installable } from "../core/pwa";
+import { focusRing } from "../ui/focus";
 import { Shell } from "../ui/Shell";
 
 installable();
+focusRing();
 // react-native-screens leaves itself off on the web, and then the tab navigator stacks every visited view under the current
 // one, still visible to screen readers and in-page search. On, an inactive view is display: none.
 enableScreens(true);
