@@ -46,6 +46,9 @@ export interface Extensions {
   laneScope?(): Promise<string | null>;
   /** Several namespaces to switch between (hosted): the new app's header shows a switcher when this is given. */
   namespaces?: NamespaceSwitch;
+  /** Places outside the app the deployment links to from its navigation (memr.io: its blog), after the app's own views.
+   *  `href` is a full address; it opens in place on the web and in the browser on a phone. */
+  links?: { label: string; href: string }[];
 }
 
 /** The namespaces the person can switch between, and adding one where the plan allows. */

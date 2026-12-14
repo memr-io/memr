@@ -3,9 +3,9 @@ import { Link, usePathname } from "expo-router";
 import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { caps } from "../core/shared";
+import { caps, ext } from "../core/shared";
 import { TABS, tabFor, type Tab } from "../core/routes";
-import { TabIcon } from "./icons";
+import { OutIcon, TabIcon } from "./icons";
 import { useWide } from "./layout";
 import { StatusLine, StatusProvider } from "./status";
 import { NamespaceSwitcher } from "./Namespaces";
@@ -84,6 +84,14 @@ function Sidebar({ active }: { active: Tab | null }) {
           </Pressable>
         </Link>
       ))}
+      {(ext().links ?? []).map((x) => (
+        <Link key={x.href} href={x.href as never} asChild>
+          <Pressable accessibilityRole="link" style={styles.sideItem}>
+            <OutIcon size={16} color={t.muted} />
+            <Text style={{ color: t.ink, fontSize: size.body }}>{x.label}</Text>
+          </Pressable>
+        </Link>
+      ))}
     </View>
   );
 }
@@ -97,6 +105,14 @@ function TabBar({ active, bottom }: { active: Tab | null; bottom: number }) {
           <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined} style={styles.tab}>
             <TabIcon tab={x.tab} size={20} color={active === x.tab ? t.accent : t.muted} />
             <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 11 }}>{x.label}</Text>
+          </Pressable>
+        </Link>
+      ))}
+      {(ext().links ?? []).map((x) => (
+        <Link key={x.href} href={x.href as never} asChild>
+          <Pressable accessibilityRole="link" style={styles.tab}>
+            <OutIcon size={20} color={t.muted} />
+            <Text style={{ color: t.muted, fontSize: 11 }}>{x.label}</Text>
           </Pressable>
         </Link>
       ))}

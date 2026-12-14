@@ -2,6 +2,7 @@
 // need no icon font (memr.io's style-src policy would have to allow the font's @font-face). Decorative: the text beside
 // each one names it, so they are hidden from screen readers.
 // One module per icon: Metro does not tree-shake, so the package's index would bring all of them.
+import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import CheckMark from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
@@ -29,3 +30,6 @@ export function TabIcon({ tab, size = 18, color }: Props & { tab: Tab }) {
 export const Tick = ({ size = 12, color, strokeWidth = 3 }: Props) => <CheckMark size={size} color={color} strokeWidth={strokeWidth} {...hidden} />;
 export const Disclosure = ({ open, size = 14, color }: Props & { open: boolean }) =>
   open ? <ChevronDown size={size} color={color} {...hidden} /> : <ChevronRight size={size} color={color} {...hidden} />;
+
+/** A link out of the app (a deployment's own pages, Extensions.links). */
+export const OutIcon = ({ size = 18, color }: Props) => <ArrowUpRight size={size} color={color} strokeWidth={2} {...hidden} />;
