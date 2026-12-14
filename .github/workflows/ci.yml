@@ -2,6 +2,9 @@
 #   tested   on a push to main, looks for a pull request run of this workflow that already passed on exactly this tree (the
 #            squash merge of a pull request whose last run was against the same main); when there is one, the jobs below are
 #            skipped, so a change is built once. When main moved in between, the tree is new and everything runs.
+#            On a pull request that only moves the version (.github/version-only.sh), the jobs below are skipped too: a
+#            skipped job counts as passing for the required checks, so a release bump merges at once. It records no passing
+#            tree, so the push to main after the merge runs everything, and release.yml builds the tag.
 #   ui       type-checks, builds and unit-tests the app (app/, React Native for the web, served at /), runs its browser tests
 #            against a stub API and the fixture-backed mock client, then the retrieval harness
 #   rust     formatting, the updater script's tests, then every Rust test and the app's browser tests against a fresh database (db/test.sh)
@@ -30,8 +33,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      skip: ${{ steps.find.outputs.skip }}
+      skip: ${{ steps.find.outputs.skip || steps.bump.outputs.skip }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github
+      - name: Does this pull request only move the version?
+        id: bump
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          only=$(sh .github/version-only.sh "$REPO" "$BASE" "$HEAD")
+          echo "version only: $only"
+          [ "$only" = true ] && echo skip=true >> "$GITHUB_OUTPUT" || true
       - name: Has a pull request run already passed on this tree?
         id: find
         if: github.event_name == 'push'
