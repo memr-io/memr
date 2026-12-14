@@ -68,7 +68,7 @@ export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function Sea
 });
 
 const styles = StyleSheet.create({
-  wrap: { minWidth: 160, maxWidth: 320, flexShrink: 1, flexGrow: 1, zIndex: 10 },
+  wrap: { minWidth: 120, maxWidth: 320, flexShrink: 1, flexGrow: 1, zIndex: 10 },
   box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
   list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 6, gap: 1 },

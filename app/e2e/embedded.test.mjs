@@ -62,6 +62,9 @@ test("on a phone the switcher leaves the search box on the screen", async () => 
   await page.getByLabel("Namespace", { exact: true }).waitFor({ timeout: 15_000 });
   const box = await page.getByLabel("Search events, people and places").boundingBox();
   assert.ok(box && box.x + box.width <= 375, `search box ends at ${box && box.x + box.width}`);
+  // and the two sit side by side, not over each other
+  const ns = await page.getByLabel("Namespace", { exact: true }).boundingBox();
+  assert.ok(ns && ns.x + ns.width <= box.x, `switcher ends at ${ns && ns.x + ns.width}, search starts at ${box.x}`);
   await page.close();
 });
 
