@@ -1,6 +1,7 @@
 # Keeps the published images free of known, fixable vulnerabilities.
 #   scan       builds each image from this commit (linux/amd64) and scans it with Grype; fails on a CRITICAL or HIGH finding
-#              that has a fix. Runs on pull requests that touch an image, and on the schedule.
+#              that has a fix. Runs on pull requests that touch an image, and on the schedule; not on a pull request that only
+#              moves the version (bump, .github/version-only.sh), whose images are the ones the last change already scanned.
 #   published  (schedule only) scans the images people run today, ghcr.io/memr-io/<image>:latest, the same way.
 #   bases      (schedule only) checks each pinned base image against its tag: a new digest means the base was rebuilt
 #              (PostgreSQL, Alpine, Rust, Node or Docker shipped a fix) and the pin in the Dockerfile should move.
@@ -35,7 +36,29 @@ permissions:
   contents: read
 
 jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.check.outputs.only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github
+      - name: Does this pull request only move the version?
+        id: check
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "only=$(sh .github/version-only.sh "$REPO" "$BASE" "$HEAD")" >> "$GITHUB_OUTPUT"
+
   scan:
+    needs: bump
+    if: needs.bump.outputs.only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
