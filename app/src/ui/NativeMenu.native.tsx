@@ -45,7 +45,7 @@ function PlainMenu({ title, options, onPick, children }: Props) {
     <>
       <Pressable onPress={press}>{children}</Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.scrim} onPress={() => setOpen(false)}>
+        <Pressable style={[styles.scrim, { backgroundColor: t.scrim }]} onPress={() => setOpen(false)}>
           <View style={[styles.sheet, { backgroundColor: t.raised, borderColor: t.grid }]}>
             <Text style={[styles.title, { color: t.muted }]}>{title}</Text>
             {options.map((o) => (
@@ -63,7 +63,7 @@ function PlainMenu({ title, options, onPick, children }: Props) {
 }
 
 const styles = StyleSheet.create({
-  scrim: { flex: 1, justifyContent: "center", padding: 32, backgroundColor: "rgba(0,0,0,0.35)" },
+  scrim: { flex: 1, justifyContent: "center", padding: 32 },
   sheet: { borderRadius: radius * 2, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
   title: { fontSize: size.small, paddingHorizontal: 16, paddingVertical: 8 },
   row: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12 },

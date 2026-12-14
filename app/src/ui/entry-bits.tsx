@@ -9,7 +9,7 @@ import { radius, size, useTheme } from "./theme";
 
 export function LaneChip({ lane }: { lane: string }) {
   const t = useTheme();
-  const look = laneLook(useLanes(), lane, t.lanes);
+  const look = laneLook(useLanes(), lane, t);
   return <Text style={[styles.chip, { borderColor: look.color, color: t.ink }]}><Text style={{ color: look.color }}>● </Text>{look.label}</Text>;
 }
 

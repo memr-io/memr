@@ -10,7 +10,7 @@ import { size, useTheme } from "./theme";
 
 export function EventRow({ e, tasks = 0 }: { e: EventSummary; tasks?: number }) {
   const t = useTheme();
-  const look = laneLook(useLanes(), e.lane, t.lanes);
+  const look = laneLook(useLanes(), e.lane, t);
   const fuzzy = e.start_precision !== "day";
   return (
     <View role="listitem" style={{ borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: fuzzy ? "dashed" : "solid", paddingLeft: 10, paddingVertical: 6, marginVertical: 2, gap: 2 }}>
