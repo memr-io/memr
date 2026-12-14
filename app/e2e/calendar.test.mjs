@@ -1,0 +1,68 @@
+// The timeline calendar against the mock client (e2e/mock; dist-mock/): a month with its events, a picked day, the keys, phones.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { PHONE, start } from "./helpers.mjs";
+
+let h;
+before(async () => { h = await start("dist-mock"); });
+after(async () => { await h?.close(); });
+
+const day = (page, name) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+
+test("the calendar is a view of the timeline: a month, its events on their days, and a picked day's list", async () => {
+  const page = await h.open("/timeline");
+  await page.getByRole("group", { name: "Timeline view" }).getByRole("button", { name: "Calendar" }).click({ timeout: 15_000 });
+  await page.waitForURL(/\/timeline\/calendar/);
+  // this month, today picked and marked
+  const today = page.locator('[aria-current="date"]');
+  await today.waitFor();
+  assert.equal(await today.getAttribute("aria-pressed"), "true");
+  // Next month and back; a month with an event in the fixture
+  await page.goto(`${h.base}/timeline/calendar?m=2027-02`);
+  const trip = day(page, "Wednesday, February 10, 2027, 1 event: Trip to Lisbon");
+  await trip.waitFor({ timeout: 15_000 });
+  assert.ok(await trip.getByText("Trip to Lisbon").isVisible(), "a wide screen shows the title on its day");
+  await page.getByRole("heading", { name: "February 2027" }).waitFor();
+  await page.getByRole("button", { name: "Next month" }).click();
+  await page.getByRole("heading", { name: "March 2027" }).waitFor();
+  await page.getByRole("button", { name: "Previous month" }).click();
+  await page.getByRole("heading", { name: "February 2027" }).waitFor();
+  await trip.click();
+  await page.waitForURL(/d=2027-02-10/);
+  await page.getByRole("list", { name: /Events on Wednesday, February 10, 2027/ }).getByRole("link", { name: "Trip to Lisbon" }).click();
+  await page.getByRole("heading", { name: "Trip to Lisbon", level: 2 }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("arrow keys move the picked day, across months too, and focus follows", async () => {
+  const page = await h.open("/timeline/calendar?m=2026-05&d=2026-05-01");
+  const may1 = day(page, "Friday, May 1, 2026, 1 event: Started at Acme");
+  await may1.waitFor({ timeout: 15_000 });
+  await may1.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForURL(/d=2026-05-02/);
+  assert.match(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? ""), /^Saturday, May 2, 2026/);
+  await page.keyboard.press("ArrowUp"); // a week back: April
+  await page.waitForURL(/m=2026-04.*d=2026-04-25|d=2026-04-25.*m=2026-04/);
+  await page.getByRole("heading", { name: "April 2026" }).waitFor();
+  // only the picked day is in the Tab order
+  assert.equal(await page.locator('[data-day][tabindex="0"]').count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone a day shows dots, and tapping it lists its events; Add event starts on the picked day", async () => {
+  const page = await h.open("/timeline/calendar?m=2014-03", { viewport: PHONE });
+  const move = day(page, "Saturday, March 1, 2014, 1 event: Moved to Raleigh");
+  await move.waitFor({ timeout: 15_000 });
+  assert.equal(await move.getByText("Moved to Raleigh").count(), 0, "no titles on a phone");
+  await move.click();
+  await page.getByRole("list", { name: /Events on Saturday, March 1, 2014/ }).getByRole("link", { name: "Moved to Raleigh" }).waitFor();
+  await page.getByRole("button", { name: "Add event" }).click();
+  await page.waitForURL(/\/event\/new\?start=2014-03-01/);
+  await page.getByRole("heading", { name: "New event" }).waitFor();
+  assert.ok(await page.locator('input[value="2014-03-01"]').count(), "the start is filled in");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
