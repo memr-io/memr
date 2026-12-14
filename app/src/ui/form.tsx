@@ -32,7 +32,7 @@ export function Input(props: TextInputProps & { label: string }) {
   return <TextInput aria-label={label} placeholderTextColor={t.muted} {...rest} style={[look, style]} />;
 }
 
-/** One of a few values. The web gets a real <select>; a phone gets the system's menu (@react-native-menu/menu) on a button
+/** One of a few values. The web gets a real <select>; a phone gets the system's menu (@react-native-menu/menu; a plain list in Expo Go) on a button
  * that shows the current value. */
 export function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   const t = useTheme();
