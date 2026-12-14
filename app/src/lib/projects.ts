@@ -49,6 +49,23 @@ export function lastLines(text: string | null | undefined, n: number): { text: s
   return { text: lines.slice(-n).join("\n"), cut: lines.length > n };
 }
 
+const STAMP = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}) UTC\b/gm;
+
+/** A log or decisions note with each line's `2026-12-14 14:05 UTC` stamp shown in the reader's time zone, as
+ * `2026-12-14 9:05 AM` (`timeZone` and `locale` are for tests; left out, the device's own). Lines with only a date, written
+ * before lines carried the time, are left as they are. */
+export function localStamps(text: string, timeZone?: string, locale?: string): string {
+  return text.replace(STAMP, (all, day: string, h: string, m: string) => {
+    const at = new Date(`${day}T${h}:${m}:00Z`);
+    if (Number.isNaN(at.getTime())) return all;
+    // the date stays YYYY-MM-DD like the older lines; the time is written the reader's way
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at).map((x) => [x.type, x.value]));
+    const date = `${p.year}-${p.month}-${p.day}`;
+    const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
+    return `${date} ${time}`;
+  });
+}
+
 /** Role notes a page can show, picked from its direct children by subkind; the first of each role wins. */
 export function pickRoles<T extends { subkind?: string | null }>(children: T[]): Partial<Record<ShownRole, T>> {
   const out: Partial<Record<ShownRole, T>> = {};

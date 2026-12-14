@@ -3,7 +3,7 @@ import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Text, View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../../core/notes";
-import { SHOWN_ROLES, lastLines, plain, withoutRoles, type TodoView } from "../../core/shared";
+import { SHOWN_ROLES, lastLines, localStamps, plain, withoutRoles, type TodoView } from "../../core/shared";
 import { AddForm } from "../../ui/AddForm";
 import { Btn, Group, Meta, Seg, Tag } from "../../ui/bits";
 import { Backlinks } from "../../ui/entry-bits";
@@ -44,7 +44,7 @@ export default function Page() {
         const node = v.roleNodes[role];
         if (!node) return null;
         const text = v.roleText.get(node.id)?.detail ?? "";
-        const shown = role === "log" || role === "decisions" ? lastLines(text, 5) : { text, cut: false };
+        const shown = role === "log" || role === "decisions" ? lastLines(localStamps(text), 5) : { text, cut: false };
         return (
           <View key={role} style={{ gap: 2 }}>
             <Group title={label} />

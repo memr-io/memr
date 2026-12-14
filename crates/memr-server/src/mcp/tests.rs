@@ -1411,6 +1411,11 @@ async fn add_and_update_follow_hosted() {
         body.contains("(claude): Done: Measure: Measured the wall"),
         "{body}"
     );
+    // Each line starts with the date and time in UTC, so a day's lines keep their order.
+    let stamped =
+        regex::Regex::new(r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(claude\): Done: Measure:")
+            .unwrap();
+    assert!(stamped.is_match(body), "{body}");
     let (e, v) = call_tool(
         &mut cx,
         "update",

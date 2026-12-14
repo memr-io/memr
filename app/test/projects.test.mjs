@@ -41,3 +41,12 @@ test("roles are picked by subkind and hidden from the tree", () => {
   assert.deepEqual(withoutRoles(tree).map((n) => [n.id, n.children.map((c) => c.id)]), [["m", ["t"]]]);
   assert.ok(isRole("scratch") && !isRole("job") && !isRole(null));
 });
+
+test("log stamps in UTC show in the reader's time zone; date-only lines stay as they are", async () => {
+  const { localStamps } = await import("../src/lib/projects.ts");
+  const log = "2026-12-12 (claude-16): Done: keys\n2026-12-14 14:05 UTC (claude-24): Started the calendar\n2026-12-15 03:30 UTC (claude-24): Late one";
+  assert.equal(localStamps(log, "America/New_York", "en-US"),
+    "2026-12-12 (claude-16): Done: keys\n2026-12-14 9:05 AM (claude-24): Started the calendar\n2026-12-14 10:30 PM (claude-24): Late one");
+  assert.equal(localStamps(log, "UTC", "en-GB").split("\n")[1], "2026-12-14 14:05 (claude-24): Started the calendar");
+  assert.equal(localStamps("mid-line 2026-12-14 14:05 UTC stays", "UTC"), "mid-line 2026-12-14 14:05 UTC stays");
+});
