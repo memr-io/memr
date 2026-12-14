@@ -43,6 +43,16 @@ export function nestProjects(all: ProjectInput[], openParents: (string | null | 
   return tree;
 }
 
+/** The ids from a root of the outline down to `id` (both ends included), or [] when `id` is not in it. */
+export function pathTo(nodes: ProjectNode[], id: string): string[] {
+  for (const n of nodes) {
+    if (n.id === id) return [n.id];
+    const below = pathTo(n.children, id);
+    if (below.length) return [n.id, ...below];
+  }
+  return [];
+}
+
 /** The last `n` non-empty lines of a running note (a log, a list of decisions) and whether earlier lines were left out. */
 export function lastLines(text: string | null | undefined, n: number): { text: string; cut: boolean } {
   const lines = (text ?? "").split("\n").filter((l) => l.trim());

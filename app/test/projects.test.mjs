@@ -50,3 +50,11 @@ test("log stamps in UTC show in the reader's time zone; date-only lines stay as 
   assert.equal(localStamps(log, "UTC", "en-GB").split("\n")[1], "2026-12-14 14:05 (claude-24): Started the calendar");
   assert.equal(localStamps("mid-line 2026-12-14 14:05 UTC stays", "UTC"), "mid-line 2026-12-14 14:05 UTC stays");
 });
+
+test("pathTo walks from a root down to a page, and is empty for a page not in the outline", async () => {
+  const { pathTo } = await import("../src/lib/projects.ts");
+  const tree = nestProjects([p("a", "memr.io"), p("b", "MVP", "a"), p("c", "Billing", "b"), p("d", "House")], []);
+  assert.deepEqual(pathTo(tree, "c"), ["a", "b", "c"]);
+  assert.deepEqual(pathTo(tree, "d"), ["d"]);
+  assert.deepEqual(pathTo(tree, "zzz"), []);
+});
