@@ -34,7 +34,7 @@ export function Shell() {
             tabBarActiveTintColor: t.accent,
             tabBarInactiveTintColor: wide ? t.ink : t.muted,
             tabBarActiveBackgroundColor: wide ? t.page : undefined,
-            // the library sizes a sidebar like a Material drawer (360); five short names need far less, so Bar sets the width
+            // the library sizes a sidebar like a Material drawer (360); six short names need far less, so Bar sets the width
             // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
             tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: TABS.length }) },
             tabBarLabelStyle: { fontSize: wide ? size.body : 11 },
