@@ -440,6 +440,66 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
     Ok(Json(json!(out)))
 }
 
+/// The [[targets]] written in a text, as typed (trimmed): what comes before any `#section` or `|label`, as the app reads them.
+fn wiki_targets(text: &str) -> Vec<String> {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]+)?\]\]").unwrap()
+    });
+    let mut out: Vec<String> = RE
+        .captures_iter(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    out.dedup();
+    out
+}
+
+/// What the app needs to draw an entry's [[links]] as links: `mentions`, each written target (lowercased) to the entry it
+/// reaches, or null when it reaches none, and `backlinks`, the entries whose own [[links]] reach this one. Both come from
+/// the mention links the database keeps up to date as text changes, so they match what the connector's `get` says.
+async fn wiki(
+    pg: &mut Pg,
+    u: Uuid,
+    ns: Uuid,
+    id: &str,
+    r: &Value,
+) -> Result<(Value, Value), ApiErr> {
+    let written = wiki_targets(&format!("{}\n{}", text(&r["summary"]), text(&r["body"])));
+    let mut mentions = serde_json::Map::new();
+    if !written.is_empty() {
+        let reached = rows(pg, u, "select to_jsonb(x) from (select e.id, case when e.kind = 'event' then 'event' else e.type end as kind, e.title from public.link l join public.entry e on e.namespace_id = l.to_namespace_id and e.id = l.to_id where l.namespace_id = $1 and l.from_id = $2 and l.role = 'mention' and not e.deleted) x", &[&ns, &id]).await?;
+        for t in written {
+            let key = t.to_lowercase();
+            // A target names its entry by id, or by title when only one entry has that title (private.resolve_wikilink).
+            let by_id = reached.iter().find(|e| text(&e["id"]) == t);
+            let by_title: Vec<&Value> = reached
+                .iter()
+                .filter(|e| text(&e["title"]).to_lowercase() == key)
+                .collect();
+            let hit = by_id.or(if by_title.len() == 1 {
+                Some(by_title[0])
+            } else {
+                None
+            });
+            mentions.insert(
+                key,
+                hit.map_or(
+                    Value::Null,
+                    |e| json!({"id": e["id"], "kind": e["kind"], "title": e["title"]}),
+                ),
+            );
+        }
+    }
+    let back = rows(pg, u, "select public.backlinks($1, $2)", &[&ns, &id]).await?;
+    Ok((
+        Value::Object(mentions),
+        back.into_iter()
+            .next()
+            .filter(|v| v.is_array())
+            .unwrap_or_else(|| json!([])),
+    ))
+}
+
 /// To-dos inside a page or event, as `list_notes` works them out.
 async fn tasks_of(pg: &mut Pg, u: Uuid, ns: Uuid, parent: &str) -> Result<Vec<Value>, ApiErr> {
     let got = rows(pg, u, "select to_jsonb(t) from public.list_notes($1, 'todo', null, null, null, false, false, 100, $2) t", &[&ns, &parent]).await?;
@@ -475,6 +535,7 @@ pub(crate) async fn event_detail(
         rows(pg, u, "select to_jsonb(e) from (select id, title from public.entry where namespace_id = $1 and id = any($2)) e", &[&ns, &to_ids]).await?
     };
     let children = rows(pg, u, &format!("select to_jsonb(e) from (select {SUMMARY_COLS} from public.entry where namespace_id = $1 and parent_id = $2 and kind = 'event' and deleted = false order by sort_start) e"), &[&ns, &id]).await?;
+    let (mentions, backlinks) = wiki(pg, u, ns, id, &r).await?;
     let mut out = to_summary(&r);
     let o = out.as_object_mut().unwrap();
     for (k, v) in [
@@ -488,7 +549,7 @@ pub(crate) async fn event_detail(
         }).collect::<Vec<_>>())),
         ("children", json!(children.iter().map(to_summary).collect::<Vec<_>>())),
         ("tasks", json!(tasks_of(pg, u, ns, id).await?)),
-        ("mentions", json!({})), ("backlinks", json!([])),
+        ("mentions", mentions), ("backlinks", backlinks),
     ] {
         o.insert(k.into(), v);
     }
@@ -544,10 +605,11 @@ pub(crate) async fn entity_detail(
     } else {
         vec![]
     };
+    let (mentions, backlinks) = wiki(pg, u, ns, id, &r).await?;
     let o = out.as_object_mut().unwrap();
     o.insert("events".into(), json!(events));
-    o.insert("mentions".into(), json!({}));
-    o.insert("backlinks".into(), json!([]));
+    o.insert("mentions".into(), mentions);
+    o.insert("backlinks".into(), backlinks);
     if ty == "todo" {
         add_todo_detail(pg, u, ns, id, &r, o).await?;
     }
@@ -1070,4 +1132,18 @@ async fn task_counts(St(s): St<State>, h: HeaderMap, Query(q): Query<CountsQ>) -
         }
     }
     Ok(Json(Value::Object(out)))
+}
+
+#[cfg(test)]
+mod wiki_tests {
+    use super::wiki_targets;
+
+    #[test]
+    fn wiki_targets_reads_what_the_app_reads() {
+        assert_eq!(
+            wiki_targets("See [[MVP]], [[ Roadmap |later]], [[note:x#Next]] and [[]] or [[MVP]]."),
+            vec!["MVP", "Roadmap", "note:x", "MVP"]
+        );
+        assert!(wiki_targets("no links [here]").is_empty());
+    }
 }
