@@ -1,6 +1,9 @@
-/* The frame is transparent so the diagram sits on the page behind it; the SVG scales down to the frame's width. No color-scheme
-   here or on the frame element: a frame whose scheme differs from its element's is painted opaque. */
+/* The frame is transparent so the diagram sits on the page behind it. A diagram wider than the frame shrinks only until its
+   labels reach body-text size (diagram.js sets the width); past that it scrolls sideways inside #diagram, whose height
+   (scrollbar included) is what the frame is sized to. No color-scheme here or on the frame element: a frame whose scheme
+   differs from its element's is painted opaque. */
 html, body { margin: 0; padding: 0; background: transparent; }
 body { overflow: hidden; }
-#diagram { display: flex; justify-content: center; }
-#diagram svg { display: block; max-width: 100%; height: auto; }
+#diagram { overflow-x: auto; overflow-y: hidden; }
+#diagram svg { display: block; margin: 0 auto; height: auto; }
+#diagram:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
