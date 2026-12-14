@@ -15,11 +15,12 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
   const t = useTheme();
   const at = options.findIndex(([v]) => v === value);
   return (
-    <View role="group" aria-label={label} style={{ alignSelf: "flex-start" }}>
+    // as wide as its options want (80 each), never wider than the line it is on: a phone fits five
+    <View role="group" aria-label={label} style={{ width: "100%", maxWidth: options.length * 80 }}>
       <SegmentedControl values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
         onChange={(e) => onChange(options[e.nativeEvent.selectedSegmentIndex][0])}
         backgroundColor={t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
-        style={{ width: options.length * 80, height: 30 }} />
+        style={{ width: "100%", height: 30 }} />
     </View>
   );
 }

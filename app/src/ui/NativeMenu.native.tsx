@@ -1,7 +1,7 @@
 // The system's own pull-down menu on iOS and Android (@react-native-menu/menu), opened by a tap on its child.
 // Expo Go has no @react-native-menu/menu (it is a native module only real builds include), so there a tap opens a plain
 // list instead: iOS's action sheet, or a small sheet of rows on Android. The menu library is only loaded outside Expo Go.
-import Constants, { ExecutionEnvironment } from "expo-constants";
+import { isRunningInExpoGo } from "expo";
 import { useState, type ComponentType, type ReactNode } from "react";
 import { ActionSheetIOS, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { MenuOption } from "./NativeMenu";
@@ -11,7 +11,8 @@ export type { MenuOption };
 type Props = { title: string; options: MenuOption[]; onPick: (id: string) => void; children: ReactNode };
 
 /** True inside the Expo Go app, which only carries the native modules Expo ships. */
-export const inExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+// (Not expo-constants' executionEnvironment: Expo Go 58 reports "bare" there.)
+export const inExpoGo = isRunningInExpoGo();
 
 type MenuViewProps = {
   title: string; shouldOpenOnLongPress: boolean; children: ReactNode;

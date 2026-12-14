@@ -17,6 +17,9 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.getByLabel("Title", { exact: true }).fill("Moved to Durham");
   await page.getByLabel("Start", { exact: true }).pressSequentially("20190704");
   assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
+  // a date that arrives all at once (pasted, autofilled) is laid out too
+  await page.getByLabel("Start", { exact: true }).fill("20190704");
+  assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
   await page.getByLabel("Lane", { exact: true }).selectOption("home");
   // the browser's own <select>, in the app's font and size rather than the default serif
   const font = await page.getByLabel("Lane", { exact: true }).evaluate((s) => [getComputedStyle(s).fontFamily, getComputedStyle(s).fontSize]);

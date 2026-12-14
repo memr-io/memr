@@ -70,7 +70,8 @@ export function DateField({ label, value, onChange, disabled }: { label: string;
   const t = useTheme();
   const id = useId();
   // Only reformat while typing at the end (a longer value than before), so deleting a dash isn't fought.
-  const typed = (next: string) => onChange(next.length > value.length && next.startsWith(value) ? formatDigits(next) : next);
+  // A date that arrives all at once as digits (pasted, autofilled) is laid out too.
+  const typed = (next: string) => onChange((next.length > value.length && next.startsWith(value)) || /^\d{5,8}$/.test(next) ? formatDigits(next) : next);
   return (
     <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
       <Input label={label} value={disabled ? "" : value} onChangeText={typed} editable={!disabled} inputMode="numeric" placeholder="YYYY-MM-DD"

@@ -2,8 +2,8 @@
 // Expo Router's tab navigator (react-navigation's bottom tabs): a bar along the bottom on phones, a sidebar on wide screens.
 import { Link } from "expo-router";
 import { BottomTabBar, Tabs, type BottomTabBarProps } from "expo-router/tabs";
-import { useEffect, useRef, type ComponentRef } from "react";
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps, ext } from "../core/shared";
 import { TABS, UNTABBED } from "../core/routes";
@@ -28,13 +28,15 @@ export function Shell() {
           tabBar={(props) => <Bar {...props} wide={wide} />}
           screenOptions={{
             headerShown: false,
+            // on Android the bar otherwise rides up above the keyboard and covers what is being typed
+            tabBarHideOnKeyboard: true,
             tabBarPosition: wide ? "left" : "bottom",
             tabBarActiveTintColor: t.accent,
             tabBarInactiveTintColor: wide ? t.ink : t.muted,
             tabBarActiveBackgroundColor: wide ? t.page : undefined,
             // the library sizes a sidebar like a Material drawer (360); five short names need far less, so Bar sets the width
             // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
-            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: 1 }) },
+            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: TABS.length }) },
             tabBarLabelStyle: { fontSize: wide ? size.body : 11 },
             sceneStyle: { backgroundColor: t.page },
           }}>
@@ -58,6 +60,9 @@ export function Shell() {
 function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
   const t = useTheme();
   const links = ext().links ?? [];
+  const insets = useSafeAreaInsets();
+  // Android lifts the bar above the keyboard: the library hides its own part (tabBarHideOnKeyboard), and this the rest.
+  if (useKeyboardUp() && !wide && Platform.OS === "android") return null;
   return (
     <View role="navigation" aria-label="Views" testID={wide ? "sidebar" : "tabbar"}
       style={[{ backgroundColor: t.surface, borderColor: t.grid }, wide ? styles.side : styles.bottom]}>
@@ -66,7 +71,7 @@ function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
         <BottomTabBar {...props} />
         {links.map((x) => (
           <Link key={x.href} href={x.href as never} asChild>
-            <Pressable accessibilityRole="link" style={wide ? styles.sideLink : styles.tabLink}>
+            <Pressable accessibilityRole="link" style={wide ? styles.sideLink : StyleSheet.flatten([styles.tabLink, { paddingBottom: insets.bottom }])}>
               <View style={wide ? styles.sideIcon : undefined}><OutIcon size={wide ? 16 : 20} color={t.muted} /></View>
               <Text style={[{ color: wide ? t.ink : t.muted, fontSize: wide ? size.body : 11 }, wide && styles.sideLabel]}>{x.label}</Text>
             </Pressable>
@@ -75,6 +80,17 @@ function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
       </View>
     </View>
   );
+}
+
+function useKeyboardUp(): boolean {
+  const [up, setUp] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const shown = Keyboard.addListener("keyboardDidShow", () => setUp(true));
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setUp(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
+  return up;
 }
 
 function Header() {
@@ -129,5 +145,6 @@ const styles = StyleSheet.create({
   sideLink: { flexDirection: "row", alignItems: "center", marginHorizontal: 15, paddingHorizontal: 5, paddingVertical: 7 },
   sideIcon: { minWidth: 25, alignItems: "center" },
   sideLabel: { marginStart: 10 },
-  tabLink: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10, gap: 2 },
+  // one more column of the bar (flex 1 against the tabs' TABS.length)
+  tabLink: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 },
 });

@@ -32,6 +32,8 @@ export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function Sea
         value={q}
         onChangeText={(v) => { setQ(v); setOpen(true); }}
         onSubmitEditing={submit}
+        // no autocorrect or capitals changing what is looked for
+        autoCorrect={false} autoCapitalize="none" spellCheck={false}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150) /* a tap on a suggestion lands first */}
         onKeyPress={(e) => {
