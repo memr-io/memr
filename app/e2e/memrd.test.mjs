@@ -114,23 +114,23 @@ const brand = (page) => page.getByRole("banner").getByRole("link").first();
 
 test("memrd · Settings · About: the install's name becomes the title, is kept, and goes back to memr", { skip }, async () => {
   const page = await open(DESKTOP, "/settings?tab=about");
-  await page.waitForFunction(() => document.title === "memr", null, T);
+  await page.waitForFunction(() => document.title === "Settings · memr", null, T);
   const input = page.getByRole("textbox", { name: "Name of this install" });
   await input.waitFor(T);
   const name = `<b>${tag}</b> & home`;
   await input.fill(name);
   await page.getByRole("button", { name: "Save name" }).click();
   await page.getByRole("status").filter({ hasText: "Saved." }).waitFor(T);
-  assert.equal(await page.title(), name, "the tab title changes at once");
+  assert.equal(await page.title(), `Settings · ${name}`, "the tab title changes at once");
   await page.reload();
-  await page.waitForFunction((n) => document.title === n, name, T);
+  await page.waitForFunction((n) => document.title === `Settings · ${n}`, name, T);
   await page.getByRole("link", { name, exact: true }).first().waitFor(T); // the header's brand, as text
   assert.equal(await page.locator("b").filter({ hasText: tag }).count(), 0, "shown as text, not markup");
   await page.waitForFunction((n) => document.querySelector('input[aria-label="Name of this install"]')?.value === n, name, T);
   await input.fill("");
   await page.getByRole("button", { name: "Save name" }).click();
   await page.getByRole("status").filter({ hasText: "memr again" }).waitFor(T);
-  assert.equal(await page.title(), "memr");
+  assert.equal(await page.title(), "Settings · memr");
   assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0, "no sign-in here (MEMR_AUTH=none), so nothing to sign out of");
   assert.deepEqual(page.errors, []);
 });
