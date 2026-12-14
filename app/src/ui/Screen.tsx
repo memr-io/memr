@@ -5,7 +5,7 @@ import { TABS } from "../core/routes";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
-const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/"]);
+const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/"]);
 
 /** A screen's scrolling body with its title. */
 export function Screen({ title, children }: { title: string; children?: ReactNode }) {

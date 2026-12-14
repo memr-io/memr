@@ -1,19 +1,17 @@
 // The timeline as a list: events by year (newest first, or oldest), with what is coming up on top. Auto detail leaves out the
 // small things (importance under 3, like single flights); ?all=1 shows everything.
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { addDays, byYear } from "../../core/feed";
-import { laneLook, useLanes } from "../../core/lanes";
-import { entryPath } from "../../core/markdown";
 import { errorText } from "../../core/notes";
-import { api, describeDates, plain, type EventSummary } from "../../core/shared";
+import { api } from "../../core/shared";
 import { today } from "../../core/today";
-import { Btn, Group, Meta, ROW } from "../../ui/bits";
+import { Btn, Group, Meta } from "../../ui/bits";
+import { EventRow as Item } from "../../ui/EventRow";
 import { Screen } from "../../ui/Screen";
 import { TimelineViews } from "../../ui/TimelineViews";
-import { size, useTheme } from "../../ui/theme";
 
 const PAGE = 120;
 
@@ -64,18 +62,5 @@ export default function Timeline() {
         </>
       ) : null}
     </Screen>
-  );
-}
-
-function Item({ e, tasks = 0 }: { e: EventSummary; tasks?: number }) {
-  const t = useTheme();
-  const look = laneLook(useLanes(), e.lane, t.lanes);
-  const fuzzy = e.start_precision !== "day";
-  return (
-    <View role="listitem" style={{ borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: fuzzy ? "dashed" : "solid", paddingLeft: 10, paddingVertical: 6, marginVertical: 2, gap: 2 }}>
-      <Meta>{look.label} · {describeDates(e)}{tasks ? ` · ${tasks} open task${tasks === 1 ? "" : "s"}` : ""}</Meta>
-      <Link href={entryPath("event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body, fontWeight: "500" }}>{plain(e.title)}</Link>
-      {e.summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: size.small }}>{plain(e.summary)}</Text> : null}
-    </View>
   );
 }
