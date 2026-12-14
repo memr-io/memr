@@ -15,6 +15,6 @@ test("old addresses go to the same place in the new app", () => {
   assert.equal(fromLegacy("", "#entity=%E0%A4%A"), "/entry/%25E0%25A4%25A");
 });
 
-test("five views, so a phone's tab bar has room for every one", () => {
-  assert.deepEqual(TABS.map((x) => x.tab), ["todos", "pages", "timeline", "changes", "settings"]);
+test("six views, so a phone's tab bar has room for every one", () => {
+  assert.deepEqual(TABS.map((x) => x.tab), ["todos", "pages", "timeline", "people", "changes", "settings"]);
 });

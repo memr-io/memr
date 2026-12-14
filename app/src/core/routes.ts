@@ -5,17 +5,19 @@
 //   /todos                  my to-dos (?view=open|plan|done, ?who=)
 //   /pages, /pages/<id>     the outline of pages, one page
 //   /timeline, /timeline/graph, /timeline/calendar (?m=YYYY-MM, ?d=YYYY-MM-DD)
+//   /people                 people, places and orgs (?kind=person|place|org)
 //   /event/<id>, /entry/<id>  one event, one note of any kind
 //   /changes, /settings, /search?q=
 
-export type Tab = "todos" | "pages" | "timeline" | "changes" | "settings";
+export type Tab = "todos" | "pages" | "timeline" | "people" | "changes" | "settings";
 
 /** The app's views, in the order the tab bar (a sidebar on wide screens) shows them. `route` is the screen in app/ that holds the
- * view: pages and timeline are folders, so a page or the graph keeps its view lit. Five, so a phone's tab bar never needs "More". */
+ * view: pages and timeline are folders, so a page or the graph keeps its view lit. Six: past that a phone's tab bar would need "More". */
 export const TABS: { tab: Tab; route: string; label: string }[] = [
   { tab: "todos", route: "todos", label: "To-dos" },
   { tab: "pages", route: "pages", label: "Pages" },
   { tab: "timeline", route: "timeline", label: "Timeline" },
+  { tab: "people", route: "people", label: "People" },
   { tab: "changes", route: "changes", label: "Changes" },
   { tab: "settings", route: "settings", label: "Settings" },
 ];

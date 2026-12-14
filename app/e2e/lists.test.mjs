@@ -98,3 +98,31 @@ test("a page that no longer exists says so", async () => {
   await page.getByText("This page no longer exists.").waitFor({ timeout: 15_000 });
   await page.close();
 });
+
+test("People lists people, places and orgs by name, adds one, and opens it", async () => {
+  const page = await h.open("/people");
+  const side = page.getByTestId("sidebar");
+  await side.waitFor({ timeout: 15_000 });
+  assert.equal(await side.getByRole("tab", { name: /People/ }).getAttribute("aria-selected"), "true");
+  await page.getByText("No people yet.").waitFor();
+  const add = page.getByRole("form", { name: "Add" });
+  for (const name of ["Zoe Park", "Ana Lima"]) {
+    await add.getByRole("textbox", { name: "Name" }).fill(name);
+    await add.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("link", { name }).waitFor();
+  }
+  const names = await page.getByRole("list").last().getByRole("link").allInnerTexts();
+  assert.deepEqual(names, ["Ana Lima", "Zoe Park"]);
+  // Places is the next kind: its own list, its own add form, and its place in the address.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: /Places/ }).click();
+  await page.waitForURL(/\/people\?kind=place$/);
+  await page.getByText("No places yet.").waitFor();
+  assert.ok(await page.getByPlaceholder("Add a place…").isVisible());
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: /People/ }).click();
+  await page.waitForURL(/\/people$/);
+  await page.getByRole("link", { name: "Ana Lima" }).click();
+  await page.waitForURL(/\/entry\/person%3Aana-lima$/);
+  await page.getByRole("heading", { name: "Ana Lima", level: 2 }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
