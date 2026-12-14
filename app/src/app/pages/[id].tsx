@@ -1,7 +1,7 @@
-// One page: where it sits, its write-up and working notes, then what is inside it (Inside, or its to-dos as Open, Plan, Done).
+// One page: where it sits (a trail, and the page tree: a column on wide screens, behind a button on phones), its write-up and working notes, then what is inside it (Inside, or its to-dos as Open, Plan, Done).
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect } from "react";
-import { Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../../core/notes";
 import { SHOWN_ROLES, lastLines, localStamps, plain, withoutRoles, type TodoView } from "../../core/shared";
 import { AddForm } from "../../ui/AddForm";
@@ -9,9 +9,11 @@ import { Btn, Group, Meta, Seg, Tag } from "../../ui/bits";
 import { Backlinks } from "../../ui/entry-bits";
 import { Markdown } from "../../ui/Markdown";
 import { NotesBody } from "../../ui/NotesBody";
+import { useWide } from "../../ui/layout";
 import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
 import { useTheme } from "../../ui/theme";
+import { PageTree } from "../../ui/Trees";
 
 const VIEWS: [TodoView, string][] = [["tree", "Inside"], ["open", "Open"], ["plan", "Plan"], ["done", "Done"]];
 
@@ -20,6 +22,8 @@ export default function Page() {
   const router = useRouter();
   const t = useTheme();
   const say = useSay();
+  const wide = useWide();
+  const [treeShown, setTreeShown] = useState(false);
   const todoView = (VIEWS.find(([v]) => v === p.view)?.[0] ?? "tree") as TodoView;
   const treeShowDone = p.done === "1";
   const q = useNotes({ place: "pages", pageId: p.id, todoView, todoWho: "", treeShowDone });
@@ -30,7 +34,7 @@ export default function Page() {
   useEffect(() => { if (scope && scope.id !== p.id) router.replace(`/pages/${encodeURIComponent(scope.id)}` as never); }, [scope, p.id, router]);
   if (v && !scope && !q.isFetching) return <Screen title="Not found"><Meta>This page no longer exists.</Meta><Link href="/pages" style={{ color: t.accent }}>All pages</Link></Screen>;
   const emptyPage = !!scope && todoView === "tree" && !!v?.tree && !withoutRoles(v.tree.children).length;
-  return (
+  const screen = (
     <Screen title={scope ? plain(scope.name) : "…"}>
       <View role="navigation" aria-label="Where this page is" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
         <Link href="/pages" style={{ color: t.accent, fontSize: 13 }}>Pages</Link>
@@ -38,6 +42,8 @@ export default function Page() {
           <Text key={a.id} style={{ color: t.muted, fontSize: 13 }}> › <Link href={`/pages/${encodeURIComponent(a.id)}`} style={{ color: t.accent }}>{plain(a.name)}</Link></Text>
         ))}
       </View>
+      {!wide ? <View style={{ alignSelf: "flex-start" }}><Btn text={treeShown ? "Hide page tree" : "Page tree"} onPress={() => setTreeShown((x) => !x)} /></View> : null}
+      {!wide && treeShown ? <View style={[styles.treeBox, { borderColor: t.grid, backgroundColor: t.surface }]}><PageTree currentId={scope?.id ?? p.id} /></View> : null}
       {scope ? <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}><Btn text="Edit" onPress={() => router.push(`/entry/${encodeURIComponent(scope.id)}/edit` as never)} /><Tag text={scope.kind} />{((scope.meta as { tags?: string[] }).tags ?? []).map((x) => <Tag key={x} text={x} />)}</View> : null}
       {scope?.detail ? <Markdown text={scope.detail} mentions={scope.mentions} /> : null}
       {v ? SHOWN_ROLES.map(([role, label]) => {
@@ -63,4 +69,21 @@ export default function Page() {
       {scope ? <Backlinks items={scope.backlinks} /> : null}
     </Screen>
   );
+  if (!wide) return screen;
+  return (
+    <View style={styles.row}>
+      <ScrollView style={[styles.side, { borderColor: t.grid, backgroundColor: t.surface }]} contentContainerStyle={styles.sideIn}>
+        <PageTree currentId={scope?.id ?? p.id} />
+      </ScrollView>
+      <View style={styles.main}>{screen}</View>
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  row: { flex: 1, flexDirection: "row" },
+  side: { width: 240, flexGrow: 0, flexShrink: 0, borderRightWidth: StyleSheet.hairlineWidth },
+  sideIn: { paddingVertical: 12, paddingHorizontal: 8 },
+  main: { flex: 1, minWidth: 0 },
+  treeBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, padding: 8 },
+});

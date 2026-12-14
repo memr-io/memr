@@ -1,7 +1,7 @@
 // The to-do and page lists against the fixture-backed mock client (e2e/mock; dist-mock/, from `npm run build:mock`).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { start } from "./helpers.mjs";
+import { PHONE, start } from "./helpers.mjs";
 
 let h;
 before(async () => { h = await start("dist-mock"); });
@@ -77,9 +77,10 @@ test("a page shows where it sits, its working notes and what is inside", async (
   await page.getByRole("heading", { name: "Launch", level: 2 }).waitFor();
   const trail = page.getByRole("navigation", { name: "Where this page is" });
   assert.ok(await trail.getByRole("link", { name: "Acme Notes" }).isVisible());
-  // Inside: pages and to-dos nested at any depth.
-  await page.getByRole("link", { name: "Beta program" }).waitFor();
-  assert.ok(await page.getByRole("link", { name: "Write the exit survey" }).isVisible());
+  // Inside: pages and to-dos nested at any depth (its rows, not the page tree beside them).
+  const inside = (name) => page.getByRole("link", { name }).and(page.locator("[data-row]"));
+  await inside("Beta program").waitFor();
+  assert.ok(await inside("Write the exit survey").isVisible());
   // Its to-dos as Open.
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.getByRole("heading", { name: /Ready to start/ }).waitFor();
@@ -89,6 +90,38 @@ test("a page shows where it sits, its working notes and what is inside", async (
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor();
   await page.getByRole("heading", { name: /Rules/ }).waitFor();
   assert.ok(await page.getByText("Export added to Settings", { exact: false }).isVisible(), "the log's last lines");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a page shows the page tree beside it on wide screens, its branch open and itself marked", async () => {
+  const page = await h.open("/pages/project%3Abeta");
+  const tree = page.getByRole("navigation", { name: "Page tree" });
+  await tree.getByRole("link", { name: "Beta program" }).waitFor({ timeout: 15_000 });
+  assert.equal(await tree.getByRole("link", { name: "Beta program" }).getAttribute("aria-current"), "page");
+  // Its parents and their other pages are open; nothing in the tree is a to-do.
+  for (const name of ["Acme Notes", "Launch", "Backlog", "Decisions"]) assert.ok(await tree.getByRole("link", { name, exact: true }).isVisible(), name);
+  assert.equal(await tree.getByText("Write the exit survey").count(), 0);
+  // A folded branch opens, and a page opened from the tree becomes the marked one.
+  await tree.getByRole("button", { name: "Collapse Launch" }).click();
+  await tree.getByRole("link", { name: "Beta program" }).waitFor({ state: "detached" });
+  await tree.getByRole("link", { name: "Backlog" }).click();
+  await page.getByRole("heading", { name: "Backlog", level: 2 }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Page tree"] [aria-current="page"]')?.textContent === "Backlog");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone the page tree is behind a button", async () => {
+  const page = await h.open("/pages/project%3Abeta", { viewport: PHONE });
+  await page.getByRole("heading", { name: "Beta program", level: 2 }).waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("navigation", { name: "Page tree" }).count(), 0);
+  await page.getByRole("button", { name: "Page tree" }).click();
+  const tree = page.getByRole("navigation", { name: "Page tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor();
+  assert.equal(await tree.getByRole("link", { name: "Beta program" }).getAttribute("aria-current"), "page");
+  await page.getByRole("button", { name: "Hide page tree" }).click();
+  await tree.waitFor({ state: "detached" });
   assert.deepEqual(page.errors, []);
   await page.close();
 });
