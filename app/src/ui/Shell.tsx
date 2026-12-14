@@ -37,13 +37,17 @@ export function Shell() {
             // the library sizes a sidebar like a Material drawer (360); six short names need far less, so Bar sets the width
             // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
             tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: TABS.length }) },
-            tabBarLabelStyle: { fontSize: wide ? size.body : 11 },
+            // wide screens get a narrow rail (the library's Material variant, the only one that puts a sidebar's labels under
+            // the icons), so the pages have the room; phones keep the bottom bar
+            tabBarVariant: wide ? "material" : "uikit",
+            tabBarLabelPosition: wide ? "below-icon" : undefined,
+            tabBarLabelStyle: { fontSize: wide ? 12 : 11 },
             sceneStyle: { backgroundColor: t.page },
           }}>
           {TABS.map((x) => (
             <Tabs.Screen key={x.tab} name={x.route} options={{
               title: x.label,
-              tabBarIcon: ({ color }) => <TabIcon tab={x.tab} size={wide ? 16 : 20} color={String(color)} />,
+              tabBarIcon: ({ color }) => <TabIcon tab={x.tab} size={20} color={String(color)} />,
             }} />
           ))}
           {UNTABBED.map((name) => <Tabs.Screen key={name} name={name} options={{ href: null }} />)}
@@ -72,8 +76,8 @@ function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
         {links.map((x) => (
           <Link key={x.href} href={x.href as never} asChild>
             <Pressable accessibilityRole="link" style={wide ? styles.sideLink : StyleSheet.flatten([styles.tabLink, { paddingBottom: insets.bottom }])}>
-              <View style={wide ? styles.sideIcon : undefined}><OutIcon size={wide ? 16 : 20} color={t.muted} /></View>
-              <Text style={[{ color: wide ? t.ink : t.muted, fontSize: wide ? size.body : 11 }, wide && styles.sideLabel]}>{x.label}</Text>
+              <OutIcon size={20} color={t.muted} />
+              <Text style={{ color: wide ? t.ink : t.muted, fontSize: wide ? 12 : 11 }}>{x.label}</Text>
             </Pressable>
           </Link>
         ))}
@@ -138,13 +142,13 @@ const styles = StyleSheet.create({
   brand: { fontSize: size.title, fontWeight: "600" },
   version: { fontSize: size.small },
   body: { flex: 1 },
-  side: { width: 220, borderRightWidth: StyleSheet.hairlineWidth },
+  // a rail: room for the longest label ("Timeline", "Settings") under its icon, inside the library's 12 of padding at the
+  // sides and each item's own 10
+  side: { width: 96, borderRightWidth: StyleSheet.hairlineWidth },
   bottom: { borderTopWidth: StyleSheet.hairlineWidth },
   row: { flexDirection: "row" },
-  // the library's sidebar item: 15 in from the edge, 5 of padding, the icon centred in 25, the label 10 after it
-  sideLink: { flexDirection: "row", alignItems: "center", marginHorizontal: 15, paddingHorizontal: 5, paddingVertical: 7 },
-  sideIcon: { minWidth: 25, alignItems: "center" },
-  sideLabel: { marginStart: 10 },
+  // as the library's rail items: the icon over its label, centred
+  sideLink: { alignItems: "center", gap: 2, marginHorizontal: 6, paddingVertical: 8 },
   // one more column of the bar (flex 1 against the tabs' TABS.length)
   tabLink: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 },
 });

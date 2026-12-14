@@ -39,6 +39,11 @@ test("wide screens get a sidebar; following it changes the address and lights th
   await page.waitForURL(/\/pages$/);
   assert.equal(await side.getByRole("tab", { name: /Pages/ }).getAttribute("aria-selected"), "true");
   assert.equal(await page.getByTestId("tabbar").count(), 0);
+  // a narrow rail: each label under its icon
+  const rail = await side.boundingBox();
+  assert.ok(rail.width <= 100, `the sidebar is ${rail.width} wide`);
+  const tab = await side.getByRole("tab", { name: /Settings/ }).boundingBox();
+  assert.ok(tab.x >= rail.x && tab.x + tab.width <= rail.x + rail.width + 1, "the longest label fits");
   await page.close();
 });
 
