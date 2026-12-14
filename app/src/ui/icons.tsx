@@ -6,7 +6,6 @@ import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import CheckMark from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import GitBranch from "lucide-react-native/icons/git-branch";
 import History from "lucide-react-native/icons/history";
 import ListChecks from "lucide-react-native/icons/list-checks";
 import Rows3 from "lucide-react-native/icons/rows-3";
@@ -15,7 +14,7 @@ import StickyNote from "lucide-react-native/icons/sticky-note";
 import type { Tab } from "../core/routes";
 
 const TAB_ICONS: Record<Tab, typeof CheckMark> = {
-  todos: ListChecks, pages: StickyNote, timeline: Rows3, graph: GitBranch, changes: History, settings: Settings,
+  todos: ListChecks, pages: StickyNote, timeline: Rows3, changes: History, settings: Settings,
 };
 
 type Props = { size?: number; color: string; strokeWidth?: number };

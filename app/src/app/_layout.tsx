@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Slot } from "expo-router";
 import { Fragment, useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { enableScreens } from "react-native-screens";
 import * as hostModule from "@memr/host-tabs";
 import { startHost } from "../core/host";
 import { useLiveUpdates } from "../core/live";
@@ -10,6 +10,9 @@ import { installable } from "../core/pwa";
 import { Shell } from "../ui/Shell";
 
 installable();
+// react-native-screens leaves itself off on the web, and then the tab navigator stacks every visited view under the current
+// one, still visible to screen readers and in-page search. On, an inactive view is display: none.
+enableScreens(true);
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
 
@@ -31,7 +34,7 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <Live />
-      <Shell><Slot /></Shell>
+      <Shell />
     </QueryClientProvider>
   );
 }

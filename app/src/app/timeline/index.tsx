@@ -12,6 +12,7 @@ import { api, describeDates, plain, type EventSummary } from "../../core/shared"
 import { today } from "../../core/today";
 import { Btn, Group, Meta, ROW } from "../../ui/bits";
 import { Screen } from "../../ui/Screen";
+import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme } from "../../ui/theme";
 
 const PAGE = 120;
@@ -41,6 +42,7 @@ export default function Timeline() {
   const list = d ? (oldestFirst ? d.past : [...d.past].reverse()) : [];
   return (
     <Screen title="Timeline">
+      <TimelineViews at="list" />
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
       {!d && q.isPending ? <Meta>Loading…</Meta> : null}
       {d ? (

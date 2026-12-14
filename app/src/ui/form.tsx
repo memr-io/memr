@@ -6,6 +6,7 @@ import { formatDigits } from "../core/shared";
 import { Check } from "./Check";
 import { pickerDay } from "./pick-day";
 import { Disclosure } from "./icons";
+import { NativeMenu } from "./NativeMenu";
 import { radius, size, useTheme } from "./theme";
 import { webSelectStyle } from "./web-select";
 
@@ -31,7 +32,8 @@ export function Input(props: TextInputProps & { label: string }) {
   return <TextInput aria-label={label} placeholderTextColor={t.muted} {...rest} style={[look, style]} />;
 }
 
-/** One of a few values. The web gets a real <select>; a phone gets the options as a list to tap. */
+/** One of a few values. The web gets a real <select>; a phone gets the system's menu (@react-native-menu/menu) on a button
+ * that shows the current value. */
 export function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   const t = useTheme();
   const look = useInputStyle();
@@ -43,14 +45,13 @@ export function Choice<T extends string | number>({ label, value, options, onCha
     }, options.map(([v, text]) => createElement("option", { key: String(v), value: String(v) }, text)));
   }
   return (
-    <View role="radiogroup" aria-label={label} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {options.map(([v, text]) => (
-        <Pressable key={String(v)} role="radio" aria-checked={v === value} onPress={() => onChange(v)}
-          style={[styles.opt, { borderColor: v === value ? t.accent : t.grid, backgroundColor: v === value ? t.accent : "transparent" }]}>
-          <Text style={{ color: v === value ? t.page : t.ink, fontSize: size.small }}>{text}</Text>
-        </Pressable>
-      ))}
-    </View>
+    <NativeMenu title={label} options={options.map(([v, text]) => ({ id: String(v), title: text, on: v === value }))}
+      onPick={(id) => onChange(options.find(([v]) => String(v) === id)![0])}>
+      <View aria-label={label} role="button" style={[look, styles.menuButton]}>
+        <Text style={{ color: t.ink, fontSize: size.body }}>{options.find(([v]) => v === value)?.[1] ?? ""}</Text>
+        <Disclosure open color={t.muted} />
+      </View>
+    </NativeMenu>
   );
 }
 
@@ -110,6 +111,6 @@ export function More({ title, hint, open, onToggle, children }: { title: string;
 const styles = StyleSheet.create({
   field: { gap: 4 },
   input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
-  opt: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  menuButton: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   problems: { borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
 });
