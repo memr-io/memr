@@ -1,10 +1,13 @@
 // Markdown as React Native views: marked's lexer turns the text into tokens and each token becomes a View or Text. Nothing is
 // parsed as HTML (raw HTML shows as text), so there is nothing to sanitize. [[wikilinks]] resolve through the entry's `mentions`.
+// A ```mermaid block is drawn as a diagram (ui/Diagram.tsx), in its own sandboxed page.
 import { Link } from "expo-router";
 import { Lexer, type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { Linking, Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
+import { isDiagram } from "../core/diagram";
 import { linkTarget, linkWikis, type Mentions } from "../core/markdown";
+import { Diagram } from "./Diagram";
 import { radius, size, useTheme, type Theme } from "./theme";
 
 export function Markdown({ text, mentions, compact }: { text: string; mentions?: Mentions; compact?: boolean }) {
@@ -43,7 +46,11 @@ function block(tok: Token, c: Ctx): ReactNode {
         </View>
       );
     }
-    case "code": return <Text style={[styles.code, { color: t.ink, backgroundColor: t.surface, borderColor: t.grid }]}>{(tok as Tokens.Code).text}</Text>;
+    case "code": {
+      const x = tok as Tokens.Code;
+      const text = <Text style={[styles.code, { color: t.ink, backgroundColor: t.surface, borderColor: t.grid }]}>{x.text}</Text>;
+      return isDiagram(x.lang) ? <Diagram source={x.text} fallback={text} /> : text;
+    }
     case "blockquote": {
       const q = tok as Tokens.Blockquote;
       return <View style={[styles.quote, { borderLeftColor: t.axis }]}>{q.tokens.map((x, j) => <Fragment key={j}>{block(x, c)}</Fragment>)}</View>;

@@ -1,0 +1,6 @@
+/* The frame is transparent so the diagram sits on the page behind it; the SVG scales down to the frame's width. No color-scheme
+   here or on the frame element: a frame whose scheme differs from its element's is painted opaque. */
+html, body { margin: 0; padding: 0; background: transparent; }
+body { overflow: hidden; }
+#diagram { display: flex; justify-content: center; }
+#diagram svg { display: block; max-width: 100%; height: auto; }

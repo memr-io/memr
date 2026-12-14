@@ -8,6 +8,8 @@ app, memr.io and the phone apps. memrd serves it at `/` (old `/next/` addresses 
   memr.io's hosted client compiles these too. `src/core/shared.ts` is the app's one doorway to them.
 - `src/core/selfhost.ts` the self-hosted host: memrd's same-origin `/api`. `src/core/embedded.ts`: a host page's own client.
 - `public/` the installable app's files (manifest, icons, service worker, offline page); `src/core/pwa.ts` links them.
+- `public/diagram.html` draws a page's ```mermaid blocks as SVG with the vendored Mermaid (`public/vendor/mermaid`, MIT): in a
+  sandboxed frame on the web (`src/ui/Diagram.tsx`), in a web view on a phone (`Diagram.native.tsx`, at the host's `diagramPage`).
 
 ```sh
 npm ci
