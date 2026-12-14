@@ -92,3 +92,21 @@ test("with one namespace and no room for another, there is no switcher", async (
   assert.equal(await page.getByLabel("Namespace", { exact: true }).count(), 0);
   await page.close();
 });
+
+/** The stand-in host, with a link of its own for the navigation (memr.io: its blog). */
+function hostWithLinks() {
+  const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
+  window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { links: [{ label: "Blog", href: "https://example.com/blog" }] } });
+}
+
+test("a deployment's own links (ext.links) show in the navigation, on a wide screen and on a phone", async () => {
+  for (const viewport of [undefined, { width: 390, height: 844 }]) {
+    const page = await h.open("/todos", { init: hostWithLinks, ...(viewport ? { viewport } : {}) });
+    const nav = page.getByRole("navigation", { name: "Views" });
+    const link = nav.getByRole("link", { name: "Blog" });
+    await link.waitFor({ timeout: 15_000 });
+    assert.equal(await link.getAttribute("href"), "https://example.com/blog");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
