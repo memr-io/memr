@@ -10,6 +10,8 @@ export const isDiagram = (lang: string | undefined): boolean => (lang ?? "").tri
 export interface DiagramJob {
   source: string;
   dark: boolean;
+  /** The sideways scrollbar's thumb (a wide diagram scrolls); its track stays transparent. */
+  scrollbar: string;
   fontFamily: string;
   themeVariables: Record<string, string>;
 }
@@ -20,6 +22,7 @@ export function diagramJob(source: string, t: Theme): DiagramJob {
   return {
     source,
     dark: t.dark,
+    scrollbar: t.axis,
     fontFamily: FONT,
     themeVariables: {
       fontFamily: FONT,

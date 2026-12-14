@@ -61,11 +61,12 @@ test("a diagram wider than the page keeps body-size labels and scrolls sideways 
     const svg = root.querySelector("svg");
     const label = svg.querySelector(".nodeLabel, text");
     const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
-    return { labelPx: parseFloat(getComputedStyle(label).fontSize) * scale, scrolls: root.scrollWidth > root.clientWidth, tabindex: root.getAttribute("tabindex"), rootH: root.getBoundingClientRect().height, svgH: svg.getBoundingClientRect().height };
+    return { labelPx: parseFloat(getComputedStyle(label).fontSize) * scale, scrolls: root.scrollWidth > root.clientWidth, tabindex: root.getAttribute("tabindex"), scrollbar: getComputedStyle(root).scrollbarColor, rootH: root.getBoundingClientRect().height, svgH: svg.getBoundingClientRect().height };
   });
   assert.ok(m.labelPx >= 14.9, `labels drawn at ${m.labelPx}px`);
   assert.ok(m.scrolls, "the diagram scrolls sideways");
   assert.equal(m.tabindex, "0", "the scrolling diagram can be reached with the keyboard");
+  assert.equal(m.scrollbar, "rgb(196, 185, 160) rgba(0, 0, 0, 0)", "the scrollbar takes the theme's axis color, not the browser's white");
   // the frame is as tall as the diagram plus its scrollbar, so nothing is cut off
   await page.waitForFunction((h) => Math.abs(document.querySelector('iframe[title="Diagram"]').getBoundingClientRect().height - h) < 1.5, m.rootH);
   assert.ok(m.rootH >= m.svgH);
