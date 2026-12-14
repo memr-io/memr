@@ -113,3 +113,17 @@ test("a deployment's own links (ext.links) show in the navigation, on a wide scr
     await page.close();
   }
 });
+
+test("the tab title follows the screen in view, with the namespace and the host's name", async () => {
+  const init = () => {
+    const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
+    const namespaces = { list: async () => [{ id: "a", name: "Private", active: false }, { id: "b", name: "Home", active: true }], choose: async () => {} };
+    window.__memrHost = async () => ({ api, caps: { mode: "cloud", name: "memr.io" }, ext: { namespaces }, canPrivate: true });
+  };
+  const page = await h.open("/todos", { init });
+  await page.waitForFunction(() => document.title === "To-dos · Home · memr.io", null, { timeout: 15_000 });
+  await page.getByRole("tab", { name: "Pages" }).or(page.getByRole("link", { name: "Pages", exact: true })).first().click();
+  await page.waitForFunction(() => document.title === "Pages · Home · memr.io", null, { timeout: 15_000 });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

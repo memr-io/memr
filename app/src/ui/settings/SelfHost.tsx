@@ -5,12 +5,13 @@ import { createElement, useEffect, useRef, useState } from "react";
 import { Linking, Platform, Text, View } from "react-native";
 import {
   BUNDLE_URL, ENABLE_UPDATER, MANUAL_COMMANDS, MAX_NAME, about, checkNow, connectToken, connectionView, describeConnection, describeImport,
-  describeUpdates, disconnect, displayName, exportAll, exportFileName, importerFor, manualImagesCommand, saveFile, saveUrl, setAutoUpgrade,
+  describeUpdates, disconnect, exportAll, exportFileName, importerFor, manualImagesCommand, saveFile, saveUrl, setAutoUpgrade,
   caps, ext, setInstallName, startConnecting, updatesView, upgradeNow, upgradeSteps, type ConnectionView, type ImportReport, type UpdatesView, type UpgradeStage,
 } from "../../core/shared";
 import { Btn } from "../bits";
 import { confirm } from "../confirm";
 import { CheckField, Input } from "../form";
+import { setBrand } from "../doc-title";
 import { useTheme } from "../theme";
 import { Cmd, Copy, H, P, Result, msg } from "./bits";
 
@@ -187,7 +188,7 @@ function InstallName() {
     try {
       const name = await setInstallName(v);
       setV(name ?? "");
-      if (web) document.title = displayName({ name });
+      setBrand(name);
       setOut({ text: name ? "Saved." : "Saved: the app is called memr again.", ok: true });
       await qc.invalidateQueries({ queryKey: ["config"] });
     } catch (e) { setOut({ text: msg(e), ok: false }); }
