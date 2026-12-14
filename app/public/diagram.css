@@ -7,3 +7,5 @@ body { overflow: hidden; }
 #diagram { overflow-x: auto; overflow-y: hidden; }
 #diagram svg { display: block; margin: 0 auto; height: auto; }
 #diagram:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+/* A middle-button drag grabs the diagram (diagram.js); the cursor says so while it lasts. */
+body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none; }

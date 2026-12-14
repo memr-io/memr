@@ -73,3 +73,44 @@ test("a diagram wider than the page keeps body-size labels and scrolls sideways 
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a wide diagram grows past the text column to the screen's edge, and no further", async () => {
+  const page = await h.open("/pages/project%3Abacklog", { viewport: { width: 1700, height: 900 } });
+  const frame = page.locator('iframe[title="Diagram"]').first();
+  await frame.contentFrame().locator("#diagram svg").waitFor({ timeout: 15_000 });
+  await page.waitForFunction(() => document.querySelector('iframe[title="Diagram"]').getBoundingClientRect().width > 920);
+  const m = await page.evaluate(() => {
+    const f = document.querySelector('iframe[title="Diagram"]').getBoundingClientRect();
+    const text = [...document.querySelectorAll("div")].find((d) => d.textContent === "Open work that is not needed for launch.")?.getBoundingClientRect();
+    return { frameW: f.width, frameRight: f.right, textW: text?.width ?? 0, vw: document.documentElement.clientWidth };
+  });
+  assert.ok(m.textW <= 920, `the text keeps its column (${m.textW}px)`);
+  assert.ok(m.frameRight <= m.vw - 16 + 1, `the frame stops at the edge (${m.frameRight} of ${m.vw})`);
+  // the diagram fits at full size, so it does not scroll
+  const scrolls = await frame.contentFrame().locator("#diagram").evaluate((r) => r.scrollWidth > r.clientWidth);
+  assert.equal(scrolls, false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a middle-button drag grabs the diagram: it pans sideways, and up and down scrolls the page", async () => {
+  const page = await h.open("/pages/project%3Abacklog", { viewport: { width: 700, height: 420 } });
+  const frame = page.locator('iframe[title="Diagram"]').first();
+  const root = frame.contentFrame().locator("#diagram");
+  await root.locator("svg").waitFor({ timeout: 15_000 });
+  await frame.scrollIntoViewIfNeeded();
+  const box = await frame.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + Math.min(box.height / 2, 60);
+  const before = await root.evaluate((r) => r.scrollLeft);
+  const pageBefore = await page.evaluate(() => [...document.querySelectorAll("div")].find((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== "visible")?.scrollTop ?? 0);
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x - 150, y - 40, { steps: 8 });
+  await page.mouse.up({ button: "middle" });
+  const after = await root.evaluate((r) => r.scrollLeft);
+  assert.ok(after - before >= 100, `dragging left by 150px panned it right (${before} -> ${after})`);
+  const pageAfter = await page.evaluate(() => [...document.querySelectorAll("div")].find((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== "visible")?.scrollTop ?? 0);
+  assert.ok(pageAfter > pageBefore, `dragging up scrolled the page down (${pageBefore} -> ${pageAfter})`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
