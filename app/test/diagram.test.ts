@@ -32,8 +32,12 @@ test("the job carries the text and the theme's colors", () => {
 
 test("answers from the diagram page are read strictly", () => {
   assert.deepEqual(readAnswer({ type: "memr-diagram", event: "ready" }), { event: "ready" });
-  assert.deepEqual(readAnswer({ type: "memr-diagram", event: "size", height: 120.2 }), { event: "size", height: 121 });
-  assert.deepEqual(readAnswer(JSON.stringify({ type: "memr-diagram", event: "size", height: 5e9 })), { event: "size", height: 20000 });
+  assert.deepEqual(readAnswer({ type: "memr-diagram", event: "size", height: 120.2 }), { event: "size", height: 121, width: 0 });
+  assert.deepEqual(readAnswer({ type: "memr-diagram", event: "size", height: 10, width: 1186.4 }), { event: "size", height: 10, width: 1187 });
+  assert.deepEqual(readAnswer({ type: "memr-diagram", event: "pan", dy: -12 }), { event: "pan", dy: -12 });
+  assert.deepEqual(readAnswer({ type: "memr-diagram", event: "pan", dy: 1e9 }), { event: "pan", dy: 2000 });
+  assert.equal(readAnswer({ type: "memr-diagram", event: "pan", dy: "x" }), null);
+  assert.deepEqual(readAnswer(JSON.stringify({ type: "memr-diagram", event: "size", height: 5e9 })), { event: "size", height: 20000, width: 0 });
   assert.deepEqual(readAnswer({ type: "memr-diagram", event: "error", message: "Parse error" }), { event: "error", message: "Parse error" });
   assert.equal(readAnswer({ type: "memr-diagram", event: "size", height: -1 }), null);
   assert.equal(readAnswer({ type: "other", event: "ready" }), null);

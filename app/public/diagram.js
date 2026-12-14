@@ -15,10 +15,13 @@
     else if (window.parent !== window) window.parent.postMessage(m, "*");
   };
 
-  let height = -1;
+  // The height to size the frame to, and the width the diagram wants at full size (the app widens the frame past the text
+  // column up to the window's edge when there is room).
+  let sent = "";
   const report = () => {
     const h = Math.ceil(root.getBoundingClientRect().height);
-    if (h !== height) { height = h; send({ event: "size", height: h }); }
+    const w = Math.ceil(root.querySelector("svg")?.viewBox?.baseVal?.width || 0);
+    if (`${h} ${w}` !== sent) { sent = `${h} ${w}`; send({ event: "size", height: h, width: w }); }
   };
   if (typeof ResizeObserver === "function") new ResizeObserver(report).observe(root);
 
@@ -43,6 +46,36 @@
     report();
   };
   window.addEventListener("resize", fit);
+
+  // Grab and move: a middle-button drag pans the diagram, sideways inside it and up and down by asking the app to scroll
+  // its page (this frame has no reach into the page, so it can only ask). The browser's middle-click autoscroll and paste
+  // are held off while the drag lasts.
+  let grab = null;
+  root.addEventListener("pointerdown", (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    root.setPointerCapture(e.pointerId);
+    // x in the frame's own coordinates (it does not move sideways); y on the screen, since the frame moves while the page scrolls
+    grab = { id: e.pointerId, x: e.clientX, sy: e.screenY };
+    document.body.classList.add("grabbing");
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const dx = e.clientX - grab.x, dy = e.screenY - grab.sy;
+    grab.x = e.clientX;
+    grab.sy = e.screenY;
+    root.scrollLeft -= dx;
+    if (dy) send({ event: "pan", dy: -dy });
+  });
+  const drop = (e) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    grab = null;
+    document.body.classList.remove("grabbing");
+  };
+  root.addEventListener("pointerup", drop);
+  root.addEventListener("pointercancel", drop);
+  root.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
+  root.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
 
   let seq = 0;
   let last = "";
@@ -77,7 +110,7 @@
       // Mermaid leaves its own error drawing in the body; the app shows the text and the reason instead.
       for (const el of document.querySelectorAll(`[id^="dmemr-diagram-"]`)) el.remove();
       root.textContent = "";
-      height = -1;
+      sent = "";
       send({ event: "error", message: String((e && e.message) || e).split("\n")[0] });
     }
   }

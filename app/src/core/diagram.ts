@@ -65,18 +65,26 @@ export function diagramJob(source: string, t: Theme): DiagramJob {
 }
 
 /** What the diagram page said, or null for anything else (another frame's message, a malformed one). */
-export type DiagramAnswer = { event: "ready" } | { event: "size"; height: number } | { event: "error"; message: string };
+export type DiagramAnswer =
+  | { event: "ready" }
+  /** height: the frame's height; width: the diagram's full-size width (0 when unknown), to widen the frame where there is room */
+  | { event: "size"; height: number; width: number }
+  /** a middle-button drag asks the page to scroll by dy */
+  | { event: "pan"; dy: number }
+  | { event: "error"; message: string };
 
 export function readAnswer(data: unknown): DiagramAnswer | null {
   let d = data;
   if (typeof d === "string") { try { d = JSON.parse(d); } catch { return null; } }
   if (!d || typeof d !== "object") return null;
-  const m = d as { type?: unknown; event?: unknown; height?: unknown; message?: unknown };
+  const m = d as { type?: unknown; event?: unknown; height?: unknown; width?: unknown; dy?: unknown; message?: unknown };
   if (m.type !== "memr-diagram") return null;
   if (m.event === "ready") return { event: "ready" };
   if (m.event === "size" && typeof m.height === "number" && Number.isFinite(m.height) && m.height >= 0) {
-    return { event: "size", height: Math.min(Math.ceil(m.height), 20000) };
+    const width = typeof m.width === "number" && Number.isFinite(m.width) && m.width > 0 ? Math.min(Math.ceil(m.width), 20000) : 0;
+    return { event: "size", height: Math.min(Math.ceil(m.height), 20000), width };
   }
+  if (m.event === "pan" && typeof m.dy === "number" && Number.isFinite(m.dy)) return { event: "pan", dy: Math.max(-2000, Math.min(2000, m.dy)) };
   if (m.event === "error") return { event: "error", message: typeof m.message === "string" ? m.message.slice(0, 300) : "" };
   return null;
 }

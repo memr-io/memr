@@ -1,11 +1,15 @@
 import { useCanGoBack, usePathname, useRouter } from "expo-router";
-import type { ReactNode } from "react";
+import { createContext, useCallback, useRef, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { TABS } from "../core/routes";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
 const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/"]);
+
+/** The screen's scrolling element on the web (react-native-web's ScrollView node), or null: a diagram measures the room to
+ *  its right edge from it, to grow past the text column, and a middle-button drag on a diagram scrolls it. */
+export const ScreenScroller = createContext<() => HTMLElement | null>(() => null);
 
 /** A screen's scrolling body with its title. */
 export function Screen({ title, children }: { title: string; children?: ReactNode }) {
@@ -16,18 +20,26 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   // the tab navigator has no header and iOS no back gesture between its screens.
   const canGoBack = useCanGoBack();
   const back = Platform.OS !== "web" && !VIEWS.has(path) && canGoBack;
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scroller = useCallback(() => {
+    if (Platform.OS !== "web") return null;
+    const n = (scroll.current as unknown as { getScrollableNode?: () => unknown } | null)?.getScrollableNode?.();
+    return typeof HTMLElement !== "undefined" && n instanceof HTMLElement ? n : null;
+  }, []);
+  // "handled": with the keyboard up, a tap on a button acts at once instead of only closing the keyboard
+  // and scrolling puts the keyboard away, as phone apps do
   return (
-    // "handled": with the keyboard up, a tap on a button acts at once instead of only closing the keyboard
-    // and scrolling puts the keyboard away, as phone apps do
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-      {back ? (
-        <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={12} style={styles.back}>
-          <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>
-        </Pressable>
-      ) : null}
-      <Text accessibilityRole="header" aria-level={2} style={[styles.title, { color: t.ink }]}>{title}</Text>
-      {children}
-    </ScrollView>
+    <ScreenScroller.Provider value={scroller}>
+      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {back ? (
+          <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={12} style={styles.back}>
+            <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>
+          </Pressable>
+        ) : null}
+        <Text accessibilityRole="header" aria-level={2} style={[styles.title, { color: t.ink }]}>{title}</Text>
+        {children}
+      </ScrollView>
+    </ScreenScroller.Provider>
   );
 }
 
