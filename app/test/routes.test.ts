@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromLegacy, tabFor } from "../src/core/routes.ts";
+import { TABS, fromLegacy } from "../src/core/routes.ts";
 
 test("old addresses go to the same place in the new app", () => {
   assert.equal(fromLegacy("", ""), "/todos");
@@ -15,11 +15,6 @@ test("old addresses go to the same place in the new app", () => {
   assert.equal(fromLegacy("", "#entity=%E0%A4%A"), "/entry/%25E0%25A4%25A");
 });
 
-test("the lit tab follows the path", () => {
-  assert.equal(tabFor("/todos"), "todos");
-  assert.equal(tabFor("/pages/"), "pages");
-  assert.equal(tabFor("/pages/project:x"), "pages");
-  assert.equal(tabFor("/timeline"), "timeline");
-  assert.equal(tabFor("/timeline/graph"), "graph");
-  assert.equal(tabFor("/entry/x"), null);
+test("five views, so a phone's tab bar has room for every one", () => {
+  assert.deepEqual(TABS.map((x) => x.tab), ["todos", "pages", "timeline", "changes", "settings"]);
 });

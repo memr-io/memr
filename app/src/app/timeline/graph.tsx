@@ -12,6 +12,7 @@ import { api, plain } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Meta } from "../../ui/bits";
 import { LifeGraph } from "../../ui/LifeGraph";
+import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme } from "../../ui/theme";
 import { Text } from "react-native";
 
@@ -71,7 +72,8 @@ export default function Graph() {
   return (
     <View style={{ flex: 1, padding: 12, gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <Text role="heading" aria-level={2} style={{ color: t.ink, fontSize: size.title, fontWeight: "600", marginRight: 8 }}>Graph</Text>
+        <Text role="heading" aria-level={2} style={{ color: t.ink, fontSize: size.title, fontWeight: "600", marginRight: 8 }}>Timeline</Text>
+        <TimelineViews at="graph" />
         <Btn text="Zoom in" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) / 3; move(m - h, m + h); }} />
         <Btn text="Zoom out" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) * 0.75; move(m - h, m + h); }} />
         <Btn text="Fit" onPress={() => setWin(fit())} />

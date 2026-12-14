@@ -1,34 +1,79 @@
-// The frame around every screen: a header (the install's name, search), then a sidebar on wide screens or a tab bar on phones.
-import { Link, usePathname } from "expo-router";
-import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
+// The frame around every screen: a header (the install's name, the namespace switcher, search) over the views. The views are
+// Expo Router's tab navigator (react-navigation's bottom tabs): a bar along the bottom on phones, a sidebar on wide screens.
+import { Link } from "expo-router";
+import { BottomTabBar, Tabs, type BottomTabBarProps } from "expo-router/tabs";
+import { useEffect, useRef, type ComponentRef } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps, ext } from "../core/shared";
-import { TABS, tabFor, type Tab } from "../core/routes";
+import { TABS, UNTABBED } from "../core/routes";
 import { OutIcon, TabIcon } from "./icons";
 import { useWide } from "./layout";
 import { StatusLine, StatusProvider } from "./status";
 import { NamespaceSwitcher } from "./Namespaces";
 import { SearchBox } from "./SearchBox";
-import { radius, size, useTheme } from "./theme";
+import { size, useTheme } from "./theme";
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell() {
   const t = useTheme();
   const wide = useWide();
   const insets = useSafeAreaInsets();
-  const active = tabFor(usePathname());
   return (
     <StatusProvider>
     <View style={[styles.root, { backgroundColor: t.page, paddingTop: insets.top }]}>
       <Header />
       <View style={styles.body}>
-        {wide && <Sidebar active={active} />}
-        <View style={styles.main} accessibilityRole="none">{children}</View>
+        <Tabs
+          backBehavior="history"
+          tabBar={(props) => <Bar {...props} wide={wide} />}
+          screenOptions={{
+            headerShown: false,
+            tabBarPosition: wide ? "left" : "bottom",
+            tabBarActiveTintColor: t.accent,
+            tabBarInactiveTintColor: wide ? t.ink : t.muted,
+            tabBarActiveBackgroundColor: wide ? t.page : undefined,
+            // the library sizes a sidebar like a Material drawer (360); five short names need far less, so Bar sets the width
+            // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
+            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: 1 }) },
+            tabBarLabelStyle: { fontSize: wide ? size.body : 11 },
+            sceneStyle: { backgroundColor: t.page },
+          }}>
+          {TABS.map((x) => (
+            <Tabs.Screen key={x.tab} name={x.route} options={{
+              title: x.label,
+              tabBarIcon: ({ color }) => <TabIcon tab={x.tab} size={wide ? 16 : 20} color={String(color)} />,
+            }} />
+          ))}
+          {UNTABBED.map((name) => <Tabs.Screen key={name} name={name} options={{ href: null }} />)}
+        </Tabs>
       </View>
-      <StatusLine />
-      {!wide && <TabBar active={active} bottom={insets.bottom} />}
+      {wide ? <StatusLine /> : null}
     </View>
     </StatusProvider>
+  );
+}
+
+/** The library's own tab bar inside a landmark, followed by the deployment's own links (memr.io: its blog), which are not
+ * views of the app; on phones the status line sits just above it. */
+function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
+  const t = useTheme();
+  const links = ext().links ?? [];
+  return (
+    <View role="navigation" aria-label="Views" testID={wide ? "sidebar" : "tabbar"}
+      style={[{ backgroundColor: t.surface, borderColor: t.grid }, wide ? styles.side : styles.bottom]}>
+      {wide ? null : <StatusLine />}
+      <View style={wide ? undefined : styles.row}>
+        <BottomTabBar {...props} />
+        {links.map((x) => (
+          <Link key={x.href} href={x.href as never} asChild>
+            <Pressable accessibilityRole="link" style={wide ? styles.sideLink : styles.tabLink}>
+              <View style={wide ? styles.sideIcon : undefined}><OutIcon size={wide ? 16 : 20} color={t.muted} /></View>
+              <Text style={[{ color: wide ? t.ink : t.muted, fontSize: wide ? size.body : 11 }, wide && styles.sideLabel]}>{x.label}</Text>
+            </Pressable>
+          </Link>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -71,65 +116,18 @@ function Header() {
   );
 }
 
-function Sidebar({ active }: { active: Tab | null }) {
-  const t = useTheme();
-  return (
-    <View style={[styles.sidebar, { borderRightColor: t.grid, backgroundColor: t.surface }]} role="navigation" aria-label="Views" testID="sidebar">
-      {TABS.map((x) => (
-        <Link key={x.tab} href={x.href} asChild>
-          <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined}
-            style={StyleSheet.flatten([styles.sideItem, active === x.tab && { backgroundColor: t.page }])}>
-            <TabIcon tab={x.tab} size={16} color={active === x.tab ? t.accent : t.muted} />
-            <Text style={{ color: active === x.tab ? t.accent : t.ink, fontSize: size.body, fontWeight: active === x.tab ? "600" : "400" }}>{x.label}</Text>
-          </Pressable>
-        </Link>
-      ))}
-      {(ext().links ?? []).map((x) => (
-        <Link key={x.href} href={x.href as never} asChild>
-          <Pressable accessibilityRole="link" style={styles.sideItem}>
-            <OutIcon size={16} color={t.muted} />
-            <Text style={{ color: t.ink, fontSize: size.body }}>{x.label}</Text>
-          </Pressable>
-        </Link>
-      ))}
-    </View>
-  );
-}
-
-function TabBar({ active, bottom }: { active: Tab | null; bottom: number }) {
-  const t = useTheme();
-  return (
-    <View style={[styles.tabbar, { borderTopColor: t.grid, backgroundColor: t.surface, paddingBottom: bottom }]} role="navigation" aria-label="Views" testID="tabbar">
-      {TABS.map((x) => (
-        <Link key={x.tab} href={x.href} asChild>
-          <Pressable accessibilityRole="link" aria-current={active === x.tab ? "page" : undefined} style={styles.tab}>
-            <TabIcon tab={x.tab} size={20} color={active === x.tab ? t.accent : t.muted} />
-            <Text style={{ color: active === x.tab ? t.accent : t.muted, fontSize: 11 }}>{x.label}</Text>
-          </Pressable>
-        </Link>
-      ))}
-      {(ext().links ?? []).map((x) => (
-        <Link key={x.href} href={x.href as never} asChild>
-          <Pressable accessibilityRole="link" style={styles.tab}>
-            <OutIcon size={20} color={t.muted} />
-            <Text style={{ color: t.muted, fontSize: 11 }}>{x.label}</Text>
-          </Pressable>
-        </Link>
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: { zIndex: 10, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, height: 52, borderBottomWidth: StyleSheet.hairlineWidth },
   brand: { fontSize: size.title, fontWeight: "600" },
   version: { fontSize: size.small },
-  search: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, minWidth: 160, maxWidth: 320, flexShrink: 1, fontSize: size.body },
-  body: { flex: 1, flexDirection: "row" },
-  main: { flex: 1 },
-  sidebar: { width: 220, paddingVertical: 8, borderRightWidth: StyleSheet.hairlineWidth },
-  sideItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
-  tabbar: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth },
-  tab: { flex: 1, alignItems: "center", paddingVertical: 6, gap: 2 },
+  body: { flex: 1 },
+  side: { width: 220, borderRightWidth: StyleSheet.hairlineWidth },
+  bottom: { borderTopWidth: StyleSheet.hairlineWidth },
+  row: { flexDirection: "row" },
+  // the library's sidebar item: 15 in from the edge, 5 of padding, the icon centred in 25, the label 10 after it
+  sideLink: { flexDirection: "row", alignItems: "center", marginHorizontal: 15, paddingHorizontal: 5, paddingVertical: 7 },
+  sideIcon: { minWidth: 25, alignItems: "center" },
+  sideLabel: { marginStart: 10 },
+  tabLink: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10, gap: 2 },
 });

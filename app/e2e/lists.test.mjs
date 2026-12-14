@@ -29,13 +29,13 @@ test("views and the who filter live in the address", async () => {
   await page.getByText("Talk to 5-10 customers").waitFor();
   await page.getByRole("button", { name: "Plan", exact: true }).click();
   await page.getByRole("heading", { name: /Step 1/ }).waitFor();
-  await page.getByRole("button", { name: /^Sam \d+$/ }).click();
+  await page.getByRole("combobox", { name: "Assignee" }).selectOption("sam");
   await page.waitForURL(/who=sam/);
   // claude's to-do is filtered out (the previous list stays up until the new one is in)
   await page.getByText("Switch on the 90-day clean-up").waitFor({ state: "detached" });
   await page.reload();
   await page.getByRole("heading", { name: /Step 1/ }).waitFor();
-  assert.equal(await page.getByRole("button", { name: /^Sam \d+$/ }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByRole("combobox", { name: "Assignee" }).inputValue(), "sam");
   await page.close();
 });
 

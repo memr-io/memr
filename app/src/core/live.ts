@@ -2,7 +2,8 @@
 // again, quietly. lib/live.ts decides when: a burst is one refresh, none runs while the person's own save is in flight or a
 // form is open (deferred, not dropped), and one never overlaps another.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { createLive } from "../lib/live.js";
 import { caps, ext } from "./shared";
@@ -11,12 +12,13 @@ import { caps, ext } from "./shared";
 let formsOpen = 0;
 const waiting = new Set<() => void>();
 
-/** Mark a screen as a form being filled in, for as long as it is shown. */
+/** Mark a screen as a form being filled in, for as long as it is shown. Focus, not mount: the tab navigator keeps a screen
+ * mounted after another tab is picked, and a form left that way must not hold refreshes back. */
 export function useFormOpen() {
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     formsOpen++;
     return () => { formsOpen--; if (!formsOpen) for (const f of waiting) f(); };
-  }, []);
+  }, []));
 }
 
 export function useLiveUpdates() {

@@ -28,7 +28,8 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.getByRole("button", { name: "Add to timeline" }).click();
   await page.waitForURL(/\/event\/ev(%3A|:)moved-to-durham$/);
   await page.getByRole("heading", { name: "Moved to Durham", level: 2 }).waitFor();
-  await page.getByText("2019-07-04").first().waitFor();
+  // visible: the timeline it was added from stays mounted (hidden) under the event, and lists the date too
+  await page.getByText("2019-07-04").filter({ visible: true }).first().waitFor();
   assert.ok(await page.getByRole("link", { name: "Durham" }).isVisible(), "the new place is linked");
   assert.ok(!(await page.innerText("body")).includes("**big**"), "the detail is drawn as markdown");
   assert.deepEqual(page.errors, []);
@@ -119,8 +120,9 @@ test("a page opens its editor from Edit, and Cancel goes back untouched", async 
 test("a renamed page has a new address, and the old one still opens it", async () => {
   const page = await h.open("/pages/project%3Aacme");
   await page.getByRole("button", { name: "Edit" }).first().click({ timeout: 15_000 });
-  const name = page.getByLabel("Name", { exact: true });
-  await page.waitForFunction(() => document.querySelector('input[aria-label="Name"]')?.value === "Acme Notes", null, { timeout: 8_000 });
+  const name = page.getByLabel("Name", { exact: true }).filter({ visible: true });
+  // any of them: the page's own add box (also "Name") stays mounted, hidden, under the editor
+  await page.waitForFunction(() => [...document.querySelectorAll('input[aria-label="Name"]')].some((i) => i.value === "Acme Notes"), null, { timeout: 8_000 });
   await name.fill("Acme Docs");
   assert.equal(await name.inputValue(), "Acme Docs");
   await page.getByRole("button", { name: "Save" }).click();

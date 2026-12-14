@@ -8,28 +8,20 @@
 //   /event/<id>, /entry/<id>  one event, one note of any kind
 //   /changes, /settings, /search?q=
 
-export type Tab = "todos" | "pages" | "timeline" | "graph" | "changes" | "settings";
+export type Tab = "todos" | "pages" | "timeline" | "changes" | "settings";
 
-export const TABS: { tab: Tab; href: string; label: string }[] = [
-  { tab: "todos", href: "/todos", label: "To-dos" },
-  { tab: "pages", href: "/pages", label: "Pages" },
-  { tab: "timeline", href: "/timeline", label: "Timeline" },
-  { tab: "graph", href: "/timeline/graph", label: "Graph" },
-  { tab: "changes", href: "/changes", label: "Changes" },
-  { tab: "settings", href: "/settings", label: "Settings" },
+/** The app's views, in the order the tab bar (a sidebar on wide screens) shows them. `route` is the screen in app/ that holds the
+ * view: pages and timeline are folders, so a page or the graph keeps its view lit. Five, so a phone's tab bar never needs "More". */
+export const TABS: { tab: Tab; route: string; label: string }[] = [
+  { tab: "todos", route: "todos", label: "To-dos" },
+  { tab: "pages", route: "pages", label: "Pages" },
+  { tab: "timeline", route: "timeline", label: "Timeline" },
+  { tab: "changes", route: "changes", label: "Changes" },
+  { tab: "settings", route: "settings", label: "Settings" },
 ];
 
-/** Which tab is lit for a path (an open entry keeps the place it was opened from unknown, so none). */
-export function tabFor(pathname: string): Tab | null {
-  const p = pathname.replace(/\/+$/, "") || "/";
-  if (p === "/todos") return "todos";
-  if (p === "/pages" || p.startsWith("/pages/")) return "pages";
-  if (p === "/timeline/graph") return "graph";
-  if (p === "/timeline") return "timeline";
-  if (p === "/changes") return "changes";
-  if (p === "/settings") return "settings";
-  return null;
-}
+/** Screens that are opened from a view rather than being one: no tab of their own. */
+export const UNTABBED = ["index", "search", "event", "entry"];
 
 /** Where an address in the old app's form (a bookmark, a link an assistant wrote) goes in the new app. */
 export function fromLegacy(search: string, hash: string): string {

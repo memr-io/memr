@@ -1,20 +1,25 @@
 // Small shared pieces: segmented control, chips, tags, buttons, section headings.
+import Library, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { Link } from "expo-router";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { cap, isPageKind, whoColor } from "../core/shared";
 import { radius, size, useTheme } from "./theme";
 
+// The library's typings declare a class built from a NativeMethods mixin, which React 19's JSX types reject.
+const SegmentedControl = Library as unknown as ComponentType<SegmentedControlProps>;
+
+/** A segmented control (@react-native-segmented-control): the system's own on iOS, the library's look-alike on Android and
+ * the web, where each segment is a button that reports aria-selected. */
 export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   const t = useTheme();
+  const at = options.findIndex(([v]) => v === value);
   return (
-    <View role="group" aria-label={label} style={[styles.seg, { borderColor: t.grid }]}>
-      {options.map(([v, text]) => (
-        <Pressable key={v} role="button" aria-pressed={v === value} onPress={() => onChange(v)}
-          style={[styles.segBtn, v === value && { backgroundColor: t.accent }]}>
-          <Text style={{ color: v === value ? t.page : t.ink, fontSize: size.small }}>{text}</Text>
-        </Pressable>
-      ))}
+    <View role="group" aria-label={label} style={{ alignSelf: "flex-start" }}>
+      <SegmentedControl values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
+        onChange={(e) => onChange(options[e.nativeEvent.selectedSegmentIndex][0])}
+        backgroundColor={t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
+        style={{ width: options.length * 80, height: 30 }} />
     </View>
   );
 }
@@ -77,8 +82,6 @@ export function Meta({ children }: { children: ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  seg: { flexDirection: "row", borderWidth: 1, borderRadius: radius, alignSelf: "flex-start", overflow: "hidden" },
-  segBtn: { paddingHorizontal: 12, paddingVertical: 5 },
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
   tag: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 5, fontSize: 12 },
   btn: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 4 },

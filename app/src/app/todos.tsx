@@ -4,7 +4,8 @@ import { View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../core/notes";
 import type { TodoView } from "../core/shared";
 import { AddForm } from "../ui/AddForm";
-import { Btn, Chip, Meta, Seg } from "../ui/bits";
+import { Btn, Meta, Seg } from "../ui/bits";
+import { Choice } from "../ui/form";
 import { NotesBody } from "../ui/NotesBody";
 import { Screen } from "../ui/Screen";
 import { useSay } from "../ui/status";
@@ -26,9 +27,10 @@ export default function Todos() {
         onAdd={(e) => act.add({ kind: "todo", name: e.name, meta: { status: "open", ...(e.assignee ? { assignee: e.assignee } : {}) } })} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <Seg label="Show" value={todoView} options={VIEWS} onChange={(view) => router.setParams({ view: view === "open" ? undefined : view })} />
-        {v && v.whoChips.length > 2 ? v.whoChips.map(([w, label, n]) => (
-          <Chip key={w || "all"} text={label} count={n} on={w === todoWho} onPress={() => router.setParams({ who: w || undefined })} />
-        )) : null}
+        {v && v.whoChips.length > 2 ? (
+          <Choice label="Assignee" value={todoWho} options={v.whoChips.map(([w, label, n]) => [w, `${label} (${n})`] as [string, string])}
+            onChange={(w) => router.setParams({ who: w || undefined })} />
+        ) : null}
       </View>
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
       {!v && q.isPending ? <Meta>Loading…</Meta> : null}

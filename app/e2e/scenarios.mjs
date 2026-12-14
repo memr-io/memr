@@ -121,7 +121,8 @@ export const scenarios = [
       const page = await d.open(device);
       await page.getByRole("link", { name: `${tag} Loose to-do` }).first().waitFor(T);
       const nav = page.getByTestId(device.phone ? "tabbar" : "sidebar");
-      await nav.getByRole("link", { name: /Graph/ }).click();
+      await nav.getByRole("tab", { name: /Timeline/ }).click();
+      await page.getByRole("group", { name: "Timeline view" }).getByRole("button", { name: "Graph" }).click(T);
       // loaded once a card is drawn. Not this run's own "Born" card: the graph keeps only the cards that fit, and on a
       // database other tests have filled, another milestone near 1990 can take its place (CI saw that now and then)
       const graph = page.locator('[aria-label^="Timeline graph"]');
@@ -130,7 +131,7 @@ export const scenarios = [
       const axis = await graph.innerText();
       assert.ok(/19\d\d|20\d\d/.test(axis), `no years on the axis: ${axis.slice(0, 200)}`);
       assert.ok(!/\b1900\b/.test(axis), `the window still starts at the 1900 placeholder: ${axis.slice(0, 200)}`);
-      await nav.getByRole("link", { name: /To-dos/ }).click();
+      await nav.getByRole("tab", { name: /To-dos/ }).click();
       await page.getByRole("link", { name: `${tag} Loose to-do` }).first().waitFor(T);
       assert.deepEqual(page.errors, []);
     },
@@ -173,8 +174,9 @@ export const scenarios = [
       const page = await d.open(DESKTOP, at("pages", old));
       await page.getByRole("link", { name: `${tag} Sweep up` }).first().waitFor(T);
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      const name = page.getByLabel("Name", { exact: true });
-      await page.waitForFunction(() => document.querySelector('input[aria-label="Name"]')?.value);
+      // visible, and any of them: the page's own add box (also "Name") stays mounted, hidden, under the editor
+      const name = page.getByLabel("Name", { exact: true }).filter({ visible: true });
+      await page.waitForFunction(() => [...document.querySelectorAll('input[aria-label="Name"]')].some((i) => i.value));
       await name.fill(`${tag} Workshop`);
       await page.getByRole("button", { name: "Save" }).click();
       const now = old.replace(/shed$/, "workshop");

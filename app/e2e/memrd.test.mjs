@@ -273,7 +273,7 @@ test("memrd · Settings · Your data: an export file is previewed, imported on c
   assert.ok(!(await (await fetch(`${base}/api/export`)).json()).entries.some((e) => e.id === id));
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByText("Added 1 entry, 0 links and 0 lanes.").waitFor(T);
-  await page.getByTestId("sidebar").getByRole("link", { name: /To-dos/ }).click();
+  await page.getByTestId("sidebar").getByRole("tab", { name: /To-dos/ }).click();
   await page.getByRole("link", { name: title }).first().waitFor(T);
   // the same file again: nothing to do, so no button
   await page.goto(`${base}/settings?tab=data`);

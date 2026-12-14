@@ -35,9 +35,9 @@ test("wide screens get a sidebar; following it changes the address and lights th
   const page = await openPage("/todos");
   const side = page.getByTestId("sidebar");
   await side.waitFor({ timeout: 15_000 });
-  await side.getByRole("link", { name: /Pages/ }).click();
+  await side.getByRole("tab", { name: /Pages/ }).click();
   await page.waitForURL(/\/pages$/);
-  assert.equal(await side.getByRole("link", { name: /Pages/ }).getAttribute("aria-current"), "page");
+  assert.equal(await side.getByRole("tab", { name: /Pages/ }).getAttribute("aria-selected"), "true");
   assert.equal(await page.getByTestId("tabbar").count(), 0);
   await page.close();
 });
@@ -46,10 +46,12 @@ test("phones get a tab bar instead", async () => {
   const page = await openPage("/timeline", PHONE);
   const bar = page.getByTestId("tabbar");
   await bar.waitFor({ timeout: 15_000 });
-  assert.equal(await bar.getByRole("link", { name: /Timeline/ }).getAttribute("aria-current"), "page");
+  assert.equal(await bar.getByRole("tab", { name: /Timeline/ }).getAttribute("aria-selected"), "true");
   assert.equal(await page.getByTestId("sidebar").count(), 0);
-  await bar.getByRole("link", { name: /Graph/ }).click();
+  // the graph is Timeline's other view, so Timeline stays lit on it
+  await page.getByRole("group", { name: "Timeline view" }).getByRole("button", { name: "Graph" }).click();
   await page.waitForURL(/\/timeline\/graph$/);
+  assert.equal(await bar.getByRole("tab", { name: /Timeline/ }).getAttribute("aria-selected"), "true");
   assert.deepEqual(page.errors, []);
   await page.close();
 });
