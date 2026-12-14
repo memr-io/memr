@@ -32,9 +32,9 @@ export function Shell() {
             tabBarActiveTintColor: t.accent,
             tabBarInactiveTintColor: wide ? t.ink : t.muted,
             tabBarActiveBackgroundColor: wide ? t.page : undefined,
-            // the library sizes a sidebar like a Material drawer (360); five short names need far less
+            // the library sizes a sidebar like a Material drawer (360); five short names need far less, so Bar sets the width
             // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
-            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { width: 220, minWidth: 220, flexGrow: 0 } : { flex: 1 }) },
+            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: 1 }) },
             tabBarLabelStyle: { fontSize: wide ? size.body : 11 },
             sceneStyle: { backgroundColor: t.page },
           }}>
@@ -67,8 +67,8 @@ function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
         {links.map((x) => (
           <Link key={x.href} href={x.href as never} asChild>
             <Pressable accessibilityRole="link" style={wide ? styles.sideLink : styles.tabLink}>
-              <OutIcon size={wide ? 16 : 20} color={t.muted} />
-              <Text style={{ color: wide ? t.ink : t.muted, fontSize: wide ? size.body : 11 }}>{x.label}</Text>
+              <View style={wide ? styles.sideIcon : undefined}><OutIcon size={wide ? 16 : 20} color={t.muted} /></View>
+              <Text style={[{ color: wide ? t.ink : t.muted, fontSize: wide ? size.body : 11 }, wide && styles.sideLabel]}>{x.label}</Text>
             </Pressable>
           </Link>
         ))}
@@ -125,6 +125,9 @@ const styles = StyleSheet.create({
   side: { width: 220, borderRightWidth: StyleSheet.hairlineWidth },
   bottom: { borderTopWidth: StyleSheet.hairlineWidth },
   row: { flexDirection: "row" },
-  sideLink: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 7, paddingHorizontal: 12, paddingVertical: 10 },
+  // the library's sidebar item: 15 in from the edge, 5 of padding, the icon centred in 25, the label 10 after it
+  sideLink: { flexDirection: "row", alignItems: "center", marginHorizontal: 15, paddingHorizontal: 5, paddingVertical: 7 },
+  sideIcon: { minWidth: 25, alignItems: "center" },
+  sideLabel: { marginStart: 10 },
   tabLink: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10, gap: 2 },
 });

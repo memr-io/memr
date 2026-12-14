@@ -174,8 +174,9 @@ export const scenarios = [
       const page = await d.open(DESKTOP, at("pages", old));
       await page.getByRole("link", { name: `${tag} Sweep up` }).first().waitFor(T);
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      const name = page.getByLabel("Name", { exact: true });
-      await page.waitForFunction(() => document.querySelector('input[aria-label="Name"]')?.value);
+      // visible, and any of them: the page's own add box (also "Name") stays mounted, hidden, under the editor
+      const name = page.getByLabel("Name", { exact: true }).filter({ visible: true });
+      await page.waitForFunction(() => [...document.querySelectorAll('input[aria-label="Name"]')].some((i) => i.value));
       await name.fill(`${tag} Workshop`);
       await page.getByRole("button", { name: "Save" }).click();
       const now = old.replace(/shed$/, "workshop");
