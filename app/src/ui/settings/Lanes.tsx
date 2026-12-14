@@ -70,7 +70,7 @@ export function LanesTab() {
       <Result text={error} error />
       <View role="list" aria-label="Lanes" style={{ gap: 6 }}>
         {lanes.map((l, i) => {
-          const look = laneLook(lanes, l.key, t.lanes);
+          const look = laneLook(lanes, l.key, t);
           return (
             <View role="listitem" key={l.key} aria-label={l.label} style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", opacity: l.hidden ? 0.6 : 1 }}>
               <Swatch color={look.color} label={`Color of ${l.label}`} onPick={(c) => void change(() => api.updateLane(l.key, { color: c }))} />
@@ -91,7 +91,7 @@ export function LanesTab() {
         })}
       </View>
       <View role="form" aria-label="Add a lane" style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-        <Swatch color={color ?? "#7b61c9"} label="Color for the new lane" onPick={setColor} />
+        <Swatch color={color ?? t.newLanes[0]} label="Color for the new lane" onPick={setColor} />
         <Input label="Name of the new lane" placeholder="New lane, e.g. Gifts" value={name} onChangeText={setName} onSubmitEditing={add} maxLength={40} style={{ flex: 1, minWidth: 160 }} />
         <Btn text="Add lane" tone="primary" onPress={add} disabled={busy} />
       </View>

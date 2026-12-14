@@ -7,11 +7,10 @@ export function useLanes(): LaneDef[] {
   return q.data?.length ? q.data : DEFAULT_LANES;
 }
 
-/** Colors for custom lanes that were not given one. */
-const PALETTE = ["#7b61c9", "#2a9d8f", "#c0392b", "#3b82c4", "#b5651d", "#8e44ad", "#d6336c", "#4d8f3a"];
-
-export function laneLook(lanes: LaneDef[], key: string, builtin: Record<string, string>): { label: string; color: string } {
+/** A lane's label and color: the color it was given, else the built-in lane's, else one from the theme's palette for
+ * custom lanes (`t.newLanes`, which has light and dark versions). */
+export function laneLook(lanes: LaneDef[], key: string, t: { lanes: Record<string, string>; newLanes: string[] }): { label: string; color: string } {
   const i = lanes.findIndex((l) => l.key === key);
   const def = lanes[i];
-  return { label: def?.label ?? DEFAULT_LANES.find((l) => l.key === key)?.label ?? key, color: def?.color || builtin[key] || PALETTE[Math.max(i, 0) % PALETTE.length] };
+  return { label: def?.label ?? DEFAULT_LANES.find((l) => l.key === key)?.label ?? key, color: def?.color || t.lanes[key] || t.newLanes[Math.max(i, 0) % t.newLanes.length] };
 }

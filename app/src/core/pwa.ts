@@ -3,6 +3,7 @@
 // Done here rather than in the page template, so the links carry the base path (memrd serves the app at /, memr.io at /app)
 // and the template stays Expo's own (memr.io's style-src allows its reset block by hash).
 import { Platform } from "react-native";
+import { themes } from "../ui/theme";
 
 const BASE = (process.env.EXPO_BASE_URL ?? "").replace(/\/$/, "");
 
@@ -17,8 +18,8 @@ export function installable(): void {
   add("link", { rel: "manifest", href: `${BASE}/manifest.webmanifest` });
   add("link", { rel: "icon", type: "image/svg+xml", href: `${BASE}/logo.svg` });
   add("link", { rel: "apple-touch-icon", href: `${BASE}/apple-touch-icon.png` });
-  add("meta", { name: "theme-color", content: "#fcf9f2", media: "(prefers-color-scheme: light)" });
-  add("meta", { name: "theme-color", content: "#1d1a13", media: "(prefers-color-scheme: dark)" });
+  add("meta", { name: "theme-color", content: themes.light.surface, media: "(prefers-color-scheme: light)" });
+  add("meta", { name: "theme-color", content: themes.dark.surface, media: "(prefers-color-scheme: dark)" });
   add("meta", { name: "apple-mobile-web-app-capable", content: "yes" });
   add("meta", { name: "apple-mobile-web-app-title", content: "memr" });
   const nav = globalThis.navigator;
