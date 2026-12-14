@@ -1913,6 +1913,18 @@ impl Ctx<'_> {
         Ok(txt(&self.q("select to_jsonb(to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))", &[]).await?[0]).to_string())
     }
 
+    /// Now to the minute, in UTC and saying so: `2026-12-14 14:05 UTC`. Log and decision lines start with it, so a day's lines
+    /// keep their order and a reader can show them in their own time zone.
+    async fn stamp(&mut self) -> Result<String, String> {
+        Ok(txt(&self
+            .q(
+                "select to_jsonb(to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
+                &[],
+            )
+            .await?[0])
+        .to_string())
+    }
+
     /// Append one dated, attributed line to a project's log or decisions note, creating the note when it has none.
     async fn append_role_line(
         &mut self,
@@ -1926,7 +1938,7 @@ impl Ctx<'_> {
         let ws = WS.get_or_init(|| regex::Regex::new(r"\s*\n\s*").unwrap());
         let line = format!(
             "{} ({by}): {}",
-            self.today().await?,
+            self.stamp().await?,
             ws.replace_all(text_.trim(), " ")
         );
         let problems = memr_core::text::common_problems(Some(false), None, &line);
