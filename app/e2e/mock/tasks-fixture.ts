@@ -8,7 +8,7 @@ export const FIXTURE: Note[] = [
   { id: "note:acme-decisions", kind: "note", subkind: "decisions", name: "Acme Notes: decisions", parent: "project:acme", detail: "2026-11-19: Start with a free trial.\n2026-11-22: No free plan after launch." },
   { id: "project:launch", kind: "project", name: "Launch", parent: "project:acme", detail: "What must ship before launch." },
   { id: "project:backlog", kind: "project", name: "Backlog", parent: "project:acme", detail: "Open work that is not needed for launch." },
-  { id: "project:decisions", kind: "project", name: "Decisions", parent: "project:acme", detail: "Dated decisions, newest first." },
+  { id: "project:decisions", kind: "project", name: "Decisions", parent: "project:acme", detail: "Dated decisions, newest first.\n\n```mermaid\nflowchart LR\n  Idea[Proposed] --> Review{Agreed?}\n  Review -->|yes| Done[Decided]\n  Review -->|no| Idea\n```\n\n```mermaid\nflowchart LR\n  this is not --> a [ diagram\n```" },
   t("signup", "Onboarding: landing page, account page, data export", "project:launch", { assignee: "claude", due: "2026-12-05" }),
   t("beta-list", "Line up 10 beta testers", "project:launch", { assignee: "sam", due: "2026-12-01" }),
   t("beta-run", "Run the beta with 10 testers for 4 weeks", "project:launch", { assignee: "sam", blocked_by: ["todo:beta-list"] }),

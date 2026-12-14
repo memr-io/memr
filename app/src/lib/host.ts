@@ -49,6 +49,9 @@ export interface Extensions {
   /** Places outside the app the deployment links to from its navigation (memr.io: its blog), after the app's own views.
    *  `href` is a full address; it opens in place on the web and in the browser on a phone. */
   links?: { label: string; href: string }[];
+  /** The full address of the deployment's diagram page (the app's public/diagram.html), which draws ```mermaid blocks. Only
+   *  a phone needs it (the web uses the page next to the app); without it a phone shows the diagram's text. */
+  diagramPage?: string;
 }
 
 /** The namespaces the person can switch between, and adding one where the plan allows. */
