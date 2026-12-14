@@ -153,7 +153,7 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
       {wide ? (
         <>
           {items.slice(0, MAX_TITLES).map(({ e, part }) => {
-            const look = laneLook(lanes, e.lane, t.lanes);
+            const look = laneLook(lanes, e.lane, t);
             return (
               <Text key={e.id} numberOfLines={1} style={{ fontSize: 12, color: t.ink2, borderLeftWidth: 3, borderLeftColor: look.color, paddingLeft: 4, opacity: inMonth ? 1 : 0.7 }}>
                 {part === "middle" || part === "end" ? "↳ " : ""}{plain(e.title)}{part === "end" ? " (ends)" : ""}
@@ -165,7 +165,7 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
       ) : n ? (
         <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 2 }}>
           {items.slice(0, MAX_DOTS).map(({ e }) => (
-            <View key={e.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: laneLook(lanes, e.lane, t.lanes).color }} />
+            <View key={e.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: laneLook(lanes, e.lane, t).color }} />
           ))}
           {n > MAX_DOTS ? <Text style={{ fontSize: 10, lineHeight: 10, color: t.muted }}>+</Text> : null}
         </View>

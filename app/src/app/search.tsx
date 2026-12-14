@@ -30,7 +30,7 @@ function Hit({ h }: { h: FindHit }) {
   const t = useTheme();
   const lanes = useLanes();
   const ev = h.kind === "event";
-  const look = ev ? laneLook(lanes, h.lane ?? "other", t.lanes) : null;
+  const look = ev ? laneLook(lanes, h.lane ?? "other", t) : null;
   const summary = plain(h.summary ?? "").trim();
   return (
     <View role="listitem" style={{ gap: 2, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>

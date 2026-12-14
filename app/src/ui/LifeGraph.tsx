@@ -60,7 +60,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [events, birth, w0, w1, box.W, box.H, laneOrder, measure]);
-  const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t.lanes).color, v, t);
+  const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
 
   // Pan and zoom work on the latest window, held in a ref so the gesture handlers (made once) see it.
   const win = useRef({ w0, w1, W: box.W, onWindow });

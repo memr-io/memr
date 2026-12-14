@@ -4,6 +4,7 @@ import { Link } from "expo-router";
 import type { ComponentType, ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { cap, isPageKind, whoColor } from "../core/shared";
+import { useReducedMotion } from "./motion";
 import { radius, size, useTheme } from "./theme";
 
 // The library's typings declare a class built from a NativeMethods mixin, which React 19's JSX types reject.
@@ -13,11 +14,14 @@ const SegmentedControl = Library as unknown as ComponentType<SegmentedControlPro
  * the web, where each segment is a button that reports aria-selected. */
 export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   const t = useTheme();
+  const reduce = useReducedMotion();
   const at = options.findIndex(([v]) => v === value);
   return (
     // as wide as its options want (80 each), never wider than the line it is on: a phone fits five
     <View role="group" aria-label={label} style={{ width: "100%", maxWidth: options.length * 80 }}>
-      <SegmentedControl values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
+      {/* Off iOS the library slides its thumb over 300 ms and cannot be told not to; with reduced motion a new key per
+          choice draws it afresh, already in place. On iOS it is the system control, which follows the setting itself. */}
+      <SegmentedControl key={reduce && Platform.OS !== "ios" ? at : undefined} values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
         onChange={(e) => onChange(options[e.nativeEvent.selectedSegmentIndex][0])}
         backgroundColor={t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
         style={{ width: "100%", height: 30 }} />
@@ -34,9 +38,8 @@ export function Chip({ text, on, onPress, count }: { text: string; on?: boolean;
   );
 }
 
-const WHO = ["#2f6f8f", "#8f4f2f", "#4f7f3f", "#7f3f6f", "#6f6a2f", "#3f5f9f"];
 export function WhoTag({ name }: { name: string }) {
-  const c = WHO[whoColor(name)];
+  const c = useTheme().who[whoColor(name)];
   return <Text style={[styles.tag, { color: c, borderColor: c }]}>{cap(name)}</Text>;
 }
 
