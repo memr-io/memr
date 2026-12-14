@@ -74,18 +74,25 @@ test("a diagram wider than the page keeps body-size labels and scrolls sideways 
   await page.close();
 });
 
-test("a wide diagram grows past the text column to the screen's edge, and no further", async () => {
+test("the text column is centered, and a wide diagram grows out evenly from it to the screen's edges, and no further", async () => {
   const page = await h.open("/pages/project%3Abacklog", { viewport: { width: 1700, height: 900 } });
   const frame = page.locator('iframe[title="Diagram"]').first();
   await frame.contentFrame().locator("#diagram svg").waitFor({ timeout: 15_000 });
   await page.waitForFunction(() => document.querySelector('iframe[title="Diagram"]').getBoundingClientRect().width > 920);
   const m = await page.evaluate(() => {
     const f = document.querySelector('iframe[title="Diagram"]').getBoundingClientRect();
-    const text = [...document.querySelectorAll("div")].find((d) => d.textContent === "Open work that is not needed for launch.")?.getBoundingClientRect();
-    return { frameW: f.width, frameRight: f.right, textW: text?.width ?? 0, vw: document.documentElement.clientWidth };
+    const text = [...document.querySelectorAll("div")].find((d) => d.textContent === "Open work that is not needed for launch.");
+    // the screen's scrolling element and the column inside it
+    let col = text, sc = text;
+    while (sc && !["auto", "scroll"].includes(getComputedStyle(sc).overflowY)) { col = sc; sc = sc.parentElement; }
+    const c = col.getBoundingClientRect(), s = sc.getBoundingClientRect(), t = text.getBoundingClientRect();
+    return { frameL: f.left, frameR: f.right, colL: c.left, colR: c.right, colW: c.width, sL: s.left, sR: s.left + sc.clientWidth, textL: t.left, textAlign: getComputedStyle(text).textAlign };
   });
-  assert.ok(m.textW <= 920, `the text keeps its column (${m.textW}px)`);
-  assert.ok(m.frameRight <= m.vw - 16 + 1, `the frame stops at the edge (${m.frameRight} of ${m.vw})`);
+  assert.ok(m.colW <= 920, `the text keeps its column (${m.colW}px)`);
+  assert.ok(Math.abs((m.colL - m.sL) - (m.sR - m.colR)) <= 2, `the column is centered (${m.colL - m.sL} left, ${m.sR - m.colR} right)`);
+  assert.ok(m.textL - m.colL < 20 && m.textAlign !== "center", "its text stays left-aligned");
+  assert.ok(m.frameL >= m.sL + 16 - 1 && m.frameR <= m.sR - 16 + 1, `the frame stays inside the edges (${m.frameL}..${m.frameR} of ${m.sL}..${m.sR})`);
+  assert.ok(Math.abs((m.colL - m.frameL) - (m.frameR - m.colR)) <= 2, `the frame grows out evenly (${m.colL - m.frameL} left, ${m.frameR - m.colR} right)`);
   // the diagram fits at full size, so it does not scroll
   const scrolls = await frame.contentFrame().locator("#diagram").evaluate((r) => r.scrollWidth > r.clientWidth);
   assert.equal(scrolls, false);

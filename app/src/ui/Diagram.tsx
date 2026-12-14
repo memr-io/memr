@@ -3,8 +3,9 @@
 // by postMessage, and answers with its height and the width it wants. Mermaid (vendored, public/vendor/mermaid) is fetched only
 // by that page, so a page without a diagram never loads it. On a phone the same page runs in a web view (Diagram.native.tsx).
 //
-// The text column stops at 920px for reading; a diagram may grow past it, up to the screen's right edge (less its padding),
-// as wide as it wants and no wider. A middle-button drag inside the frame pans it: sideways there, up and down here.
+// The text column stops at 920px for reading and is centered; a diagram may grow past it, out evenly on both sides so it stays
+// centered on the text, up to the screen's edges (less their padding), as wide as it wants and no wider. When one side has
+// less room, it takes more from the other. A middle-button drag inside the frame pans it: sideways there, up and down here.
 import { createElement, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { diagramJob, readAnswer } from "../core/diagram";
@@ -23,8 +24,8 @@ export function Diagram({ source, fallback }: { source: string; fallback: ReactN
   const scroller = useContext(ScreenScroller);
   const [height, setHeight] = useState(0);
   const [want, setWant] = useState(0);
-  // [the column's width here, the room from here to the screen's right edge]
-  const [room, setRoom] = useState<[number, number]>([0, 0]);
+  // [the column's width here, the room to the screen's left edge, the room to its right edge]
+  const [room, setRoom] = useState<[number, number, number]>([0, 0, 0]);
   const [error, setError] = useState<string | null>(null);
   const job = useMemo(() => diagramJob(source, t), [source, t]);
   const jobRef = useRef(job);
@@ -54,7 +55,8 @@ export function Diagram({ source, fallback }: { source: string; fallback: ReactN
     const measure = () => {
       const r = here.getBoundingClientRect(), s = sc.getBoundingClientRect();
       // clientWidth leaves out the screen's own scrollbar
-      setRoom([Math.floor(r.width), Math.floor(s.left + sc.clientWidth - EDGE - r.left)]);
+      const left = Math.max(0, Math.floor(r.left - s.left - EDGE)), right = Math.max(0, Math.floor(s.left + sc.clientWidth - EDGE - r.right));
+      setRoom((o) => (o[0] === Math.floor(r.width) && o[1] === left && o[2] === right ? o : [Math.floor(r.width), left, right]));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -62,8 +64,10 @@ export function Diagram({ source, fallback }: { source: string; fallback: ReactN
     ro.observe(sc);
     return () => ro.disconnect();
   }, [scroller]);
-  const [column, edge] = room;
-  const width = want > column && edge > column ? Math.min(want, edge) : null;
+  const [column, left, right] = room;
+  const width = want > column && left + right > 0 ? Math.min(want, column + left + right) : null;
+  // half the extra width goes left, or more when the right side runs out of room
+  const shift = width ? Math.min(left, Math.max((width - column) / 2, width - column - right)) : 0;
 
   return (
     <View ref={box}>
@@ -81,7 +85,7 @@ export function Diagram({ source, fallback }: { source: string; fallback: ReactN
         loading: "lazy",
         referrerPolicy: "no-referrer",
         // React sets these through CSSOM, which memr.io's style-src allows (it refuses style="" in markup)
-        style: { display: error ? "none" : "block", width: width ?? "100%", maxWidth: "none", height: height || 48, border: 0, background: "transparent" },
+        style: { display: error ? "none" : "block", width: width ?? "100%", maxWidth: "none", marginLeft: shift ? -Math.round(shift) : 0, height: height || 48, border: 0, background: "transparent" },
       })}
     </View>
   );

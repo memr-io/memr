@@ -50,7 +50,8 @@ export function NotYet({ step }: { step: number }) {
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 16, gap: 8, maxWidth: 920 },
+  // the text column: 920px at most for reading, centered in the space beside the nav (its text stays left-aligned)
+  page: { padding: 16, gap: 8, width: "100%", maxWidth: 920, alignSelf: "center" },
   title: { fontSize: size.title, fontWeight: "600" },
   back: { alignSelf: "flex-start", paddingVertical: 4 },
 });
