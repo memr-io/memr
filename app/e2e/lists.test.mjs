@@ -126,6 +126,53 @@ test("on a phone the page tree is behind a button", async () => {
   await page.close();
 });
 
+test("a page's [[links]] open the pages they name", async () => {
+  const page = await h.open("/pages/project%3Aacme");
+  const pages = page.locator("[dir=auto]", { hasText: /^Pages: / });
+  await pages.getByRole("link", { name: "Backlog" }).waitFor({ timeout: 15_000 });
+  assert.equal(await pages.getByText("no entry with this name yet").count(), 0);
+  assert.equal(await page.getByLabel(/no entry with this name yet/).count(), 0, "every name is a page here");
+  await pages.getByRole("link", { name: "Backlog" }).click();
+  await page.getByRole("heading", { name: "Backlog", level: 2 }).waitFor();
+  assert.match(decodeURIComponent(page.url()), /\/pages\/project:backlog$/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the page tree's width changes with the keyboard or a drag, and is remembered", async () => {
+  const page = await h.open("/pages/project%3Abeta");
+  const edge = page.getByRole("separator", { name: "Page tree width" });
+  await edge.waitFor({ timeout: 15_000 });
+  const tree = page.getByRole("navigation", { name: "Page tree" });
+  const width = async () => Math.round((await tree.boundingBox()).width);
+  assert.equal(await edge.getAttribute("aria-valuenow"), "240");
+  const before = await width();
+  await edge.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await edge.getAttribute("aria-valuenow"), "272");
+  assert.equal(await width(), before + 32, "the tree grows with it");
+  // a drag moves the edge with the pointer
+  const box = await edge.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + 200, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await edge.getAttribute("aria-valuenow"), "332");
+  // too far is held at the limit: half the window here
+  await edge.focus();
+  for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
+  assert.equal(await edge.getAttribute("aria-valuenow"), "560");
+  await page.keyboard.press("Home");
+  assert.equal(await edge.getAttribute("aria-valuenow"), "240");
+  await page.keyboard.press("ArrowLeft");
+  await page.reload();
+  await page.getByRole("separator", { name: "Page tree width" }).waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("separator", { name: "Page tree width" }).getAttribute("aria-valuenow"), "224", "remembered");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a page that no longer exists says so", async () => {
   const page = await h.open("/pages/project%3Agone");
   await page.getByText("This page no longer exists.").waitFor({ timeout: 15_000 });

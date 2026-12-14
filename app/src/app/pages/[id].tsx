@@ -1,7 +1,7 @@
 // One page: where it sits (a trail, and the page tree: a column on wide screens, behind a button on phones), its write-up and working notes, then what is inside it (Inside, or its to-dos as Open, Plan, Done).
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../../core/notes";
 import { SHOWN_ROLES, lastLines, localStamps, plain, withoutRoles, type TodoView } from "../../core/shared";
 import { AddForm } from "../../ui/AddForm";
@@ -10,6 +10,7 @@ import { Backlinks } from "../../ui/entry-bits";
 import { Markdown } from "../../ui/Markdown";
 import { NotesBody } from "../../ui/NotesBody";
 import { useWide } from "../../ui/layout";
+import { Resizer, useWidth } from "../../ui/Resizer";
 import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
 import { useTheme } from "../../ui/theme";
@@ -24,6 +25,8 @@ export default function Page() {
   const say = useSay();
   const wide = useWide();
   const [treeShown, setTreeShown] = useState(false);
+  // the page tree's width: the reader's to change, never more than half the window
+  const treeWidth = useWidth("memr.pageTreeWidth", 240, 160, Math.max(160, Math.min(560, useWindowDimensions().width / 2)));
   const todoView = (VIEWS.find(([v]) => v === p.view)?.[0] ?? "tree") as TodoView;
   const treeShowDone = p.done === "1";
   const q = useNotes({ place: "pages", pageId: p.id, todoView, todoWho: "", treeShowDone });
@@ -72,9 +75,10 @@ export default function Page() {
   if (!wide) return screen;
   return (
     <View style={styles.row}>
-      <ScrollView style={[styles.side, { borderColor: t.grid, backgroundColor: t.surface }]} contentContainerStyle={styles.sideIn}>
+      <ScrollView style={[styles.side, { width: treeWidth.width, backgroundColor: t.surface }]} contentContainerStyle={styles.sideIn}>
         <PageTree currentId={scope?.id ?? p.id} />
       </ScrollView>
+      <Resizer w={treeWidth} label="Page tree width" />
       <View style={styles.main}>{screen}</View>
     </View>
   );
@@ -82,7 +86,7 @@ export default function Page() {
 
 const styles = StyleSheet.create({
   row: { flex: 1, flexDirection: "row" },
-  side: { width: 240, flexGrow: 0, flexShrink: 0, borderRightWidth: StyleSheet.hairlineWidth },
+  side: { flexGrow: 0, flexShrink: 0 },
   sideIn: { paddingVertical: 12, paddingHorizontal: 8 },
   main: { flex: 1, minWidth: 0 },
   treeBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, padding: 8 },
