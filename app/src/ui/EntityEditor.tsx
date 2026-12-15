@@ -7,7 +7,7 @@ import { View } from "react-native";
 import { errorText } from "../core/notes";
 import { entryPath } from "../core/markdown";
 import { useFormOpen } from "../core/live";
-import { privateAllowed } from "../core/editing";
+import { privateAllowed, useLaneChoices } from "../core/editing";
 import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isLifeEntity, withStatus, type EntityDetail } from "../core/shared";
 import { Btn, Chip, Meta } from "./bits";
 import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
@@ -52,7 +52,9 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
     project: en.project?.kind === "event" ? "" : en.project?.id ?? "", blocked_by: [...(en.blocked_by ?? [])],
     confidence: en.confidence, visibility: en.visibility, sensitive: Boolean(en.sensitive),
     private: Boolean((en as { private?: boolean }).private), importance: en.importance ?? 6, source: en.source ?? "",
+    lane: en.lane ?? "",
   });
+  const laneChoices = useLaneChoices(en.lane);
   const set = <K extends keyof typeof f>(k: K) => (v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const [more, setMore] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
@@ -84,6 +86,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
       if (f.assignee.trim()) next.assignee = f.assignee.trim().toLowerCase(); else delete next.assignee;
       draft.blocked_by = [...f.blocked_by].sort();
       draft.project = f.project || null;
+      draft.lane = f.lane || null;
     }
     draft.meta = next;
     const changes = entityChanges(en, draft);
@@ -124,6 +127,9 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
                 {c.assignees.map((a) => <Chip key={a} text={a} on={f.assignee.toLowerCase() === a} onPress={() => set("assignee")(f.assignee.toLowerCase() === a ? "" : a)} />)}
               </View>
             ) : null}
+          </Field>
+          <Field label="Timeline lane" hint="a lane puts this to-do on the timeline, from its first activity until it is done (one to-do per work ticket)">
+            <Choice label="Timeline lane" value={f.lane} options={[["", "Not on the timeline"], ...laneChoices]} onChange={set("lane")} />
           </Field>
           <Field label="Project">
             <Choice label="Project" value={f.project} options={[["", "None"], ...(c?.projects ?? []).map((p): [string, string] => [p.id, p.name])]} onChange={set("project")} />

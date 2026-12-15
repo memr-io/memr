@@ -692,6 +692,9 @@ async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     out["events"] = json!(events);
     if r["type"] == "todo" {
         out = merge(out, cx.todo_links(id).await?);
+        if truthy(&r["lane"]) {
+            out["lane"] = r["lane"].clone(); // on the timeline
+        }
     }
     shown_with(cx, id, r, &mut out).await;
     out["parent"] = cx.parent_of(&r["parent_id"]).await?;
@@ -2146,13 +2149,18 @@ async fn add_note(cx: &mut Ctx<'_>, a: &Value) -> R {
         .ok_or_else(|| problems_err(vec!["name is required".into()]))?;
     let blocked_by = str_list(a, "blocked_by");
     check_new_note(cx, a, kind, sensitive, blocked_by.as_deref()).await?;
+    // a to-do with a lane is drawn on the timeline; other notes have none (a lane given for one is left out, as before)
+    let lane = match a.get("lane") {
+        Some(l) if kind == "todo" => cx.todo_lane(l).await?,
+        _ => None,
+    };
     let id = new_note_id(cx, kind, name).await?;
     let data = new_note_data(a, kind);
     let mut row = json!({
         "id": id, "kind": "note", "type": kind, "title": name.trim(), "body": s(a, "detail").unwrap_or(""), "data": data,
         "importance": n(a, "importance").unwrap_or(6), "confidence": s(a, "confidence").unwrap_or("confirmed"),
         "source": s(a, "source").map(str::trim).filter(|x| !x.is_empty()).unwrap_or(FROM_WHO), "sensitive": sensitive,
-        "date_status": "needs_date", "parent_id": s(a, "parent_id").or(s(a, "project")),
+        "date_status": "needs_date", "parent_id": s(a, "parent_id").or(s(a, "project")), "lane": lane,
     });
     if let Some(p) = b(a, "private") {
         row["private"] = json!(p);
@@ -2352,9 +2360,9 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     let blocked_by = str_list(&c, "blocked_by");
     check_update_fits(a, &c, &cur, blocked_by.as_deref())?;
 
-    // Log, decision and result lines go to the project's notes; check they can before changing anything.
-    let lines = project_lines(a, &c, &cur)?;
-    let mut project = cx.project_for_lines(id, &lines).await?;
+    // Log, decision and result lines go to the project's notes (a ticket's log and result lines to its own log, see
+    // [`own_log`]); check they can before changing anything.
+    let (own_lines, lines, mut project) = cx.lines_for(id, &cur, &c, a).await?;
 
     let mut row = Ctx::saveable(&cur);
     let reason = s(a, "reason");
@@ -2371,8 +2379,15 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     let (links, roles) = note_links(blocked_by);
     let change = cx.save(&row, &links, &roles, reason).await?;
     let now = cx.id_after(id, &cur, &row, project.as_mut()).await?;
+    let own = json!({"id": now, "title": row["title"]});
     let logged = cx
-        .log_project_lines(project.as_ref(), &lines, &log_author(a), reason)
+        .log_lines(
+            project.as_ref(),
+            &lines,
+            (&own, &own_lines),
+            &log_author(a),
+            reason,
+        )
         .await?;
     let mut out = cx
         .done_with_links(&now, change, renamed_from(id, &now))
@@ -2449,7 +2464,13 @@ fn check_update_fits(
     blocked_by: Option<&[String]>,
 ) -> Result<(), String> {
     let is_note = cur["kind"] == "note";
-    check_fields_fit(c, is_note)?;
+    // a to-do takes a lane (it is then drawn on the timeline); no other note does
+    let c_fit = if cur["type"] == "todo" {
+        without(c.clone(), &["lane"])
+    } else {
+        c.clone()
+    };
+    check_fields_fit(&c_fit, is_note)?;
     if !is_note && !truthy(&a["source"]) {
         return Err(problems_err(vec![
             "source is required to update an event".into(),
@@ -2511,7 +2532,81 @@ fn apply_shared_changes(a: &Value, c: &Value, cur: &Value, row: &mut Value) -> R
     Ok(())
 }
 
+/// A to-do keeps its own log (a `log` note under it) when it is on the timeline (it has a lane), or when it sits in no
+/// project: then its log and result lines go there, not to a project's log. One entry per ticket, with its history.
+fn own_log(cur: &Value, c: &Value, in_project: bool) -> bool {
+    if cur["type"] != "todo" {
+        return false;
+    }
+    let lane = match c.get("lane") {
+        Some(l) => truthy(l),
+        None => truthy(&cur["lane"]),
+    };
+    lane || !in_project
+}
+
 impl Ctx<'_> {
+    /// An update's lines for the to-do's own log, those for its project, and the project (see [`own_log`]).
+    #[allow(clippy::type_complexity)]
+    async fn lines_for(
+        &mut self,
+        id: &str,
+        cur: &Value,
+        c: &Value,
+        a: &Value,
+    ) -> Result<
+        (
+            Vec<(&'static str, String)>,
+            Vec<(&'static str, String)>,
+            Option<Value>,
+        ),
+        String,
+    > {
+        let (own, lines) = self
+            .split_lines(id, cur, c, project_lines(a, c, cur)?)
+            .await?;
+        let project = self.project_for_lines(id, &lines).await?;
+        Ok((own, lines, project))
+    }
+
+    /// The lines that go to the to-do's own log, and those left for its project (see [`own_log`]).
+    async fn split_lines(
+        &mut self,
+        id: &str,
+        cur: &Value,
+        c: &Value,
+        lines: Vec<(&'static str, String)>,
+    ) -> Result<(Vec<(&'static str, String)>, Vec<(&'static str, String)>), String> {
+        if cur["type"] != "todo" || !lines.iter().any(|(r, _)| *r == "log") {
+            return Ok((vec![], lines));
+        }
+        let in_project = self
+            .chain_of(id)
+            .await?
+            .iter()
+            .any(|p| p["type"] == "project");
+        if !own_log(cur, c, in_project) {
+            return Ok((vec![], lines));
+        }
+        Ok(lines.into_iter().partition(|(r, _)| *r == "log"))
+    }
+
+    /// A lane a to-do may be put in: one of this namespace's lanes. None clears it.
+    async fn todo_lane(&mut self, lane: &Value) -> Result<Option<String>, String> {
+        let Some(key) = lane.as_str().map(str::trim).filter(|k| !k.is_empty()) else {
+            return Ok(None);
+        };
+        let lanes = self.lanes_of().await?;
+        if lanes.iter().any(|l| l["key"] == key) {
+            return Ok(Some(key.to_string()));
+        }
+        let here: Vec<&str> = lanes.iter().map(|l| txt(&l["key"])).collect();
+        Err(problems_err(vec![format!(
+            "unknown lane \"{key}\": add it with the lanes tool first (lanes here: {})",
+            here.join(", ")
+        )]))
+    }
+
     /// The project that log, decision and result lines go to: none when there are no lines, an error when there are
     /// lines but the entry is in no project.
     async fn project_for_lines(
@@ -2531,6 +2626,25 @@ impl Ctx<'_> {
             return Err(problems_err(vec!["log, decision and result need a project: this entry is not in one (move it into a project first)".into()]));
         }
         Ok(project)
+    }
+
+    /// [`log_project_lines`](Self::log_project_lines) for the project's lines, then the to-do's own lines to its own log.
+    async fn log_lines(
+        &mut self,
+        project: Option<&Value>,
+        lines: &[(&'static str, String)],
+        (own, own_lines): (&Value, &[(&'static str, String)]),
+        by: &str,
+        reason: Option<&str>,
+    ) -> Result<Vec<Value>, String> {
+        let mut logged = self.log_project_lines(project, lines, by, reason).await?;
+        if !own_lines.is_empty() {
+            logged.extend(
+                self.log_project_lines(Some(own), own_lines, by, reason)
+                    .await?,
+            );
+        }
+        Ok(logged)
     }
 
     /// Append each line to the project's note for its role; what was logged where.
@@ -2680,6 +2794,11 @@ async fn edit_note(
         row["title"] = json!(v.trim());
     }
     edit_note_data(c, data);
+    if let Some(l) = c.get("lane")
+        && cur["type"] == "todo"
+    {
+        row["lane"] = json!(cx.todo_lane(l).await?);
+    }
     let parent = c.get("parent_id").or_else(|| c.get("project"));
     if let Some(p) = parent {
         if p.as_str() == Some(id) {

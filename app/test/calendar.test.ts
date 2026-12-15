@@ -87,3 +87,13 @@ test("without today, nothing is added", () => {
 test("days that continue an event are the ones drawn dashed", () => {
   assert.deepEqual(["one", "start", "middle", "end", "ongoing"].map((p) => continues(p as never)), [false, false, true, true, true]);
 });
+
+test("a work ticket is on each day it had activity, once, and nowhere else", () => {
+  const g = monthGrid("2026-12");
+  const t = { ...ev("todo:fix-login", "2026-12-01", { ongoing: true }), kind: "todo", activity: ["2026-12-01", "2026-12-03", "2026-12-15"] } as never;
+  const m = placeMonth([t], g, "2026-12", "2026-12-15");
+  assert.deepEqual(ids(m.days["2026-12-01"]), ["todo:fix-login:one"]);
+  assert.deepEqual(ids(m.days["2026-12-02"]), []);
+  assert.deepEqual(ids(m.days["2026-12-03"]), ["todo:fix-login:one"]);
+  assert.deepEqual(ids(m.days["2026-12-15"]), ["todo:fix-login:one"], "not again as ongoing");
+});

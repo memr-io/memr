@@ -60,6 +60,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
         "revert",
         "use delete",
         "namespace",
+        "Work tickets",
     ] {
         assert!(
             seen.contains(word),
@@ -2160,4 +2161,134 @@ async fn on_this_day_lists_earlier_years_of_the_same_day() {
         )
         .await
         .unwrap();
+}
+
+/// A work ticket is one to-do: with a lane it is on the timeline, and its log lines go to its own log.
+#[tokio::test]
+async fn a_todo_with_a_lane_is_a_ticket_with_its_own_log() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let name = format!("Ticket {tag}");
+    let (err, r) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": name, "lane": "nope"}),
+    )
+    .await;
+    assert!(
+        err && r.as_str().unwrap_or("").contains("unknown lane"),
+        "{r}"
+    );
+    let (err, r) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": name, "lane": "career"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let (_, got) = call_tool(&mut cx, "get", json!({"id": id})).await;
+    assert_eq!(got["lane"], "career", "{got}");
+    // in no project and with a lane: the log is its own
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "log": "looked into it"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let log_id = r["logged"][0]["id"].as_str().unwrap().to_string();
+    let (_, log) = call_tool(&mut cx, "get", json!({"id": log_id})).await;
+    assert_eq!(log["parent"]["id"], id.as_str(), "{log}");
+    assert!(
+        log["detail"].as_str().unwrap().contains("looked into it"),
+        "{log}"
+    );
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "done"}, "result": "fixed"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    assert_eq!(r["logged"][0]["id"], log_id.as_str(), "{r}");
+    // on the timeline: done, with today as its one day of activity, and its log
+    let rows = crate::tickets::rows(cx.pg, user, ns).await.unwrap();
+    let t = rows
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .expect("listed");
+    assert_eq!(
+        (
+            t["kind"].as_str(),
+            t["lane"].as_str(),
+            t["ongoing"].as_bool()
+        ),
+        (Some("todo"), Some("career"), Some(false))
+    );
+    assert_eq!(t["activity"].as_array().unwrap().len(), 1);
+    assert_eq!(t["log_id"], log_id.as_str());
+    // taken off the timeline
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"lane": null}}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let rows = crate::tickets::rows(cx.pg, user, ns).await.unwrap();
+    assert!(!rows.iter().any(|t| t["id"] == id.as_str()));
+    // other notes take no lane, as before (left out, not refused)
+    let (err, r) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "memory", "name": format!("Memory {tag}"), "lane": "career"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+}
+
+/// A to-do inside a project with no lane still logs to the project, as before.
+#[tokio::test]
+async fn a_project_todo_without_a_lane_logs_to_its_project() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let (_, p) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "project", "name": format!("Proj {tag}")}),
+    )
+    .await;
+    let (err, t) = call_tool(&mut cx, "add", json!({"kind": "todo", "name": format!("Task {tag}"), "project": p["id"], "due": "2027-01-01"})).await;
+    assert!(!err, "{t}");
+    let (err, r) = call_tool(&mut cx, "update", json!({"id": t["id"], "log": "step one"})).await;
+    assert!(!err, "{r}");
+    let (_, log) = call_tool(&mut cx, "get", json!({"id": r["logged"][0]["id"]})).await;
+    assert_eq!(log["parent"]["id"], p["id"], "{log}");
 }
