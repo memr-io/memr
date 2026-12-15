@@ -1945,22 +1945,38 @@ impl Ctx<'_> {
         .to_string())
     }
 
-    /// Append one dated, attributed line to a project's log or decisions note, creating the note when it has none.
+    /// The stamp an update's `at` asks for its lines (see [`crate::backdate`]): None without one; refused when there
+    /// are no lines to stamp, when it is not a date or a date and time, or when it is after now.
+    async fn log_at(&mut self, a: &Value, has_lines: bool) -> Result<Option<String>, String> {
+        if !truthy(&a["at"]) {
+            return Ok(None);
+        }
+        if !has_lines {
+            return Err(problems_err(vec![
+                "at goes with log, decision or result".into(),
+            ]));
+        }
+        let now = self.stamp().await?;
+        crate::backdate::stamp_for(&a["at"], &now).map_err(|e| problems_err(vec![e]))
+    }
+
+    /// Add one dated, attributed line to a project's log or decisions note, creating the note when it has none: stamped
+    /// now and added at the end, or stamped `at` and filed in date order.
     async fn append_role_line(
         &mut self,
         project: &Value,
         role: &str,
         text_: &str,
-        by: &str,
+        (by, at): (&str, Option<&str>),
         reason: Option<&str>,
     ) -> Result<(String, Option<i64>), String> {
         static WS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let ws = WS.get_or_init(|| regex::Regex::new(r"\s*\n\s*").unwrap());
-        let line = format!(
-            "{} ({by}): {}",
-            self.stamp().await?,
-            ws.replace_all(text_.trim(), " ")
-        );
+        let stamp = match at {
+            Some(at) => at.to_string(),
+            None => self.stamp().await?,
+        };
+        let line = format!("{stamp} ({by}): {}", ws.replace_all(text_.trim(), " "));
         let problems = memr_core::text::common_problems(Some(false), None, &line);
         if !problems.is_empty() {
             return Err(problems_err(problems));
@@ -1978,10 +1994,7 @@ impl Ctx<'_> {
                 .ok_or_else(|| format!("not found: entry {nid}"))?;
             let body = txt(&row["body"]).to_string();
             let mut next = Ctx::saveable(&row);
-            next["body"] = json!(format!(
-                "{body}{}{line}",
-                if body.is_empty() { "" } else { "\n" }
-            ));
+            next["body"] = json!(crate::backdate::file_line(&body, &line));
             return Ok((nid, self.save(&next, &json!([]), &[], reason).await?));
         }
         let id = self
@@ -2362,7 +2375,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
 
     // Log, decision and result lines go to the project's notes (a ticket's log and result lines to its own log, see
     // [`own_log`]); check they can before changing anything.
-    let (own_lines, lines, mut project) = cx.lines_for(id, &cur, &c, a).await?;
+    let (own_lines, lines, mut project, at) = cx.lines_for(id, &cur, &c, a).await?;
 
     let mut row = Ctx::saveable(&cur);
     let reason = s(a, "reason");
@@ -2385,7 +2398,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
             project.as_ref(),
             &lines,
             (&own, &own_lines),
-            &log_author(a),
+            (&log_author(a), at.as_deref()),
             reason,
         )
         .await?;
@@ -2543,7 +2556,8 @@ fn own_log(cur: &Value, c: &Value) -> bool {
 }
 
 impl Ctx<'_> {
-    /// An update's lines for the to-do's own log, those for its project, and the project (see [`own_log`]).
+    /// An update's lines for the to-do's own log, those for its project, the project (see [`own_log`]), and the stamp
+    /// `at` asks for them.
     #[allow(clippy::type_complexity)]
     async fn lines_for(
         &mut self,
@@ -2556,6 +2570,7 @@ impl Ctx<'_> {
             Vec<(&'static str, String)>,
             Vec<(&'static str, String)>,
             Option<Value>,
+            Option<String>,
         ),
         String,
     > {
@@ -2567,7 +2582,10 @@ impl Ctx<'_> {
             (vec![], lines)
         };
         let project = self.project_for_lines(id, &lines).await?;
-        Ok((own, lines, project))
+        let at = self
+            .log_at(a, !(lines.is_empty() && own.is_empty()))
+            .await?;
+        Ok((own, lines, project, at))
     }
 
     /// A lane a to-do may be put in: one of this namespace's lanes. None clears it.
@@ -2613,7 +2631,7 @@ impl Ctx<'_> {
         project: Option<&Value>,
         lines: &[(&'static str, String)],
         (own, own_lines): (&Value, &[(&'static str, String)]),
-        by: &str,
+        by: (&str, Option<&str>),
         reason: Option<&str>,
     ) -> Result<Vec<Value>, String> {
         let mut logged = self.log_project_lines(project, lines, by, reason).await?;
@@ -2626,12 +2644,12 @@ impl Ctx<'_> {
         Ok(logged)
     }
 
-    /// Append each line to the project's note for its role; what was logged where.
+    /// Add each line to the project's note for its role; what was logged where. `by`: who, and the stamp `at` asked for.
     async fn log_project_lines(
         &mut self,
         project: Option<&Value>,
         lines: &[(&'static str, String)],
-        by: &str,
+        by: (&str, Option<&str>),
         reason: Option<&str>,
     ) -> Result<Vec<Value>, String> {
         let mut logged: Vec<Value> = vec![];

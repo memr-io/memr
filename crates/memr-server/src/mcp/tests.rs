@@ -2292,3 +2292,76 @@ async fn a_project_todo_without_a_lane_logs_to_its_project() {
     let (_, log) = call_tool(&mut cx, "get", json!({"id": r["logged"][0]["id"]})).await;
     assert_eq!(log["parent"]["id"], p["id"], "{log}");
 }
+
+/// update's `at` backdates a log line: stamped with that day (or time), filed in date order, and counted on the timeline
+/// for its own day. It needs a line to stamp and cannot be in the future.
+#[tokio::test]
+async fn a_backdated_log_line_is_filed_in_order_and_counts_for_its_day() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let (err, t) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": format!("Old ticket {tag}"), "lane": "career"}),
+    )
+    .await;
+    assert!(!err, "{t}");
+    let id = t["id"].clone();
+    for (a, want) in [
+        (json!({"id": id, "at": "2025-12-31"}), "at goes with log"),
+        (json!({"id": id, "log": "x", "at": "2999-01-01"}), "future"),
+        (
+            json!({"id": id, "log": "x", "at": "last week"}),
+            "at is a date",
+        ),
+    ] {
+        let (err, r) = call_tool(&mut cx, "update", a).await;
+        assert!(err && r.as_str().unwrap_or("").contains(want), "{r}");
+    }
+    let (err, r) = call_tool(&mut cx, "update", json!({"id": id, "log": "written today"})).await;
+    assert!(!err, "{r}");
+    let log_id = r["logged"][0]["id"].clone();
+    for (text, at) in [("second", "2026-01-05T09:30Z"), ("first", "2025-12-31")] {
+        let (err, r) = call_tool(
+            &mut cx,
+            "update",
+            json!({"id": id, "log": text, "at": at, "by": "kyle"}),
+        )
+        .await;
+        assert!(!err, "{r}");
+    }
+    let (_, log) = call_tool(&mut cx, "get", json!({"id": log_id})).await;
+    let lines: Vec<&str> = log["detail"].as_str().unwrap().lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            "2025-12-31 (kyle): first",
+            "2026-01-05 09:30 UTC (kyle): second"
+        ],
+        "{log}"
+    );
+    assert!(lines[2].ends_with("(assistant): written today"), "{log}");
+    let rows = crate::tickets::rows(cx.pg, user, ns).await.unwrap();
+    let row = rows.iter().find(|r| r["id"] == id).expect("listed");
+    assert_eq!(row["start"], "2025-12-31", "{row}");
+    let days: Vec<&str> = row["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(days[..2], ["2025-12-31", "2026-01-05"], "{row}");
+}
