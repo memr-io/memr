@@ -88,3 +88,24 @@ test("today shows events still going on, with a dashed lane line", async () => {
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a work ticket is listed on the days it had activity, and shows its log in place", async () => {
+  const page0 = await h.open("/timeline/calendar");
+  const today = await page0.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  await page0.close();
+  const shift = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const ticket = { id: "todo:fix-login", kind: "todo", lane: "career", title: "Fix the login page", start: shift(today, -2), ongoing: true,
+    todo_status: "in_progress", activity: [shift(today, -2), today], log_id: "note:acme-log" };
+  const page = await h.open(`/timeline/calendar?d=${shift(today, -1)}`, { mock: { events: [ticket] } });
+  await page.getByRole("list", { name: /^Events on / }).getByText("Nothing on this day.").waitFor({ timeout: 15_000 });
+  await page.goto(`${h.base}/timeline/calendar?d=${today}`);
+  const list = page.getByRole("list", { name: /^Events on / });
+  const link = list.getByRole("link", { name: "Fix the login page" });
+  await link.waitFor({ timeout: 15_000 });
+  assert.match(decodeURIComponent(await link.getAttribute("href")), /\/entry\/todo:fix-login$/);
+  assert.ok(await list.getByText(/to-do, in progress/).isVisible());
+  await list.getByRole("button", { name: "Show the log of Fix the login page" }).click();
+  await list.getByRole("region", { name: "Log" }).getByText(/Rate limits shipped/).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

@@ -15,12 +15,15 @@ import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { useTheme } from "../../../ui/theme";
+import { TicketLog } from "../../../ui/EventRow";
+import { laneLook, useLanes } from "../../../core/lanes";
 
 const PEOPLE = ["person", "place", "org"];
 
 export default function Entry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const t = useTheme();
+  const lanes = useLanes();
   const router = useRouter();
   const say = useSay();
   const act = useTodoActions(say);
@@ -50,6 +53,8 @@ export default function Entry() {
   const status = meta.status ?? "open";
   const trail = tree?.ancestors.length ? tree.ancestors : en.project ? [{ id: en.project.id, name: en.project.name, kind: en.project.kind === "event" ? "event" : "project" }] : [];
   const inside = tree ? withoutRoles(tree.children) : [];
+  // a to-do keeps its own log (a "log" note under it) when it is a work ticket: shown here in place
+  const ownLog = en.kind === "todo" ? (tree?.children ?? []).find((c) => c.subkind === "log") : undefined;
   const remove = async () => {
     if (!(await confirm(`Delete "${plain(en.name)}"? Recent changes can undo it.`, "Delete"))) return;
     act.remove(en.id);
@@ -59,6 +64,7 @@ export default function Entry() {
     status === "archived" ? "Archived" : status === "done" ? "Done" : status === "in_progress" ? `In progress${meta.claimed_by ? ` with ${meta.claimed_by}` : ""}${meta.claimed_at ? ` for ${ago(meta.claimed_at)}` : ""}` : en.expired ? "Expired" : "Open",
     meta.assignee ? `for ${cap(meta.assignee)}` : "",
     (en.due_effective ?? meta.due) ? `due ${en.due_effective ?? meta.due}` : "",
+    en.lane ? `on the timeline in ${laneLook(lanes, en.lane, t).label}` : "",
   ].filter(Boolean).join(" · ") : "";
   return (
     <Screen title={plain(en.name)}>
@@ -85,6 +91,7 @@ export default function Entry() {
       <Picture id={en.id} meta={en.meta} />
       <EntryExtraInfo id={en.id} />
       {en.detail ? <Markdown text={en.subkind === "log" || en.subkind === "decisions" ? localStamps(en.detail) : en.detail} mentions={en.mentions} /> : null}
+      {ownLog ? <View><Group title="Log" /><TicketLog id={ownLog.id} /></View> : null}
       {inside.length ? <View><Group title="Inside this" /><Compact nodes={inside} depth={0} /></View> : null}
       {!isNote ? <View><Group title="On the timeline" />{en.events.length ? <EventRows events={en.events} /> : <Meta>Nothing yet.</Meta>}</View> : null}
       <Backlinks items={en.backlinks} />

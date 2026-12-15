@@ -93,6 +93,8 @@ export interface EntityRecord {
   importance: number;
   /** To-dos only: the ids of the to-dos that must be done first (finished ones no longer block). */
   blocked_by?: string[];
+  /** To-dos only: the lane that puts it on the timeline, if any. */
+  lane?: string;
   detail: string;
   confidence: Confidence;
   source: string;

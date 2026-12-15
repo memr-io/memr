@@ -265,11 +265,12 @@ async fn get_update_search_and_open_project_answer_as_documented() {
     }
     assert_eq!(g["meta"]["status"], "open", "{g}");
 
-    // update: wrong-kind fields, result without done, and log without a project are refused with their reasons
+    // update: wrong-kind fields (a lane is for events and to-dos), result without done, and log without a project are
+    // refused with their reasons
     let e = tool_text(
         &app,
         "update",
-        json!({"id": tid, "changes": {"lane": "career"}}),
+        json!({"id": pid, "changes": {"lane": "career"}}),
     )
     .await;
     assert!(e.contains("can't edit lane on a note"), "{e}");

@@ -168,7 +168,7 @@
  {
   "name": "add",
   "title": "Add an event or note",
-  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): person, place, org, memory, project, topic, goal, note, todo or scratch. Todos take status (default open), due, assignee, blocked_by and project (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
+  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): person, place, org, memory, project, topic, goal, note, todo or scratch. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -201,7 +201,7 @@
     "lane": {
      "type": "string",
      "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-     "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other)"
+     "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other). For a to-do: puts it on the timeline in this lane"
     },
     "start": {
      "type": "string",
@@ -373,7 +373,7 @@
  {
   "name": "update",
   "title": "Update an event or note",
-  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project. To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 14:05 UTC (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing; by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). To delete an entry use the delete tool. A source is required for events and optional for notes.",
+  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project, lane (puts it on the timeline). To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 14:05 UTC (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing (a to-do with a lane keeps its log and result lines in its own log); by names who is writing (default assistant). needs_detail flags a vague event with the question to ask the person (empty clears it). To delete an entry use the delete tool. A source is required for events and optional for notes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -424,9 +424,12 @@
        "type": "boolean"
       },
       "lane": {
-       "type": "string",
+       "type": [
+        "string",
+        "null"
+       ],
        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-       "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other)"
+       "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other). For a to-do: puts it on the timeline in this lane (null takes it off)"
       },
       "spans": {
        "description": "Replaces every piece of the event (see add); null or an empty list goes back to a single start and end",
@@ -572,7 +575,7 @@
      "type": "string"
     },
     "log": {
-     "description": "One line for the project's log: added as \"YYYY-MM-DD (by): text\" to the log note of the project this entry is or sits in (created if missing)",
+     "description": "One line for the project's log: added as \"YYYY-MM-DD (by): text\" to the log note of the project this entry is or sits in (created if missing); a to-do with a lane keeps it in its own log",
      "type": "string"
     },
     "decision": {

@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { addDays } from "../../core/feed";
 import { YEAR, clampWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
 import { useLanes } from "../../core/lanes";
+import { entryPath } from "../../core/markdown";
 import { errorText } from "../../core/notes";
 import { api, ext, plain } from "../../core/shared";
 import { today } from "../../core/today";
@@ -96,7 +97,7 @@ export default function Graph() {
       </View>
       {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
       <LifeGraph events={events} lanes={lanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move} overlays={over}
-        onSelect={(id) => router.push(`/event/${encodeURIComponent(id)}` as never)} />
+        onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
     </View>
   );
 }

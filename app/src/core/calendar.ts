@@ -59,7 +59,8 @@ export interface MonthEvents {
 /** Where a month's events go. `grid` is monthGrid's weeks, `ym` the month itself. Undated and year-only events are left out
  * (the list and the graph show them); so are long spans with no known day of their own here, like a job held for years,
  * except on `today` (YYYY-MM-DD, when given): an event known to the day that is still going on then is shown on it, and one
- * with no end yet that began at most SPAN_DAYS ago also on the days from its start up to today. */
+ * with no end yet that began at most SPAN_DAYS ago also on the days from its start up to today. A work ticket (a to-do
+ * with a lane) is on each day it had activity instead, once a day. */
 export function placeMonth(events: EventSummary[], grid: string[][], ym: string, today?: string): MonthEvents {
   const first = grid[0][0];
   const last = grid[grid.length - 1][6];
@@ -68,6 +69,8 @@ export function placeMonth(events: EventSummary[], grid: string[][], ym: string,
   const sometime: EventSummary[] = [];
   const put = (d: string, e: EventSummary, part: DayPart) => { if (d >= first && d <= last) days[d].push({ e, part }); };
   for (const e of events) {
+    // a work ticket (a to-do on the timeline) is listed once on each day it had activity, not across its whole span
+    if (e.kind === "todo") { for (const d of e.activity ?? []) put(d, e, "one"); continue; }
     if (!e.start) continue;
     if (e.start_precision === "month" || (e.start_precision == null && e.start.length === 7)) {
       if (e.start === ym) sometime.push(e);

@@ -662,6 +662,7 @@ async fn edit_entity(
         &text,
     ))?;
     let (links, roles) = blocked_by_links(c, &cur)?;
+    todo_lane(&mut pg, u, ns, c, &cur, &mut row).await?;
     // The project field is the note's parent page (any page or to-do can have one).
     if let Some(p) = given(c, "project") {
         row.insert(
@@ -677,6 +678,37 @@ async fn edit_entity(
     // A new name gives it a new id.
     let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
+}
+
+/// A to-do's lane puts it on the timeline (null or "" takes it off): one of this namespace's lanes.
+async fn todo_lane(
+    pg: &mut Pg,
+    u: Uuid,
+    ns: Uuid,
+    c: &Map<String, Value>,
+    cur: &Value,
+    row: &mut Map<String, Value>,
+) -> Result<(), ApiErr> {
+    let Some(l) = given(c, "lane").filter(|_| cur["type"] == "todo") else {
+        return Ok(());
+    };
+    let key = js_text(l).trim().to_string();
+    if key.is_empty() {
+        row.insert("lane".into(), Value::Null);
+        return Ok(());
+    }
+    let known = pg
+        .json_rows(
+            u,
+            "select to_jsonb(l.key) from public.lane l where namespace_id = $1 and key = $2",
+            &[&ns, &key],
+        )
+        .await?;
+    if known.is_empty() {
+        return Err(bad(vec![format!("There is no lane \"{key}\" here.")]));
+    }
+    row.insert("lane".into(), json!(key));
+    Ok(())
 }
 
 /// The name, detail, flags, visibility and source an edit gives, applied to the row being saved.

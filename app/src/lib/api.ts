@@ -34,6 +34,15 @@ export interface EventSummary {
   private?: boolean;
   /** The org the event is linked to (role "org"), if any; the first one when there are several. Set by `range`. */
   org?: { id: string; name: string } | null;
+  /** A to-do with a lane, on the timeline as a work ticket (`range` lists them with the events): from its first day of
+   * activity until done, or still going on while open. */
+  kind?: "todo";
+  /** A ticket's status: open, in_progress, done. */
+  todo_status?: string;
+  /** A ticket's days of activity (YYYY-MM-DD, UTC): an edit, a status change or a log line. */
+  activity?: string[];
+  /** A ticket's own log note, if it has one. */
+  log_id?: string;
 }
 
 import type { LaneDef } from "./lanes.js";

@@ -223,12 +223,17 @@ fn to_summary(r: &Value) -> Value {
 fn to_note(r: &Value) -> Value {
     let mut meta = r["data"].as_object().cloned().unwrap_or_default();
     let subkind = meta.remove("subkind").unwrap_or(Value::Null);
-    json!({
+    let mut out = json!({
         "id": r["id"], "kind": r["type"], "name": r["title"], "subkind": subkind, "importance": r["importance"],
         "detail": or(&r["body"], json!("")), "confidence": r["confidence"], "source": r["source"],
         "visibility": r["visibility"], "sensitive": r["sensitive"], "private": !r["private_to"].is_null(),
         "meta": meta, "created": r["created_at"], "updated": r["updated_at"],
-    })
+    });
+    // a to-do with a lane is on the timeline
+    if r["type"] == "todo" && !text(&r["lane"]).is_empty() {
+        out["lane"] = r["lane"].clone();
+    }
+    out
 }
 
 async fn live_events(pg: &mut Pg, user: Uuid, ns: Uuid) -> Result<Vec<Value>, ApiErr> {
@@ -433,6 +438,8 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
             }
         })
         .collect();
+    // to-dos with a lane are on the timeline too (see crate::tickets)
+    out.extend(tickets_in(&mut pg, u, ns, min, &lanes, (&from, &to)).await?);
     out.sort_by(|x, y| {
         bounds(text(&x["start"]))
             .0
@@ -441,6 +448,29 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
             .then_with(|| by_name(text(&x["title"]), text(&y["title"])))
     });
     Ok(Json(json!(out)))
+}
+
+/// The work tickets (to-dos with a lane) of at least importance `min`, in `lanes` (all when empty), that overlap `span`.
+async fn tickets_in(
+    pg: &mut Pg,
+    u: Uuid,
+    ns: Uuid,
+    min: i64,
+    lanes: &[&str],
+    (from, to): (&str, &str),
+) -> Result<Vec<Value>, ApiErr> {
+    let rows = crate::tickets::rows(pg, u, ns).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|t| {
+            let st = text(&t["start"]);
+            t["importance"].as_i64().unwrap_or(0) >= min
+                && (lanes.is_empty() || lanes.contains(&text(&t["lane"])))
+                && bounds(st).0.as_str() <= to
+                && (t["ongoing"] == true
+                    || bounds(t["end"].as_str().unwrap_or(st)).1.as_str() >= from)
+        })
+        .collect())
 }
 
 /// The [[targets]] written in a text, as typed (trimmed): what comes before any `#section` or `|label`, as the app reads them.
