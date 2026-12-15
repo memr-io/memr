@@ -1216,6 +1216,16 @@ async fn update_keeps_links_copies_fields_and_asks_for_a_due_day() {
         (json!(false), json!("family")), // "shared" is stored as family
         "{g}"
     );
+    // entries are only readable inside their namespace: there is no public
+    let (e, v) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": t["id"], "changes": {"visibility": "public"}}),
+    )
+    .await;
+    assert!(e, "{v}");
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
+    assert_eq!(g["visibility"], "family", "{g}");
 
     // moving a to-do with no due day under a multi-day event asks which day, and saves nothing
     let (e, ev) = call_tool(

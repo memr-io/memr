@@ -328,3 +328,17 @@ async fn a_large_import_arrives_whole() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn an_old_public_entry_comes_in_private() {
+    let Some((mut pg, user, ns)) = pg().await else {
+        return;
+    };
+    let id = format!("memory:kept-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let doc = json!({"format": "memr-export", "version": 1, "links": [], "history": [],
+        "entries": [{"id": id, "kind": "note", "type": "memory", "title": format!("Title {id}"), "visibility": "public"}]});
+    let r = pg.import(&doc, false).await.unwrap();
+    assert_eq!(r["added"], 1, "{r}");
+    let out = pg.export(user, ns).await.unwrap();
+    assert_eq!(row(&out, &id).unwrap()["visibility"], "private");
+}

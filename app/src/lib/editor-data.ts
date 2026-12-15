@@ -8,7 +8,8 @@ export const IMPORTANCE: [number, string][] = [
 ];
 export const KINDS: [string, string][] = [["place", "Place"], ["person", "Person"], ["org", "Org"]];
 export const CONFIDENCE: [string, string][] = [["confirmed", "Confirmed"], ["inferred", "Inferred"], ["unknown", "Unknown"]];
-export const VISIBILITY: [string, string][] = [["private", "Private"], ["family", "Family"], ["public", "Public"]];
+// Entries are only readable inside their namespace: "family" is shared with its members, nothing is public.
+export const VISIBILITY: [string, string][] = [["private", "Private"], ["family", "Family"]];
 export const DATE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 export const SUBKIND_HINT: Record<string, string> = {
   place: "e.g. city, neighborhood, venue",
