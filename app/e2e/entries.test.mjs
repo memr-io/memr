@@ -95,3 +95,32 @@ test("an event with no extra lines shows no extra slot", async () => {
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("an entry's page shows a deployment's extra lines and carries out its actions", async () => {
+  const page = await h.open("/entry/todo%3Abeta-list");
+  await page.getByText(/^Extra entry line \(.+\)$/).waitFor({ timeout: 15_000 });
+  assert.equal(await page.getByRole("link", { name: "Entry credit" }).getAttribute("href"), "https://example.org/entry");
+  // a refused action says why, in the deployment's words
+  await page.getByLabel("A name").fill("nothing");
+  await page.getByRole("button", { name: "Look up" }).click();
+  await page.getByRole("alert").filter({ hasText: 'Nothing called "nothing".' }).waitFor();
+  // an action's answer may offer a choice; picking one answers with a note and new lines
+  await page.getByLabel("A name").fill("town");
+  await page.getByLabel("A name").press("Enter");
+  await page.getByRole("button", { name: "Use town two" }).click();
+  await page.getByRole("status").filter({ hasText: "Now town-2." }).waitFor();
+  assert.ok(await page.getByText("Picked town-2").isVisible());
+  assert.equal(await page.getByRole("button", { name: "Use town one" }).count(), 0, "the choice is gone");
+  assert.equal(await page.getByRole("alert").count(), 0, "the earlier refusal is gone");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("an entry with no extras shows no extra slot", async () => {
+  const page = await h.open("/entry/todo%3Apaint");
+  await page.getByRole("heading", { level: 2 }).first().waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByLabel("More about this", { exact: true }).count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

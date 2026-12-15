@@ -2008,6 +2008,7 @@ async fn get_of_an_event_carries_the_deployments_extra_lines() {
                     text: "from somewhere".into(),
                     url: Some("https://example.org/".into()),
                 }],
+                ..Default::default()
             })
         }
     }

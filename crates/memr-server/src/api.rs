@@ -30,6 +30,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/events/{id}/extra", get(event_extra))
         .route("/api/entities", get(entities))
         .route("/api/entities/{id}", get(entity))
+        .route("/api/entities/{id}/extra", get(entity_extra))
         .route("/api/find", get(find))
         .route("/api/gaps", get(gaps))
         .route("/api/detail-gaps", get(detail_gaps))
@@ -82,7 +83,7 @@ impl From<AuthError> for ApiErr {
     }
 }
 
-fn not_found(m: String) -> ApiErr {
+pub(crate) fn not_found(m: String) -> ApiErr {
     ApiErr::one(StatusCode::NOT_FOUND, m)
 }
 
@@ -531,12 +532,40 @@ async fn event_extra(
         }
         crate::Principal { user: u, ns }
     };
-    let locale = crate::extras::clean_locale(q.get("locale").map(String::as_str)).or_else(|| {
+    let locale = reader_locale(q.get("locale").map(String::as_str), &h);
+    let extra = crate::extras::event(s.svc.extras.as_deref(), &who, &id, locale)
+        .await
+        .unwrap_or_default();
+    Ok(Json(extra.to_json()))
+}
+
+/// The reader's locale: the one the app sent, else the browser's first `Accept-Language`.
+pub(crate) fn reader_locale<'a>(sent: Option<&'a str>, h: &'a HeaderMap) -> Option<&'a str> {
+    crate::extras::clean_locale(sent).or_else(|| {
         crate::extras::from_accept_language(
             h.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
         )
-    });
-    let extra = crate::extras::event(s.svc.extras.as_deref(), &who, &id, locale)
+    })
+}
+
+/// The extra lines and actions a deployment adds to an entry's page (see [`crate::extras`]): `{lines, credit}` and, when
+/// there are any, `actions` and `note`. An event has its own (`/api/events/{id}/extra`), so an event here is not found.
+async fn entity_extra(
+    St(s): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res {
+    let (who, id) = {
+        let (mut pg, u, ns) = who(&s, &h).await?;
+        let id = current_id(&mut pg, u, ns, &id).await?;
+        if raw(&mut pg, u, ns, &id).await?["kind"] == "event" {
+            return Err(not_found(format!("Not found: {id}")));
+        }
+        (crate::Principal { user: u, ns }, id)
+    };
+    let locale = reader_locale(q.get("locale").map(String::as_str), &h);
+    let extra = crate::extras::entry(s.svc.extras.as_deref(), &who, &id, locale)
         .await
         .unwrap_or_default();
     Ok(Json(extra.to_json()))

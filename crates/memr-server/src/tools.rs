@@ -692,9 +692,7 @@ async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     if r["type"] == "todo" {
         out = merge(out, cx.todo_links(id).await?);
     }
-    if let Some(p) = crate::pictures::show(cx.pictures, &r["data"]) {
-        out["picture"] = p;
-    }
+    shown_with(cx, id, r, &mut out).await;
     out["parent"] = cx.parent_of(&r["parent_id"]).await?;
     out["children"] = cx.children_of(id).await?;
     out["backlinks"] = cx.backlinks(id).await?;
@@ -794,8 +792,8 @@ async fn get_event(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     Ok(out)
 }
 
-/// What shows with an event besides its own fields: its picture, and the deployment's extra lines (see
-/// [`crate::extras`]) if it adds any. An assistant has no locale.
+/// What shows with an event or a note besides its own fields: its picture, and the deployment's extra lines (see
+/// [`crate::extras`]) if it adds any, without the page's actions. An assistant has no locale.
 async fn shown_with(cx: &Ctx<'_>, id: &str, r: &Value, out: &mut Value) {
     if let Some(p) = crate::pictures::show(cx.pictures, &r["data"]) {
         out["picture"] = p;
@@ -804,8 +802,13 @@ async fn shown_with(cx: &Ctx<'_>, id: &str, r: &Value, out: &mut Value) {
         user: cx.user,
         ns: cx.ns,
     };
-    if let Some(x) = crate::extras::event(cx.extras, &who, id, None).await {
-        out["extra"] = x.to_json();
+    let extra = if r["kind"] == "event" {
+        crate::extras::event(cx.extras, &who, id, None).await
+    } else {
+        crate::extras::entry(cx.extras, &who, id, None).await
+    };
+    if let Some(x) = extra.as_ref().and_then(crate::extras::Extra::shown) {
+        out["extra"] = x;
     }
 }
 

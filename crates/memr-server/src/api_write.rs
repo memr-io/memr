@@ -29,6 +29,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/entities", post(add_entity))
         .route("/api/entities/{id}", delete(remove).patch(edit_entity))
         .route("/api/entities/{id}/claim", post(claim))
+        .route("/api/entities/{id}/extra", post(entity_extra_act))
         .route(
             "/api/entries/{id}/picture",
             put(set_picture).delete(remove_picture),
@@ -179,6 +180,42 @@ async fn who_w<'a>(
         ));
     }
     Ok((pg, u, ns))
+}
+
+/// One of the extra actions a deployment offers on an entry's page (see [`crate::extras`]): `{action, value, locale}`.
+/// Answers the entry's extra information after it; an action the deployment cannot do is a 400 in its words, and an
+/// install with no extras has nothing to do.
+async fn entity_extra_act(
+    St(s): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Res {
+    let b = object(&body)?;
+    let action = b.get("action").and_then(Value::as_str).unwrap_or("").trim();
+    let value = b.get("value").and_then(Value::as_str).map(str::trim);
+    if action.is_empty() || action.len() > 64 {
+        return Err(bad(vec!["Say which action.".into()]));
+    }
+    if value.is_some_and(|v| v.chars().count() > 300) {
+        return Err(bad(vec!["That is too long.".into()]));
+    }
+    let (who, id) = {
+        let (mut pg, u, ns) = who_w(&s, &h).await?;
+        let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
+        if crate::api::raw(&mut pg, u, ns, &id).await?["kind"] == "event" {
+            return Err(crate::api::not_found(format!("Not found: {id}")));
+        }
+        (crate::Principal { user: u, ns }, id)
+    };
+    let Some(extras) = s.svc.extras.as_deref() else {
+        return Err(bad(vec!["There is nothing to do here.".into()]));
+    };
+    let locale = crate::api::reader_locale(b.get("locale").and_then(Value::as_str), &h);
+    match extras.act(&who, &id, action, value, locale).await {
+        Ok(x) => Ok(Json(x.to_json())),
+        Err(e) => Err(bad(vec![e])),
+    }
 }
 
 /// A JSON body; anything but an object is a mistake worth saying so.
