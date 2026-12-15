@@ -3,7 +3,7 @@
 // pieces in (`Extensions`). The self-hosted build passes the client for memrd's same-origin /api (core/selfhost.ts); a hosted
 // deployment passes its own client and extensions (a namespace switcher, live updates of its own) from its page
 // (core/embedded.ts), and its own Settings tabs at build time (host/tabs.ts).
-import type { Api } from "./api.js";
+import type { Api, EventSummary } from "./api.js";
 
 /** What this deployment offers; the service answers `GET /api/config` with it (memrd: `selfhost_capabilities`). */
 export interface Capabilities {
@@ -52,6 +52,46 @@ export interface Extensions {
   /** The full address of the deployment's diagram page (the app's public/diagram.html), which draws ```mermaid blocks. Only
    *  a phone needs it (the web uses the page next to the app); without it a phone shows the diagram's text. */
   diagramPage?: string;
+  /** Lanes from outside the namespace that the timeline can lay over its own, read-only (see `Overlays`). Without it the
+   *  graph and Settings > Lanes show only the namespace's own lanes. */
+  overlays?: Overlays;
+}
+
+/** An overlay lane: a lane of events kept elsewhere by the deployment, which a person can lay over their timeline. Its events
+ *  are read-only here: they are not in the namespace, and they open nowhere. */
+export interface OverlayLane {
+  /** The deployment's id for the lane (opaque to the app). */
+  id: string;
+  label: string;
+  /** Where it comes from, shown beside the label (a collection's name), if anything. */
+  group?: string | null;
+  /** The color it is drawn in: the person's own if they set one, else the lane's. */
+  color?: string | null;
+  /** Laid over this namespace's timeline (added); `shown` while added and not hidden. */
+  added: boolean;
+  shown: boolean;
+  /** Order among the added ones (0 first). */
+  position?: number | null;
+  /** How many events it holds, when the deployment says. */
+  events?: number | null;
+}
+
+/** One event of an overlay lane, as the graph draws it. */
+export type OverlayEvent = Pick<EventSummary, "id" | "title" | "summary" | "importance" | "start" | "start_precision" | "end" | "end_precision" | "ongoing"> & {
+  /** The overlay lane's id. */
+  overlay: string;
+  label?: string | null;
+  color?: string | null;
+};
+
+/** The overlay lanes on offer for the namespace being viewed, and the person's choices for it. */
+export interface Overlays {
+  list(): Promise<OverlayLane[]>;
+  /** Add a lane, or change how it shows (`color: null` goes back to the lane's own). */
+  set(id: string, changes: { shown?: boolean; position?: number; color?: string | null }): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** The events of the shown lanes that touch [from, to] (YYYY-MM-DD), at least `min_importance`. */
+  events(q: { from: string; to: string; min_importance: number }): Promise<OverlayEvent[]>;
 }
 
 /** The namespaces the person can switch between, and adding one where the plan allows. */

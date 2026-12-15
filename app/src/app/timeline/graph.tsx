@@ -8,7 +8,7 @@ import { addDays } from "../../core/feed";
 import { YEAR, clampWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
 import { useLanes } from "../../core/lanes";
 import { errorText } from "../../core/notes";
-import { api, plain } from "../../core/shared";
+import { api, ext, plain } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Meta } from "../../ui/bits";
 import { LifeGraph } from "../../ui/LifeGraph";
@@ -65,6 +65,20 @@ export default function Graph() {
     },
     placeholderData: keepPreviousData,
   });
+  // Lanes laid over the timeline from elsewhere, if the deployment has any: read-only, drawn apart under the graph.
+  const overlays = ext().overlays;
+  const oLanes = useQuery({ queryKey: ["overlay-lanes"], enabled: !!overlays, queryFn: () => overlays!.list() });
+  const anyShown = (oLanes.data ?? []).some((l) => l.added && l.shown);
+  const oEvents = useQuery({
+    queryKey: ["overlay-events", asked],
+    enabled: !!overlays && anyShown && !!life.data,
+    queryFn: () => {
+      const [from, to, min] = asked.split("|");
+      return overlays!.events({ from, to, min_importance: Number(min) });
+    },
+    placeholderData: keepPreviousData,
+  });
+  const over = overlays && oLanes.data && anyShown ? { lanes: oLanes.data, events: oEvents.data ?? [] } : undefined;
   const hidden = new Set(lanes.filter((l) => l.hidden).map((l) => l.key));
   const events = (q.data ?? []).filter((e) => !hidden.has(e.lane));
   const min = Number(asked.split("|")[2]);
@@ -81,7 +95,7 @@ export default function Graph() {
         <Meta>{min <= 1 ? "Showing everything" : `Showing importance ${min} and up (zoom in for more)`}</Meta>
       </View>
       {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      <LifeGraph events={events} lanes={lanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move}
+      <LifeGraph events={events} lanes={lanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move} overlays={over}
         onSelect={(id) => router.push(`/event/${encodeURIComponent(id)}` as never)} />
     </View>
   );

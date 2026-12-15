@@ -15,7 +15,7 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.getByRole("button", { name: "Add to timeline" }).click();
   await page.getByRole("alert").getByText("A title is needed.").waitFor();
   await page.getByLabel("Title", { exact: true }).fill("Moved to Durham");
-  await page.getByLabel("Start", { exact: true }).pressSequentially("20190704");
+  await page.getByLabel("Start", { exact: true }).pressSequentially("20190704", { delay: 40 }); // at a person's pace: the page may scroll meanwhile (Screen.tsx), and the field must keep the typing
   assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
   // a date that arrives all at once (pasted, autofilled) is laid out too
   await page.getByLabel("Start", { exact: true }).fill("20190704");

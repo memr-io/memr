@@ -10,9 +10,10 @@ import { confirm } from "../confirm";
 import { Input } from "../form";
 import { radius, useTheme } from "../theme";
 import { P, Result, msg } from "./bits";
+import { OverlayLanes } from "./OverlayLanes";
 
 /** A color well: the browser's color picker on the web, a swatch elsewhere. */
-function Swatch({ color, label, onPick }: { color: string; label: string; onPick: (c: string) => void }) {
+export function Swatch({ color, label, onPick }: { color: string; label: string; onPick: (c: string) => void }) {
   const t = useTheme();
   if (Platform.OS !== "web") return <View aria-label={label} style={{ width: 24, height: 24, borderRadius: radius, backgroundColor: color }} />;
   return createElement("input", {
@@ -96,6 +97,7 @@ export function LanesTab() {
         <Btn text="Add lane" tone="primary" onPress={add} disabled={busy} />
       </View>
       {q.error ? <Text style={{ color: t.danger }}>{msg(q.error)}</Text> : null}
+      <OverlayLanes />
     </View>
   );
 }

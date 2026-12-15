@@ -5,7 +5,8 @@ import { PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutC
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from "react-native-svg";
 import { laneLook } from "../core/lanes";
 import { AXIS_H, VARIANTS, buildScene, estimate, type Measure } from "../core/graph-scene";
-import { describeDates, plain, type EventSummary, type LaneDef } from "../core/shared";
+import { MAX_OVERLAY_ROWS, OVERLAY_PAD, OVERLAY_ROW, overlayScene } from "../core/overlay-scene";
+import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
 import { radius, size, useTheme, type Theme } from "./theme";
 
 /** Mix two #rrggbb colors: `p` of the first. */
@@ -48,18 +49,27 @@ export interface GraphProps {
   /** Pan or zoom: the window moved to [a, b] (the screen clamps it). */
   onWindow(a: number, b: number): void;
   onSelect(id: string): void;
+  /** Lanes laid over the graph from elsewhere (ext().overlays): drawn read-only in their own rows under it. */
+  overlays?: { lanes: OverlayLane[]; events: OverlayEvent[] };
 }
 
-export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect }: GraphProps) {
+export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
   const t = useTheme();
   const measure = useMeasure();
   const [box, setBox] = useState({ W: 0, H: 0 });
   const now = Date.now();
   const laneOrder = useMemo(() => lanes.filter((l) => !l.hidden).map((l) => l.key), [lanes]);
-  const scene = useMemo(() => (box.W && box.H ? buildScene({ events, birth, w0, w1, W: box.W, H: box.H, now, laneOrder, measure }) : null),
+  // The overlay rows take the bottom of the box; the person's own graph keeps the rest.
+  const overlayRows = Math.min(MAX_OVERLAY_ROWS, (overlays?.lanes ?? []).filter((l) => l.added && l.shown).length);
+  const band = overlayRows ? OVERLAY_PAD + overlayRows * OVERLAY_ROW : 0;
+  const H = Math.max(0, box.H - band);
+  const scene = useMemo(() => (box.W && H ? buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure }) : null),
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [events, birth, w0, w1, box.W, box.H, laneOrder, measure]);
+    [events, birth, w0, w1, box.W, H, laneOrder, measure]);
+  const over = useMemo(() => (overlays && band && box.W ? overlayScene({ lanes: overlays.lanes, events: overlays.events, w0, w1, W: box.W, top: H, now }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [overlays, band, box.W, H, w0, w1]);
   const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
 
   // Pan and zoom work on the latest window, held in a ref so the gesture handlers (made once) see it.
@@ -131,14 +141,16 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   };
   const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
   // On the web, pointing at a dot or branch shows what it is (a card already says it all).
-  const [tip, setTip] = useState<{ e: EventSummary; x: number; y: number } | null>(null);
-  const hover = (e: EventSummary) => (Platform.OS !== "web" ? {} : {
+  type Tipped = Pick<EventSummary, "title" | "summary" | "start" | "start_precision" | "end" | "end_precision" | "ongoing">;
+  const [tip, setTip] = useState<{ e: Tipped; x: number; y: number; note?: string } | null>(null);
+  const hover = (e: Tipped, note?: string) => (Platform.OS !== "web" ? {} : {
     onMouseEnter: (ev: { clientX: number; clientY: number }) => {
       const r = (host.current as unknown as HTMLElement | null)?.getBoundingClientRect();
-      if (r) setTip({ e, x: ev.clientX - r.left, y: ev.clientY - r.top });
+      if (r) setTip({ e, x: ev.clientX - r.left, y: ev.clientY - r.top, note });
     },
     onMouseLeave: () => setTip(null),
   });
+  const dates = (e: Tipped) => describeDates(e as EventSummary);
   const lanesShown = useMemo(() => [...new Set(events.map((e) => e.lane))], [events]);
 
   return (
@@ -208,6 +220,35 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
               </G>
             );
           })}
+          {over ? (
+            <G aria-label="Overlay lanes (read-only)">
+              <Rect x={0} y={over.top} width={box.W} height={over.height} fill={t.surface} opacity={0.7} />
+              <SvgLine x1={0} x2={box.W} y1={over.top + 1} y2={over.top + 1} stroke={t.grid} strokeWidth={1} strokeDasharray="4 3" />
+              {over.rows.map((r) => (
+                <SvgLine key={`row-${r.id}`} x1={0} x2={box.W} y1={r.y} y2={r.y} stroke={r.color ?? t.muted} strokeWidth={1} opacity={0.25} />
+              ))}
+              {over.marks.map((m) => {
+                const c = m.e.color ?? over.rows.find((r) => r.id === m.row)?.color ?? t.muted;
+                const name = `${plain(m.e.title)}, ${dates(m.e)}${m.e.label ? ` (${m.e.label})` : ""}`;
+                const show = () => setTip({ e: m.e, x: Math.max(m.x0, 0), y: m.y, note: m.e.label ?? undefined });
+                return (
+                  <G key={`o-${m.row}-${m.e.id}`} aria-label={name} onPress={show} {...(hover(m.e, m.e.label ?? undefined) as object)}>
+                    {m.dot ? (
+                      <>
+                        <Circle cx={(m.x0 + m.x1) / 2} cy={m.y} r={8} fill="transparent" />
+                        <Circle cx={(m.x0 + m.x1) / 2} cy={m.y} r={3.5} fill={t.page} stroke={c} strokeWidth={2} />
+                      </>
+                    ) : (
+                      <Rect x={m.x0} y={m.y - 3} width={Math.max(m.x1 - m.x0, 2)} height={6} rx={3} fill={c} opacity={0.4} stroke={c} strokeWidth={1} />
+                    )}
+                  </G>
+                );
+              })}
+              {over.rows.map((r) => (
+                <SvgText key={`text-${r.id}`} fontFamily={FONT} x={6} y={r.y - 5} fontSize={10} fill={t.muted}>{r.label}</SvgText>
+              ))}
+            </G>
+          ) : null}
         </Svg>
       ) : null}
       {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
@@ -225,7 +266,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       {tip ? (
         <View role="tooltip" pointerEvents="none" style={[styles.tip, { left: clampTip(tip.x - 130, box.W - 266), top: tip.y > 120 ? tip.y - 96 : tip.y + 16, backgroundColor: t.raised, borderColor: t.grid }]}>
           <Text style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(tip.e.title)}</Text>
-          <Text style={{ color: t.muted, fontSize: 12 }}>{describeDates(tip.e)}</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>{dates(tip.e)}{tip.note ? ` · ${tip.note}` : ""}</Text>
           {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
         </View>
       ) : null}

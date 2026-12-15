@@ -206,3 +206,31 @@ export const api: any = new Proxy(all, {
 /** Realtime stand-in: nothing arrives until a script calls window.__mock.emit(). */
 export function watchEntries(onChange: () => void, _onState?: (state: "live" | "down") => void): void { liveHandler = onChange; }
 export function invalidateData(): void {}
+
+// -- overlay lanes (ext().overlays), offered when window.__mockInit.overlays is set ------------------------------------
+type OLane = { id: string; label: string; group: string | null; color: string | null; added: boolean; shown: boolean; position: number | null; events: number };
+const oLanes: OLane[] = [
+  { id: "club:meets", label: "Meets", group: "Club", color: "#aa3300", added: true, shown: true, position: 0, events: 2 },
+  { id: "archive:moments", label: "Moments", group: "Archive", color: "#3355aa", added: false, shown: false, position: null, events: 1 },
+];
+const oEvents: any[] = [
+  { overlay: "club:meets", id: "ev:final", title: "The final", summary: "", importance: 8, start: "2014-07-13", start_precision: "day", end: null, end_precision: null, ongoing: false },
+  { overlay: "club:meets", id: "ev:season", title: "The season", summary: "", importance: 6, start: "2010-03-01", start_precision: "day", end: "2010-11-30", end_precision: "day", ongoing: false },
+  { overlay: "archive:moments", id: "ev:moment", title: "A moment", summary: "", importance: 9, start: "2000-01-01", start_precision: "day", end: null, end_precision: null, ongoing: false },
+];
+export const overlays: import("../../src/lib/host").Overlays = {
+  list: () => gate("overlays", undefined, () => oLanes.map((l) => ({ ...l }))),
+  set: (id: string, c: { shown?: boolean; position?: number; color?: string | null }) => gate("setOverlay", id, () => {
+    const l = oLanes.find((x) => x.id === id);
+    if (!l) throw new Error("No such lane.");
+    if (!l.added) Object.assign(l, { added: true, shown: true, position: oLanes.filter((x) => x.added).length });
+    if (c.shown !== undefined) l.shown = c.shown;
+    if (c.position !== undefined) l.position = c.position;
+    if (c.color !== undefined) l.color = c.color;
+  }),
+  remove: (id: string) => gate("removeOverlay", id, () => { const l = oLanes.find((x) => x.id === id); if (l) Object.assign(l, { added: false, shown: false, position: null }); }),
+  events: (q: { from: string; to: string; min_importance: number }) => gate("overlayEvents", undefined, () => oEvents
+    .filter((e) => oLanes.some((l) => l.id === e.overlay && l.added && l.shown))
+    .filter((e) => e.importance >= q.min_importance && (e.end ?? e.start) >= q.from && e.start <= q.to)
+    .map((e) => { const l = oLanes.find((x) => x.id === e.overlay)!; return { ...e, label: l.label, color: l.color }; })),
+};
