@@ -99,7 +99,7 @@ const impl = {
   },
   async taskCounts() { return delay({}); },
   async editEntity(id: string, changes: Record<string, any>) {
-    const n = byId(id)!; const m = changes.meta ?? {};
+    const n = byId(id)!; const m = changes.meta ?? {}; (mock as any).lastEdit = changes;
     if (m.status) n.status = m.status; if ("due" in m) n.due = m.due; if ("assignee" in m) n.assignee = m.assignee; if (changes.detail !== undefined) n.detail = changes.detail;
     if ("subkind" in changes) n.subkind = changes.subkind ?? undefined; if (m.tags) n.tags = m.tags;
     if (changes.name && changes.name !== n.name) {

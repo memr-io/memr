@@ -649,7 +649,8 @@ async fn edit_entity(
     let cur = current(&mut pg, u, ns, &id).await?;
     let mut row = cur.as_object().unwrap().clone();
     edit_entity_fields(c, &cur, &mut row);
-    let data = note_data(c, &cur);
+    let mut data = note_data(c, &cur);
+    done_at(&mut pg, u, &cur, &mut data).await?;
     row.insert("data".into(), Value::Object(data));
     let text = ["title", "body", "source"]
         .iter()
@@ -678,6 +679,44 @@ async fn edit_entity(
     // A new name gives it a new id.
     let id = crate::api::current_id(&mut pg, u, ns, &id).await?;
     Ok(Json(entity_detail(&mut pg, u, ns, &id).await?))
+}
+
+/// A to-do's backdated completion (`done_at`, see `backdate`): only while it is done, and only a day or a UTC time that
+/// is not after now. A new one is kept as its normal stamp; one the to-do already has is left as it is.
+async fn done_at(
+    pg: &mut Pg,
+    u: Uuid,
+    cur: &Value,
+    data: &mut Map<String, Value>,
+) -> Result<(), ApiErr> {
+    if cur["type"] != "todo" || data.get("status").and_then(Value::as_str) != Some("done") {
+        data.shift_remove("done_at");
+        return Ok(());
+    }
+    let Some(at) = data.get("done_at").cloned() else {
+        return Ok(());
+    };
+    if cur["data"]["done_at"] == at {
+        return Ok(());
+    }
+    let now = pg
+        .json_rows(
+            u,
+            "select to_jsonb(to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
+            &[],
+        )
+        .await?;
+    let now = now.first().and_then(Value::as_str).unwrap_or_default();
+    match crate::backdate::stamp_for(&at, now) {
+        Ok(Some(stamp)) => {
+            data.insert("done_at".into(), json!(stamp));
+        }
+        Ok(None) => {
+            data.shift_remove("done_at");
+        }
+        Err(e) => return Err(bad(vec![e.replacen("at is", "The done date is", 1)])),
+    }
+    Ok(())
 }
 
 /// A to-do's lane puts it on the timeline (null or "" takes it off): one of this namespace's lanes.
