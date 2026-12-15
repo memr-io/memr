@@ -1,11 +1,12 @@
 // The timeline as a calendar: one month at a time (?m=YYYY-MM), a day picked (?d=YYYY-MM-DD) and its events listed under the
 // grid. Events known to the day sit on the days they cover; those known only to the month are listed above the grid. On a wide
-// screen each day shows its first titles, on a phone a dot per event in its lane's color. The arrow keys move between days.
+// screen each day shows its first titles, on a phone a dot per event in its lane's color. A day that continues an event begun
+// earlier (and today, for any event still going on) draws its lane line dashed. The arrow keys move between days.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { monthGrid, parseMonth, placeMonth, shiftMonth, type MonthEvents } from "../../core/calendar";
+import { continues, monthGrid, parseMonth, placeMonth, shiftMonth, type MonthEvents } from "../../core/calendar";
 import { addDays } from "../../core/feed";
 import { laneLook, useLanes } from "../../core/lanes";
 import { errorText } from "../../core/notes";
@@ -43,7 +44,7 @@ export default function Calendar() {
     placeholderData: keepPreviousData,
   });
   const hidden = new Set(lanes.filter((l) => l.hidden).map((l) => l.key));
-  const placed = placeMonth((q.data ?? []).filter((e) => !hidden.has(e.lane)), grid, ym);
+  const placed = placeMonth((q.data ?? []).filter((e) => !hidden.has(e.lane)), grid, ym, now);
   // The picked day: the address's, else today in today's month, else the month's first day with something on it.
   const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].length);
   const picked = p.d && DAY.test(p.d) && p.d >= first && p.d <= last ? p.d : now.startsWith(ym) ? now : busy ?? `${ym}-01`;
@@ -155,8 +156,8 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
           {items.slice(0, MAX_TITLES).map(({ e, part }) => {
             const look = laneLook(lanes, e.lane, t);
             return (
-              <Text key={e.id} numberOfLines={1} style={{ fontSize: 12, color: t.ink2, borderLeftWidth: 3, borderLeftColor: look.color, paddingLeft: 4, opacity: inMonth ? 1 : 0.7 }}>
-                {part === "middle" || part === "end" ? "↳ " : ""}{plain(e.title)}{part === "end" ? " (ends)" : ""}
+              <Text key={e.id} numberOfLines={1} style={{ fontSize: 12, color: t.ink2, borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: continues(part) ? "dashed" : "solid", paddingLeft: 4, opacity: inMonth ? 1 : 0.7 }}>
+                {continues(part) ? "↳ " : ""}{plain(e.title)}{part === "end" ? " (ends)" : part === "ongoing" ? " (ongoing)" : ""}
               </Text>
             );
           })}
@@ -164,9 +165,11 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
         </>
       ) : n ? (
         <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 2 }}>
-          {items.slice(0, MAX_DOTS).map(({ e }) => (
-            <View key={e.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: laneLook(lanes, e.lane, t).color }} />
-          ))}
+          {/* a day that continues an event shows it as a ring rather than a dot */}
+          {items.slice(0, MAX_DOTS).map(({ e, part }) => {
+            const c = laneLook(lanes, e.lane, t).color;
+            return <View key={e.id} style={{ width: 6, height: 6, borderRadius: 3, borderWidth: 1.5, borderColor: c, backgroundColor: continues(part) ? "transparent" : c }} />;
+          })}
           {n > MAX_DOTS ? <Text style={{ fontSize: 10, lineHeight: 10, color: t.muted }}>+</Text> : null}
         </View>
       ) : null}
@@ -178,7 +181,7 @@ function DayList({ day, items }: { day: string; items: MonthEvents["days"][strin
   return (
     <View role="list" aria-label={`Events on ${dayName(day)}`}>
       <Group title={dayName(day)} count={items.length} />
-      {items.length ? items.map(({ e }) => <EventRow key={e.id} e={e} />) : <Meta>Nothing on this day.</Meta>}
+      {items.length ? items.map(({ e, part }) => <EventRow key={e.id} e={e} continuing={continues(part)} />) : <Meta>Nothing on this day.</Meta>}
     </View>
   );
 }

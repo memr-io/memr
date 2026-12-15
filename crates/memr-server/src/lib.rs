@@ -14,6 +14,7 @@ mod api_write;
 pub mod bundle;
 mod connection;
 mod db;
+mod diag;
 pub mod embedding;
 pub mod extras;
 pub mod install;
@@ -28,6 +29,7 @@ mod web;
 
 pub use connection::Connection;
 pub use db::{Db, DbGuard};
+pub use diag::PoolStats;
 pub use install::InstallName;
 pub use routes::{McpHandle, build, router, router_with};
 pub use update::Updates;

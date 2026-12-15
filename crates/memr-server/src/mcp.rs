@@ -160,9 +160,9 @@ pub async fn handle(cx: &mut Ctx<'_>, req: &Value) -> Value {
     if stats_enabled() {
         let s = summarize(name, &args, shape);
         // Bookkeeping must never fail or slow a call: a refusal or an error here is dropped.
-        let _ = cx
-            .pg
-            .record_tool_call(
+        let _ = crate::diag::timed(
+            "stats",
+            cx.pg.record_tool_call(
                 cx.user,
                 acted_in,
                 name,
@@ -173,8 +173,9 @@ pub async fn handle(cx: &mut Ctx<'_>, req: &Value) -> Value {
                 result.is_err(),
                 &s.ids,
                 s.words.as_deref(),
-            )
-            .await;
+            ),
+        )
+        .await;
     }
     let result = match result {
         Ok(_) => json!({"content": [{"type": "text", "text": text}]}),

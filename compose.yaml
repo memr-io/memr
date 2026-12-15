@@ -53,6 +53,11 @@ services:
       MEMR_TOOL_STATS: ${MEMR_TOOL_STATS:-on}
       # `MEMR_EMBEDDINGS=off`: keyword search only, and no model download.
       MEMR_EMBEDDINGS: ${MEMR_EMBEDDINGS:-on}
+      # What the log says about each call (`docker compose logs memr`): `MEMR_LOG` error, warn, info (one line per MCP call)
+      # or debug; a call slower than `MEMR_SLOW_MS` is logged with its phases; `MEMR_DB_POOL` database connections at most.
+      MEMR_LOG: ${MEMR_LOG:-info}
+      MEMR_SLOW_MS: ${MEMR_SLOW_MS:-2000}
+      MEMR_DB_POOL: ${MEMR_DB_POOL:-4}
     volumes:
       - home:/data
       # Extra certificate authorities to trust for outbound TLS, for a network that inspects it (a company VPN or proxy):

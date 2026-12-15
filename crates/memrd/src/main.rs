@@ -476,7 +476,9 @@ async fn serve(cli: &Cli, dir: &Path, opts: &ServeOpts<'_>) -> Result<()> {
         extras: None,
     };
     let web = serve_web(cli, dir, opts);
-    let (app, mcp) = memr_server::build(Db::new(url), services, web);
+    let pool = db_pool_size();
+    eprintln!("memrd: up to {pool} database connections (MEMR_DB_POOL)");
+    let (app, mcp) = memr_server::build(Db::with_size(url, pool), services, web);
     spawn_tunnel(dir, mcp);
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -486,6 +488,18 @@ async fn serve(cli: &Cli, dir: &Path, opts: &ServeOpts<'_>) -> Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
+}
+
+/// How many database connections `serve` may hold at once. One meant every MCP call, app request and live-update poll took
+/// turns on a single connection, so one slow call held up everything behind it.
+fn db_pool_size() -> usize {
+    pool_size_from(std::env::var("MEMR_DB_POOL").ok().as_deref())
+}
+
+fn pool_size_from(v: Option<&str>) -> usize {
+    v.and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .map_or(4, |n| n.min(32))
 }
 
 /// How `serve` checks callers: a token (printing the setup code on a first run), or no sign-in on this machine only.
@@ -723,4 +737,18 @@ async fn changes(cli: &Cli, limit: i32) -> Result<()> {
         println!("{:>5}  {}", c["change"], titles.join("; "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::pool_size_from;
+
+    #[test]
+    fn pool_size_defaults_to_four_and_is_capped() {
+        assert_eq!(pool_size_from(None), 4);
+        assert_eq!(pool_size_from(Some("x")), 4);
+        assert_eq!(pool_size_from(Some("0")), 4);
+        assert_eq!(pool_size_from(Some(" 8 ")), 8);
+        assert_eq!(pool_size_from(Some("500")), 32);
+    }
 }

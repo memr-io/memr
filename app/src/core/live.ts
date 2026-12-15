@@ -36,12 +36,23 @@ export function useLiveUpdates() {
     const watch = ext().watch;
     if (watch) watch(() => live.notify(), (s) => { down.current = s === "down"; });
     else if (caps().mode === "selfhost" && Platform.OS === "web" && typeof EventSource !== "undefined") { // memrd's stream
-      const stream = new EventSource("/api/stream");
-      let opened = false;
-      stream.addEventListener("change", () => live.notify());
-      stream.addEventListener("open", () => { if (opened) live.notify(); opened = true; }); // after a dropped connection, catch up
-      stream.addEventListener("error", () => { down.current = true; });
-      cleanups.push(() => stream.close());
+      // Opened only once the page has finished loading: a stream opened while it loads keeps the browser's loading indicator
+      // spinning for as long as the stream stays open, which looked like the page was forever updating.
+      let stream: EventSource | null = null;
+      const open = () => {
+        stream = new EventSource("/api/stream");
+        let opened = false;
+        stream.addEventListener("change", () => live.notify());
+        stream.addEventListener("open", () => { if (opened) live.notify(); opened = true; }); // after a dropped connection, catch up
+        stream.addEventListener("error", () => { down.current = true; });
+      };
+      const doc = (globalThis as { document?: { readyState?: string } }).document;
+      if (!doc || doc.readyState === "complete") open();
+      else {
+        globalThis.addEventListener?.("load", open, { once: true });
+        cleanups.push(() => globalThis.removeEventListener?.("load", open));
+      }
+      cleanups.push(() => stream?.close());
     }
     // A phone that slept, or a tab that was hidden, missed things.
     const app = AppState.addEventListener("change", (s) => { if (s === "active") live.notify(); });

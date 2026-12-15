@@ -18,10 +18,11 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   useDocTitle(title);
   const router = useRouter();
   const path = usePathname();
-  // A browser has its own Back; in the phone app a screen opened from a view (a note, an event, a page) gets one here, since
-  // the tab navigator has no header and iOS no back gesture between its screens.
+  // A screen opened from a view (a note, an event, a page) gets a Back to where it was opened from: in the phone app because
+  // the tab navigator has no header and iOS no back gesture between its screens, and in a browser too, where the browser's own
+  // Back is easy to miss (an installed app has none). The view it returns to is still mounted, so it is as it was left.
   const canGoBack = useCanGoBack();
-  const back = Platform.OS !== "web" && !VIEWS.has(path) && canGoBack;
+  const back = !VIEWS.has(path) && canGoBack;
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const scroller = useCallback(() => {
     if (Platform.OS !== "web") return null;
