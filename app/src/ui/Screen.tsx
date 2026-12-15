@@ -2,6 +2,7 @@ import { useCanGoBack, usePathname, useRouter } from "expo-router";
 import { createContext, useCallback, useRef, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { TABS } from "../core/routes";
+import { useDocTitle } from "./doc-title";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
@@ -14,6 +15,7 @@ export const ScreenScroller = createContext<() => HTMLElement | null>(() => null
 /** A screen's scrolling body with its title. */
 export function Screen({ title, children }: { title: string; children?: ReactNode }) {
   const t = useTheme();
+  useDocTitle(title);
   const router = useRouter();
   const path = usePathname();
   // A browser has its own Back; in the phone app a screen opened from a view (a note, an event, a page) gets one here, since
