@@ -5,11 +5,14 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { addDays, byYear } from "../../core/feed";
+import { shownEvents } from "../../core/lane-filter";
+import { useLanes } from "../../core/lanes";
 import { errorText } from "../../core/notes";
 import { api } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
 import { EventRow as Item } from "../../ui/EventRow";
+import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
 import { TimelineViews } from "../../ui/TimelineViews";
 
@@ -36,11 +39,16 @@ export default function Timeline() {
     },
     placeholderData: (prev) => prev,
   });
-  const d = q.data;
+  const lanes = useLanes();
+  const off = useLanesOff();
+  const loaded = q.data;
+  // the lanes hidden in Settings and those turned off in the picker stay out
+  const d = loaded && { ...loaded, past: shownEvents(loaded.past, lanes, off), upcoming: shownEvents(loaded.upcoming, lanes, off) };
   const list = d ? (oldestFirst ? d.past : [...d.past].reverse()) : [];
   return (
     <Screen title="Timeline">
       <TimelineViews at="list" />
+      <LanePicker lanes={lanes} seen={loaded ? [...loaded.past, ...loaded.upcoming].map((e) => e.lane) : []} />
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
       {!d && q.isPending ? <Meta>Loading…</Meta> : null}
       {d ? (
