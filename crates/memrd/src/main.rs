@@ -473,6 +473,7 @@ async fn serve(cli: &Cli, dir: &Path, opts: &ServeOpts<'_>) -> Result<()> {
         capabilities: memr_server::selfhost_capabilities(),
         pictures: Some(Box::new(local::FilePictures::open(dir, &base)?)),
         embedder: embeddings::start(dir, url.clone()),
+        extras: None,
     };
     let web = serve_web(cli, dir, opts);
     let (app, mcp) = memr_server::build(Db::new(url), services, web);

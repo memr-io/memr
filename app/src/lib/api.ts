@@ -52,6 +52,8 @@ export interface TodoRef { id: string; name: string; status: string }
 type Wiki = { mentions: Record<string, { id: string; kind: string; title: string } | null>; backlinks: Backlink[] };
 /** A task inside an event: due with the event; "expired" once the event has passed and it is still open (hosted only). */
 export interface TaskRow { id: string; name: string; status: string; due: string | null; assignee?: string | null; claimed?: Claim | null }
+/** Extra lines a deployment may add to an event's card, and the credit they need (both empty when there are none). */
+export type EventExtra = { lines: string[]; credit: { text: string; url?: string }[] };
 export type EventDetail = Omit<EventRecord, "links"> & { links: (Link & { name: string })[]; children: EventSummary[]; tasks?: TaskRow[]; effective?: { start: string | null; end: string | null; ongoing: boolean } } & Wiki;
 export type EntityDetail = EntityRecord & {
   events: EventSummary[]; blockers?: TodoRef[]; blocks?: TodoRef[];
@@ -205,6 +207,8 @@ export interface Api {
   manifest(): Promise<Manifest>;
   range(q: { from: string; to: string; min_importance: number; lanes: string[] }): Promise<EventSummary[]>;
   event(eventId: string): Promise<EventDetail>;
+  /** The extra lines for an event's card, for a reader in `locale` (a BCP 47 tag such as `en-US`). */
+  eventExtra(eventId: string, locale?: string): Promise<EventExtra>;
   entity(entityId: string): Promise<EntityDetail>;
   find(q: string, limit?: number, signal?: AbortSignal): Promise<FindHit[]>;
   gaps(): Promise<Gap[]>;
@@ -252,6 +256,7 @@ export function createApi(): Api {
     manifest: () => call<Manifest>("manifest"),
     range: (q) => call<EventSummary[]>(`range?${new URLSearchParams({ from: q.from, to: q.to, min_importance: String(q.min_importance), lanes: q.lanes.join(",") })}`),
     event: (eventId) => call<EventDetail>(`events/${id(eventId)}`),
+    eventExtra: (eventId, locale) => call<EventExtra>(`events/${id(eventId)}/extra${locale ? `?${new URLSearchParams({ locale })}` : ""}`),
     entity: (entityId) => call<EntityDetail>(`entities/${id(entityId)}`),
     find: (q, limit = 10, signal) => call<FindHit[]>(`find?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
     gaps: () => call<Gap[]>("gaps"),

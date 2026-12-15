@@ -111,6 +111,7 @@ async fn the_usage_report_tool_answers_with_the_shape_the_viewer_reads() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -286,6 +287,7 @@ async fn every_tool_call_is_logged_with_sizes_and_ids_and_no_text() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: Some(sess.clone()),
     };
@@ -364,6 +366,7 @@ async fn whoami_email_comes_from_claims_else_the_install_lookup() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -400,6 +403,7 @@ async fn add_search_revert_through_the_tools() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -473,6 +477,7 @@ async fn pictures_through_the_tools() {
         writes: true,
         pictures: Some(&store),
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -533,6 +538,7 @@ async fn pictures_through_the_tools() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -563,6 +569,7 @@ async fn lapsed_license_is_read_only_but_still_readable() {
         writes: false,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -584,6 +591,7 @@ async fn the_ported_tools_run_against_the_real_schema() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -772,6 +780,7 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -908,6 +917,7 @@ async fn two_assistants_share_a_list_by_claiming() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1145,6 +1155,7 @@ async fn update_keeps_links_copies_fields_and_asks_for_a_due_day() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1288,6 +1299,7 @@ async fn add_and_update_follow_hosted() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1578,6 +1590,7 @@ async fn a_call_naming_a_namespace_acts_there_and_a_non_member_is_refused() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: Some(Resolver {
             tenancy: &tenancy,
             entitlements: &Writable,
@@ -1652,6 +1665,7 @@ async fn search_pages_a_long_to_do_list_with_next_offset() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1708,6 +1722,7 @@ async fn renaming_a_note_keeps_the_links_to_it() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1785,6 +1800,7 @@ async fn renaming_a_note_changes_its_id_and_the_old_one_still_works() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1925,6 +1941,7 @@ async fn undo_works_across_a_rename_that_came_after() {
         writes: true,
         pictures: None,
         embedder: None,
+        extras: None,
         resolver: None,
         session: None,
     };
@@ -1970,4 +1987,60 @@ async fn undo_works_across_a_rename_that_came_after() {
     let (_, g) = call_tool(&mut cx, "get", json!({"id": t["id"]})).await;
     assert_eq!(g["parent"]["id"], format!("note:house-{tag}"), "{g}");
     assert_eq!(g["blockers"][0]["id"], format!("todo:blocker-{tag}"), "{g}");
+}
+
+/// A deployment's extra lines for an event ride along in `get` as `extra`; without any, the answer has no `extra`.
+#[tokio::test]
+async fn get_of_an_event_carries_the_deployments_extra_lines() {
+    struct Lines;
+    #[async_trait::async_trait]
+    impl crate::extras::Extras for Lines {
+        async fn event(
+            &self,
+            _: &crate::Principal,
+            id: &str,
+            locale: Option<&str>,
+        ) -> Option<crate::extras::Extra> {
+            assert_eq!(locale, None, "an assistant has no reader's locale");
+            Some(crate::extras::Extra {
+                lines: vec![format!("about {id}")],
+                credit: vec![crate::extras::Credit {
+                    text: "from somewhere".into(),
+                    url: Some("https://example.org/".into()),
+                }],
+            })
+        }
+    }
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let (err, added) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "event", "title": "Extra lines", "lane": "life", "start": "2024-07-01", "confidence": "confirmed", "source": "test"}),
+    )
+    .await;
+    assert!(!err, "{added}");
+    let id = added["id"].as_str().unwrap().to_string();
+    let (_, plain) = call_tool(&mut cx, "get", json!({ "id": id })).await;
+    assert!(plain.get("extra").is_none(), "{plain}");
+    let lines = Lines;
+    cx.extras = Some(&lines);
+    let (err, got) = call_tool(&mut cx, "get", json!({ "id": id })).await;
+    assert!(!err, "{got}");
+    assert_eq!(
+        got["extra"],
+        json!({"lines": [format!("about {id}")], "credit": [{"text": "from somewhere", "url": "https://example.org/"}]})
+    );
 }

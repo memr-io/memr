@@ -126,6 +126,7 @@ fn app(home: Option<&Path>) -> Router {
             capabilities: selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         WebOptions {
             install: home.map(|h| Arc::new(InstallName::new(h))),

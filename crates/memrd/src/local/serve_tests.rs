@@ -77,6 +77,7 @@ async fn the_service_round_trips_as_the_app_role() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     );
     let r = app
@@ -158,6 +159,7 @@ async fn a_picture_link_is_for_a_picture_an_entry_shows(app_url: String) {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: Some(Box::new(FilePictures::open(&home, "").unwrap())),
             embedder: None,
+            extras: None,
         },
     );
     let added = tool(
@@ -230,6 +232,7 @@ async fn get_update_search_and_open_project_answer_as_documented() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     );
     let tag = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
@@ -468,6 +471,7 @@ async fn the_viewer_api_reads_what_the_tools_wrote() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     );
     let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
@@ -688,6 +692,7 @@ async fn the_viewer_api_resolves_wikilinks_and_backlinks() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     );
     let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
@@ -811,6 +816,7 @@ fn app_with(url: String, ent: Box<dyn Entitlements>) -> axum::Router {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     )
 }
@@ -1140,6 +1146,7 @@ async fn a_browser_signs_in_and_gets_the_viewer() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         memr_server::WebOptions {
             viewer_dir: Some(dir.clone()),
@@ -1409,6 +1416,7 @@ async fn the_upgrade_routes_ask_the_updater_and_nothing_else() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         memr_server::WebOptions {
             updates: Some(updates),
@@ -1531,6 +1539,7 @@ async fn the_upgrade_routes_ask_the_updater_and_nothing_else() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         memr_server::WebOptions::default(),
     );
@@ -1568,6 +1577,7 @@ async fn a_fresh_install_walks_a_browser_through_setup() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         memr_server::WebOptions {
             viewer_dir: Some(viewer),
@@ -1698,6 +1708,7 @@ async fn no_auth_answers_only_this_machine() {
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     );
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).to_string();
@@ -1773,4 +1784,81 @@ async fn no_auth_answers_only_this_machine() {
         StatusCode::FORBIDDEN,
         "a cross-site form post must not reach a write"
     );
+}
+
+/// A deployment's extra lines for an event come from their own route, with the reader's locale; an install that adds
+/// none answers empty lists, and anything that is not an event is not found.
+#[tokio::test]
+async fn an_events_extra_lines_come_with_the_readers_locale() {
+    struct Echo;
+    #[async_trait::async_trait]
+    impl memr_server::extras::Extras for Echo {
+        async fn event(
+            &self,
+            _: &memr_server::Principal,
+            id: &str,
+            locale: Option<&str>,
+        ) -> Option<memr_server::extras::Extra> {
+            Some(memr_server::extras::Extra {
+                lines: vec![format!("{id} in {}", locale.unwrap_or("-"))],
+                credit: vec![],
+            })
+        }
+    }
+    let (Ok(admin), Ok(app_url)) = (
+        std::env::var("MEMR_TEST_PG"),
+        std::env::var("MEMR_TEST_PG_APP"),
+    ) else {
+        return;
+    };
+    let mut pg = Pg::connect(&admin).await.unwrap();
+    pg.bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
+    let services = |extras: Option<Box<dyn memr_server::extras::Extras>>| Services {
+        auth: Box::new(TokenAuth::new(TOKEN.into())),
+        tenancy: Box::new(OwnerTenancy),
+        entitlements: Box::new(LocalEntitlements),
+        capabilities: memr_server::selfhost_capabilities(),
+        pictures: None,
+        embedder: None,
+        extras,
+    };
+    let plain = router(Db::new(app_url.clone()), services(None));
+    let echo = router(Db::new(app_url), services(Some(Box::new(Echo))));
+    let ev = tool(
+        &plain,
+        "add",
+        json!({"kind":"event","title":"Extra","lane":"life","start":"2024-07-01","confidence":"confirmed","source":"from-test"}),
+    )
+    .await;
+    let id = ev["id"].as_str().unwrap();
+    let org = tool(&plain, "add", json!({"kind":"org","name":"Not an event"})).await;
+    let (st, none) = get(&plain, &format!("/api/events/{id}/extra")).await;
+    assert_eq!(
+        (st, none),
+        (StatusCode::OK, json!({"lines": [], "credit": []}))
+    );
+    let (st, _) = get(
+        &echo,
+        &format!("/api/events/{}/extra", org["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (_, x) = get(&echo, &format!("/api/events/{id}/extra?locale=en-US")).await;
+    assert_eq!(x["lines"], json!([format!("{id} in en-US")]));
+    let (_, x) = get(&echo, &format!("/api/events/{id}/extra?locale=bad%20one")).await;
+    assert_eq!(x["lines"], json!([format!("{id} in -")]));
+    let req = Request::get(format!("/api/events/{id}/extra"))
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .header("accept-language", "de-DE,de;q=0.9")
+        .body(Body::empty())
+        .unwrap();
+    let r = echo.clone().oneshot(req).await.unwrap();
+    let bytes = http_body_util::BodyExt::collect(r.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let x: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(x["lines"], json!([format!("{id} in de-DE")]));
 }

@@ -54,6 +54,7 @@ fn app() -> Router {
             capabilities: selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     )
 }
@@ -96,6 +97,7 @@ async fn a_sign_in_that_cannot_be_checked_answers_503_everywhere() {
             capabilities: selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         };
         let web = crate::WebOptions {
             viewer_dir: Some(".".into()),
@@ -257,6 +259,7 @@ fn app_with(url: &str, auth: Box<dyn Auth>, tenancy: Two) -> Router {
             capabilities: selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
     )
 }

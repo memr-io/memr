@@ -25,6 +25,8 @@ pub struct Ctx<'a> {
     pub writes: bool,
     pub pictures: Option<&'a dyn crate::pictures::Pictures>,
     pub embedder: Option<&'a dyn crate::embedding::Embeds>,
+    /// Extra lines for an event (see [`crate::extras`]); the `get` tool adds them as `extra`.
+    pub extras: Option<&'a dyn crate::extras::Extras>,
     /// How a call that names another namespace is resolved. `None`: the context's one namespace is all there is.
     pub resolver: Option<Resolver<'a>>,
     /// The client's own session id for this call (the `Mcp-Session-Id` header), if it sent one: it only groups the usage log.

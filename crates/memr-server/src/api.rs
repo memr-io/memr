@@ -27,6 +27,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/manifest", get(manifest))
         .route("/api/range", get(range))
         .route("/api/events/{id}", get(event))
+        .route("/api/events/{id}/extra", get(event_extra))
         .route("/api/entities", get(entities))
         .route("/api/entities/{id}", get(entity))
         .route("/api/find", get(find))
@@ -512,6 +513,33 @@ async fn tasks_of(pg: &mut Pg, u: Uuid, ns: Uuid, parent: &str) -> Result<Vec<Va
 async fn event(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     Ok(Json(event_detail(&mut pg, u, ns, &id).await?))
+}
+
+/// The extra lines a deployment adds to an event's card (see [`crate::extras`]): `{lines, credit}`, both empty when there
+/// are none. Asked apart from the event, so a slow source never holds the card up. `?locale=` (else the browser's
+/// `Accept-Language`) is the reader's, for units.
+async fn event_extra(
+    St(s): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res {
+    let who = {
+        let (mut pg, u, ns) = who(&s, &h).await?;
+        if raw(&mut pg, u, ns, &id).await?["kind"] != "event" {
+            return Err(not_found(format!("Not an event: {id}")));
+        }
+        crate::Principal { user: u, ns }
+    };
+    let locale = crate::extras::clean_locale(q.get("locale").map(String::as_str)).or_else(|| {
+        crate::extras::from_accept_language(
+            h.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
+        )
+    });
+    let extra = crate::extras::event(s.svc.extras.as_deref(), &who, &id, locale)
+        .await
+        .unwrap_or_default();
+    Ok(Json(extra.to_json()))
 }
 
 pub(crate) async fn event_detail(

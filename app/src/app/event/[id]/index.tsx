@@ -2,10 +2,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Linking, Platform, Text, TextInput, View } from "react-native";
 import { errorText } from "../../../core/notes";
 import { entryPath } from "../../../core/markdown";
-import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail, type TaskRow } from "../../../core/shared";
+import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail, type EventExtra, type TaskRow } from "../../../core/shared";
 import { Btn, Group, Meta, Tag, WhoTag } from "../../../ui/bits";
 import { Check } from "../../../ui/Check";
 import { Backlinks, EventRows, LaneChip, Notice } from "../../../ui/entry-bits";
@@ -40,6 +40,7 @@ export default function EventPage() {
         <Btn text="Add inside" onPress={() => router.push(`/event/new?parent=${encodeURIComponent(e.id)}&lane=${encodeURIComponent(e.lane)}` as never)} />
       </View>
       <Text style={{ color: t.ink2 }}>{describeDates(e.spans ? e : e.effective ?? e)}</Text>
+      <ExtraInfo id={e.id} />
       {e.date_status === "needs_date" ? <Notice><Text style={{ color: t.ink }}>Dates are approximate.</Text><Btn text="Good enough" onPress={() => act.markDate("good_enough")} /></Notice> : null}
       {/* settled, so a quiet line rather than a highlighted box that asks for attention */}
       {e.date_status === "good_enough" ? (
@@ -66,6 +67,38 @@ export default function EventPage() {
       <Backlinks items={e.backlinks} />
       <Meta>Confidence: {e.confidence}{e.source ? ` · Source: ${e.source}` : ""}</Meta>
     </Screen>
+  );
+}
+
+/** The reader's locale (the browser's or the phone's language), which the extra lines may use for numbers and units. */
+function readerLocale(): string | undefined {
+  const nav = (globalThis as { navigator?: { language?: string } }).navigator?.language;
+  return nav || Intl.DateTimeFormat().resolvedOptions().locale || undefined;
+}
+
+/** Extra lines the service adds to this event, if any, with their credit. Asked apart from the event, and quietly: a
+ * card that has none, or whose lines could not be had, looks as it always did. */
+function ExtraInfo({ id }: { id: string }) {
+  const t = useTheme();
+  const q = useQuery({ queryKey: ["event-extra", id], queryFn: () => api.eventExtra(id, readerLocale()), retry: false, staleTime: 10 * 60_000 });
+  const x: EventExtra | undefined = q.data;
+  if (!x?.lines?.length) return null;
+  return (
+    <View aria-label="More about this event" style={{ gap: 2 }}>
+      {x.lines.map((line, i) => <Text key={i} style={{ color: t.ink2 }}>{line}</Text>)}
+      {x.credit?.length ? (
+        <Meta>
+          {x.credit.map((c, i) => {
+            const sep = i ? " · " : "";
+            if (!c.url) return <Text key={i}>{sep}{c.text}</Text>;
+            const url = c.url;
+            // react-native-web draws href/hrefAttrs as a real <a target="_blank" rel="noopener">; a phone opens the URL itself.
+            const web = Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {};
+            return <Text key={i}>{sep}<Text role="link" {...(web as object)} onPress={Platform.OS === "web" ? undefined : () => void Linking.openURL(url)} style={{ textDecorationLine: "underline" }}>{c.text}</Text></Text>;
+          })}
+        </Meta>
+      ) : null}
+    </View>
   );
 }
 
