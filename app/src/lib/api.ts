@@ -54,6 +54,11 @@ type Wiki = { mentions: Record<string, { id: string; kind: string; title: string
 export interface TaskRow { id: string; name: string; status: string; due: string | null; assignee?: string | null; claimed?: Claim | null }
 /** Extra lines a deployment may add to an event's card, and the credit they need (both empty when there are none). */
 export type EventExtra = { lines: string[]; credit: { text: string; url?: string }[] };
+/** An action a deployment offers on an entry's page: a button that sends `id` back, with the text typed in a field when
+ * it has `input` (the field's placeholder), else its fixed `value`. */
+export type ExtraAction = { id: string; label: string; input?: string; value?: string };
+/** Extra lines a deployment may add to an entry's page, the actions it offers there, and a note on the last action. */
+export type EntryExtra = EventExtra & { actions?: ExtraAction[]; note?: string };
 export type EventDetail = Omit<EventRecord, "links"> & { links: (Link & { name: string })[]; children: EventSummary[]; tasks?: TaskRow[]; effective?: { start: string | null; end: string | null; ongoing: boolean } } & Wiki;
 export type EntityDetail = EntityRecord & {
   events: EventSummary[]; blockers?: TodoRef[]; blocks?: TodoRef[];
@@ -209,6 +214,10 @@ export interface Api {
   event(eventId: string): Promise<EventDetail>;
   /** The extra lines for an event's card, for a reader in `locale` (a BCP 47 tag such as `en-US`). */
   eventExtra(eventId: string, locale?: string): Promise<EventExtra>;
+  /** The extra lines and actions for an entry's page (a person, place, org or note). */
+  entryExtra(entryId: string, locale?: string): Promise<EntryExtra>;
+  /** Carry out one of those actions; answers what the page shows after it. */
+  entryExtraAct(entryId: string, action: string, value: string | undefined, locale?: string): Promise<EntryExtra>;
   entity(entityId: string): Promise<EntityDetail>;
   find(q: string, limit?: number, signal?: AbortSignal): Promise<FindHit[]>;
   gaps(): Promise<Gap[]>;
@@ -257,6 +266,8 @@ export function createApi(): Api {
     range: (q) => call<EventSummary[]>(`range?${new URLSearchParams({ from: q.from, to: q.to, min_importance: String(q.min_importance), lanes: q.lanes.join(",") })}`),
     event: (eventId) => call<EventDetail>(`events/${id(eventId)}`),
     eventExtra: (eventId, locale) => call<EventExtra>(`events/${id(eventId)}/extra${locale ? `?${new URLSearchParams({ locale })}` : ""}`),
+    entryExtra: (entryId, locale) => call<EntryExtra>(`entities/${id(entryId)}/extra${locale ? `?${new URLSearchParams({ locale })}` : ""}`),
+    entryExtraAct: (entryId, action, value, locale) => post<EntryExtra>(`entities/${id(entryId)}/extra`, { action, value, locale }),
     entity: (entityId) => call<EntityDetail>(`entities/${id(entityId)}`),
     find: (q, limit = 10, signal) => call<FindHit[]>(`find?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
     gaps: () => call<Gap[]>("gaps"),

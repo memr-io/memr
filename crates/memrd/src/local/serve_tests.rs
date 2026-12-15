@@ -1802,6 +1802,7 @@ async fn an_events_extra_lines_come_with_the_readers_locale() {
             Some(memr_server::extras::Extra {
                 lines: vec![format!("{id} in {}", locale.unwrap_or("-"))],
                 credit: vec![],
+                ..Default::default()
             })
         }
     }
@@ -1861,4 +1862,176 @@ async fn an_events_extra_lines_come_with_the_readers_locale() {
         .to_bytes();
     let x: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(x["lines"], json!([format!("{id} in de-DE")]));
+}
+
+/// An entry's page may carry a deployment's extra lines and actions: read on their own route, carried out by a post that
+/// answers what the page shows after it. An install that adds none answers empty lists and has nothing to do; an event
+/// is not an entry here; a lapsed license cannot act.
+#[tokio::test]
+async fn an_entrys_extra_actions_are_carried_out_by_the_deployment() {
+    use memr_server::extras::{Action, Extra, Extras};
+    struct Actions;
+    #[async_trait]
+    impl Extras for Actions {
+        async fn entry(&self, _: &Principal, id: &str, locale: Option<&str>) -> Option<Extra> {
+            Some(Extra {
+                lines: vec![format!("{id} in {}", locale.unwrap_or("-"))],
+                actions: vec![Action {
+                    id: "say".into(),
+                    label: "Say".into(),
+                    input: Some("what".into()),
+                    value: None,
+                }],
+                ..Extra::default()
+            })
+        }
+        async fn act(
+            &self,
+            _: &Principal,
+            id: &str,
+            action: &str,
+            value: Option<&str>,
+            locale: Option<&str>,
+        ) -> Result<Extra, String> {
+            match (action, value) {
+                ("say", Some(v)) if !v.is_empty() => Ok(Extra {
+                    note: Some(format!("{id} said {v} in {}", locale.unwrap_or("-"))),
+                    ..Extra::default()
+                }),
+                _ => Err("Say something.".into()),
+            }
+        }
+    }
+    let (Ok(admin), Ok(app_url)) = (
+        std::env::var("MEMR_TEST_PG"),
+        std::env::var("MEMR_TEST_PG_APP"),
+    ) else {
+        return;
+    };
+    let mut pg = Pg::connect(&admin).await.unwrap();
+    pg.bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
+    let services = |extras: Option<Box<dyn Extras>>, ent: Box<dyn Entitlements>| Services {
+        auth: Box::new(TokenAuth::new(TOKEN.into())),
+        tenancy: Box::new(OwnerTenancy),
+        entitlements: ent,
+        capabilities: memr_server::selfhost_capabilities(),
+        pictures: None,
+        embedder: None,
+        extras,
+    };
+    let plain = router(
+        Db::new(app_url.clone()),
+        services(None, Box::new(LocalEntitlements)),
+    );
+    let acting = router(
+        Db::new(app_url.clone()),
+        services(Some(Box::new(Actions)), Box::new(LocalEntitlements)),
+    );
+    let lapsed = router(
+        Db::new(app_url),
+        services(Some(Box::new(Actions)), Box::new(Lapsed)),
+    );
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let place = tool(
+        &plain,
+        "add",
+        json!({"kind":"place","name":format!("Extra town {tag}")}),
+    )
+    .await;
+    let id = place["id"].as_str().unwrap();
+    let ev = tool(
+        &plain,
+        "add",
+        json!({"kind":"event","title":format!("Extra {tag}"),"lane":"life","start":"2024-07-01","confidence":"confirmed","source":"from-test"}),
+    )
+    .await;
+    let ev = ev["id"].as_str().unwrap();
+    let path = format!("/api/entities/{id}/extra");
+
+    // self-hosted: nothing to show, nothing to do
+    assert_eq!(
+        get(&plain, &path).await,
+        (StatusCode::OK, json!({"lines": [], "credit": []}))
+    );
+    let (st, err) = send(
+        &plain,
+        "POST",
+        &path,
+        Some(json!({"action": "say", "value": "hi"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{err}");
+
+    // a deployment's lines and actions, with the reader's locale
+    let (st, x) = get(&acting, &format!("{path}?locale=en-GB")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        x,
+        json!({"lines": [format!("{id} in en-GB")], "credit": [], "actions": [{"id": "say", "label": "Say", "input": "what"}]})
+    );
+    let (st, _) = get(&acting, &format!("/api/entities/{ev}/extra")).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "an event has its own");
+    let (st, _) = get(&acting, "/api/entities/place:nowhere-at-all/extra").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // carrying one out
+    let (st, x) = send(
+        &acting,
+        "POST",
+        &path,
+        Some(json!({"action": "say", "value": " hi ", "locale": "de-DE"})),
+    )
+    .await;
+    assert_eq!(
+        (st, x),
+        (
+            StatusCode::OK,
+            json!({"lines": [], "credit": [], "note": format!("{id} said hi in de-DE")})
+        )
+    );
+    let (st, err) = send(&acting, "POST", &path, Some(json!({"action": "say"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["problems"], json!(["Say something."]), "{err}");
+    let (st, _) = send(&acting, "POST", &path, Some(json!({"value": "hi"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "no action");
+    let (st, _) = send(
+        &acting,
+        "POST",
+        &path,
+        Some(json!({"action": "say", "value": "x".repeat(301)})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "too long");
+    let (st, _) = send(
+        &acting,
+        "POST",
+        &format!("/api/entities/{ev}/extra"),
+        Some(json!({"action": "say", "value": "hi"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = send(
+        &lapsed,
+        "POST",
+        &path,
+        Some(json!({"action": "say", "value": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "a lapsed license reads but does not act"
+    );
+
+    // the get tool shows the lines, never the actions
+    let got = tool(&acting, "get", json!({"id": id})).await;
+    assert_eq!(
+        got["extra"],
+        json!({"lines": [format!("{id} in -")], "credit": []}),
+        "{got}"
+    );
+    let got = tool(&plain, "get", json!({"id": id})).await;
+    assert!(got.get("extra").is_none(), "{got}");
 }

@@ -133,6 +133,7 @@ const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number])
 });
 // Events can be added, edited and removed, so the new app's editors can be tested end to end.
 const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detail: "", source: "", meta: {}, links: [] }]));
+let entryExtraNow = { lines: ["Extra entry line"], credit: [{ text: "Entry credit", url: "https://example.org/entry" }], actions: [{ id: "look", label: "Look up", input: "A name" }, { id: "clear", label: "Clear it" }] as { id: string; label: string; input?: string; value?: string }[] };
 const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
@@ -147,6 +148,18 @@ const mockExtra = {
   async eventExtra(id: string, locale?: string) {
     if (!EV.has(id)) throw new ApiError(404, [`Not found: ${id}`]);
     return delay(id === "ev:move" ? { lines: [`Extra line (${locale ?? "no locale"})`], credit: [{ text: "Credit here", url: "https://example.org/" }] } : { lines: [], credit: [] });
+  },
+  // Extra lines and actions for one entry only: a field that offers a choice, a choice that answers with a note.
+  async entryExtra(id: string, locale?: string) {
+    if (!byId(id)) throw new ApiError(404, [`Not found: ${id}`]);
+    return delay(id === "todo:beta-list" ? { ...entryExtraNow, lines: [`${entryExtraNow.lines[0]} (${locale ?? "no locale"})`] } : { lines: [], credit: [] });
+  },
+  async entryExtraAct(id: string, action: string, value?: string) {
+    if (id !== "todo:beta-list") throw new ApiError(400, ["There is nothing to do here."]);
+    if (action === "look" && value === "nothing") throw new ApiError(400, [`Nothing called "${value}".`]);
+    if (action === "look") return delay({ ...entryExtraNow, actions: [...entryExtraNow.actions, { id: "pick", label: `Use ${value} one`, value: `${value}-1` }, { id: "pick", label: `Use ${value} two`, value: `${value}-2` }] });
+    if (action === "pick") { entryExtraNow = { ...entryExtraNow, lines: [`Picked ${value}`] }; return delay({ ...entryExtraNow, note: `Now ${value}.` }); }
+    throw new ApiError(400, ["Unknown action."]);
   },
   async addEvent(e: Record<string, any>) {
     if (!e.title) throw new ApiError(400, ["title is required"]);
