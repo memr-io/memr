@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entityChanges, eventChanges, eventDraft, eventProblems, linkFor, suggest } from "../src/lib/editor-data.ts";
+import { entityChanges, eventChanges, eventDraft, eventProblems, linkFor, offerLink, suggest, withOffers } from "../src/lib/editor-data.ts";
 import { formatDigits } from "../src/lib/dates.ts";
 import { pickerDay } from "../src/ui/pick-day.ts";
 
@@ -15,6 +15,22 @@ test("the link picker ranks exact, prefix, word prefix, then the rest, and ends 
   assert.deepEqual(s.map((x) => ("ent" in x ? (x.ent as { name: string }).name : `+${x.create}`)), ["Durham", "Raleigh-Durham", "Duke University", "+dur"]);
   assert.deepEqual(suggest(ents, "  ", []), []);
   assert.equal(suggest(ents, "dur", [{ entity_id: "place:durham", role: "place", name: "Durham" }]).length, 3, "already linked ones drop out");
+});
+
+test("the deployment's suggestions come after the person's own matches: theirs link, the rest offer to add", () => {
+  const label = (x: ReturnType<typeof withOffers>[number]) => ("ent" in x ? (x.ent as { id: string }).id : "offer" in x ? `~${x.offer.label}` : `+${x.create}`);
+  const got = [
+    { label: "Durham", value: "Durham, North Carolina", entry: "place:durham" }, // already listed by the person's own match
+    { label: "Home", value: "Durham, North Carolina", entry: "place:home" }, // theirs, under another name
+    { label: "durham", value: "Durham, England", act: "find" }, // a place of theirs by that name
+    { label: "Durham, North Carolina", value: "Durham, North Carolina", act: "find" },
+    { label: "Durango, Colorado", value: "Durango, Colorado", act: "find" },
+  ];
+  const s = withOffers(suggest(ents, "dur", []), got, ents, [{ entity_id: null, role: "place", name: "Durango, Colorado" }], "place");
+  assert.deepEqual(s.map(label), ["place:durham", "place:raleigh-durham", "org:duke", "place:home", "~Durham, North Carolina", "+dur"]);
+  assert.deepEqual(withOffers(suggest(ents, "dur", []), [], ents, [], "place").map(label), suggest(ents, "dur", []).map(label), "none: as before");
+  assert.deepEqual(offerLink(got[3], "place"), { entity_id: null, role: "place", name: "Durham, North Carolina", act: { action: "find", value: "Durham, North Carolina" } });
+  assert.deepEqual(offerLink({ label: "Dur", value: "x" }, "org"), { entity_id: null, role: "org", name: "Dur" }, "no action: a plain new entry");
 });
 
 test("Add links an exact name, or makes a new one of the chosen kind", () => {

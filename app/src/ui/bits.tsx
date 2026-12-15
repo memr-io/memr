@@ -2,8 +2,8 @@
 import Library, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { Link } from "expo-router";
 import type { ComponentType, ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { cap, isPageKind, whoColor } from "../core/shared";
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { cap, isPageKind, whoColor, type EventExtra } from "../core/shared";
 import { useReducedMotion } from "./motion";
 import { radius, size, useTheme } from "./theme";
 
@@ -91,3 +91,20 @@ const styles = StyleSheet.create({
   btn: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 4 },
   group: { fontSize: size.small, fontWeight: "600", marginTop: 12, textTransform: "uppercase", letterSpacing: 0.5 },
 });
+
+/** The credit line under extra lines or suggestions, each credit linked when it has a URL. */
+export function Credits({ credit }: { credit: EventExtra["credit"] }) {
+  if (!credit.length) return null;
+  return (
+    <Meta>
+      {credit.map((c, i) => {
+        const sep = i ? " · " : "";
+        if (!c.url) return <Text key={i}>{sep}{c.text}</Text>;
+        const url = c.url;
+        // react-native-web draws href/hrefAttrs as a real <a target="_blank" rel="noopener">; a phone opens the URL itself.
+        const web = Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {};
+        return <Text key={i}>{sep}<Text role="link" {...(web as object)} onPress={Platform.OS === "web" ? undefined : () => void Linking.openURL(url)} style={{ textDecorationLine: "underline" }}>{c.text}</Text></Text>;
+      })}
+    </Meta>
+  );
+}

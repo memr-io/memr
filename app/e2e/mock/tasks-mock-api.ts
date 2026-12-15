@@ -135,6 +135,8 @@ const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number])
 const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detail: "", source: "", meta: {}, links: [] }]));
 const suggestAsked: string[] = []; // what the field asked for, read by the tests through window.__suggestAsked
 (globalThis as { __suggestAsked?: string[] }).__suggestAsked = suggestAsked;
+const filled: [string, string][] = []; // entries filled in by a suggestion's action, read through window.__filled
+(globalThis as { __filled?: [string, string][] }).__filled = filled;
 let entryExtraNow = { lines: ["Extra entry line"], credit: [{ text: "Entry credit", url: "https://example.org/entry" }], actions: [{ id: "look", label: "Look up", input: "A name", suggest: "names" }, { id: "clear", label: "Clear it" }] as { id: string; label: string; input?: string; value?: string; suggest?: string }[] };
 const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
@@ -157,6 +159,8 @@ const mockExtra = {
     return delay(id === "todo:beta-list" ? { ...entryExtraNow, lines: [`${entryExtraNow.lines[0]} (${locale ?? "no locale"})`] } : { lines: [], credit: [] });
   },
   async entryExtraAct(id: string, action: string, value?: string) {
+    // a place added from a suggestion in the event editor is filled in by the suggestion's action
+    if (id.startsWith("place:") && action === "fill") { filled.push([id, value ?? ""]); return delay({ lines: [`Filled from ${value}`], credit: [] }); }
     if (id !== "todo:beta-list") throw new ApiError(400, ["There is nothing to do here."]);
     if (action === "look" && value === "nothing") throw new ApiError(400, [`Nothing called "${value}".`]);
     if (action === "look" && /-\d$/.test(value ?? "")) { entryExtraNow = { ...entryExtraNow, lines: [`Picked ${value}`] }; return delay({ ...entryExtraNow, note: `Now ${value}.` }); } // a suggestion
@@ -164,9 +168,17 @@ const mockExtra = {
     if (action === "pick") { entryExtraNow = { ...entryExtraNow, lines: [`Picked ${value}`] }; return delay({ ...entryExtraNow, note: `Now ${value}.` }); }
     throw new ApiError(400, ["Unknown action."]);
   },
-  // Suggestions for the "names" field only: three for anything typed, none for "zzz".
+  // Suggestions for the "names" field: three for anything typed, none for "zzz". For "place" (the event editor's link
+  // picker): two to add, or the person's own place when one has that name, with a credit.
   async suggest(field: string, value: string) {
     suggestAsked.push(value);
+    if (field === "place" && /^portl/i.test(value)) {
+      const suggestions = ["Portland, Oregon", "Portland, Maine"].map((label) => {
+        const mine = notes.find((n) => n.kind === "place" && n.name === label);
+        return mine ? { label, value: label, entry: mine.id } : { label, value: label, act: "fill" };
+      });
+      return delay({ suggestions, credit: [{ text: "Suggested by the deployment", url: "https://example.org/credit" }] });
+    }
     if (field !== "names" || value.startsWith("zzz")) return delay({ suggestions: [] });
     return delay({ suggestions: [1, 2, 3].map((i) => ({ label: `${value} town ${i}`, value: `${value}-${i}` })) });
   },

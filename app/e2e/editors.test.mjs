@@ -39,6 +39,44 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.close();
 });
 
+test("the place field offers the deployment's suggestions after the person's own places: picking one adds it filled in, once", async () => {
+  const page = await h.open("/timeline");
+  const add = async (title) => {
+    await page.getByRole("button", { name: "Add event" }).click({ timeout: 15_000 });
+    await page.getByRole("heading", { name: "New event", level: 2 }).waitFor();
+    await page.getByLabel("Title", { exact: true }).fill(title);
+    await page.getByLabel("Search people, places, orgs").pressSequentially("Portl", { delay: 30 });
+  };
+  await add("Moved to Portland");
+  const menu = page.getByRole("menu", { name: "Matches" });
+  await menu.getByRole("menuitem", { name: /Portland, Oregon/ }).waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), ["place  Portland, Oregon  add", "place  Portland, Maine  add", "Create new place “Portl”"]);
+  await page.getByRole("link", { name: "Suggested by the deployment" }).waitFor();
+  await menu.getByRole("menuitem", { name: /Portland, Oregon/ }).click();
+  await page.getByRole("listitem").filter({ hasText: "Portland, Oregon" }).getByText("new").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Suggested by the deployment" }).count(), 0, "the credit goes with the suggestions");
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.waitForURL(/\/event\/ev(%3A|:)moved-to-portland$/);
+  await page.getByRole("link", { name: "Portland, Oregon" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__filled), [["place:portland-oregon", "Portland, Oregon"]], "added, then filled in by its action");
+  // the next time it is one of the person's places: listed once, and linked, not added again
+  await page.goBack(); // to the timeline, in the same page (a reload would start the sample data over)
+  await add("Back to Portland");
+  await menu.getByRole("menuitem", { name: /Portland, Maine/ }).waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), ["place  Portland, Oregon", "place  Portland, Maine  add", "Create new place “Portl”"]);
+  await menu.getByRole("menuitem", { name: /Portland, Oregon/ }).click();
+  const chip = page.getByRole("listitem").filter({ hasText: "Portland, Oregon" });
+  await chip.waitFor();
+  assert.equal(await chip.getByText("new").count(), 0);
+  const addsBefore = await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "addEntity").length);
+  await page.getByRole("button", { name: "Add to timeline" }).click();
+  await page.waitForURL(/\/event\/ev(%3A|:)back-to-portland$/);
+  assert.equal(await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "addEntity").length), addsBefore, "nothing added");
+  assert.equal((await page.evaluate(() => window.__filled)).length, 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("an event's edit sends only what changed, and the page shows it", async () => {
   const page = await h.open("/event/ev%3Amove");
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
