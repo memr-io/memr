@@ -44,11 +44,11 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
   const say = useSay();
   useFormOpen();
   const isNote = !isLifeEntity(en.kind);
-  const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string };
+  const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string; done_at?: string };
   const choices = useTodoChoices(en);
   const [f, setF] = useState({
     name: en.name, subkind: en.subkind ?? "", tags: (meta.tags ?? []).join(", "), detail: en.detail ?? "",
-    status: meta.status ?? "open", due: meta.due ?? "", assignee: meta.assignee ?? "",
+    status: meta.status ?? "open", due: meta.due ?? "", assignee: meta.assignee ?? "", done_at: (meta.done_at ?? "").slice(0, 10),
     project: en.project?.kind === "event" ? "" : en.project?.id ?? "", blocked_by: [...(en.blocked_by ?? [])],
     confidence: en.confidence, visibility: en.visibility, sensitive: Boolean(en.sensitive),
     private: Boolean((en as { private?: boolean }).private), importance: en.importance ?? 6, source: en.source ?? "",
@@ -75,6 +75,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
     };
     if (!draft.name) return setProblems(["A name is needed."]);
     if (f.due && !/^\d{4}-\d{2}-\d{2}$/.test(f.due)) return setProblems(["Due should be a day: YYYY-MM-DD."]);
+    if (f.status === "done" && f.done_at && !/^\d{4}-\d{2}-\d{2}$/.test(f.done_at)) return setProblems(["Done on should be a day: YYYY-MM-DD."]);
     const next: Record<string, unknown> = { ...(en.meta ?? {}) };
     const tags = f.tags.split(",").map((x) => x.trim()).filter(Boolean);
     if (tags.length) next.tags = tags; else delete next.tags;
@@ -83,6 +84,9 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
       Object.assign(next, withStatus(next, f.status || "open"));
       if (next.status !== "in_progress") for (const k of ["claimed_by", "claimed_at", "claimed_seen"]) delete next[k];
       if (f.due) next.due = f.due; else delete next.due;
+      // Done on (empty: the day it was marked done): a day set here backdates it; the one it had stays as it was.
+      if (next.status === "done" && f.done_at) { if (f.done_at !== (meta.done_at ?? "").slice(0, 10)) next.done_at = f.done_at; }
+      else delete next.done_at;
       if (f.assignee.trim()) next.assignee = f.assignee.trim().toLowerCase(); else delete next.assignee;
       draft.blocked_by = [...f.blocked_by].sort();
       draft.project = f.project || null;
@@ -119,6 +123,11 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
           <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
             <Field label="Status"><Choice label="Status" value={f.status} options={statuses} onChange={set("status")} /></Field>
             <Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field>
+            {f.status === "done" ? (
+              <Field label="Done on" hint="leave empty for the day it was marked done; an earlier day backdates it">
+                <DateField label="Done on" value={f.done_at} onChange={set("done_at")} />
+              </Field>
+            ) : null}
           </View>
           <Field label="Assignee" hint="who does it: a name, or an assistant such as claude">
             <Input label="Assignee" value={f.assignee} onChangeText={set("assignee")} autoCapitalize="none" />

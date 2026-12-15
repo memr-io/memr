@@ -146,6 +146,22 @@ test("a to-do is edited: name, status, assignee and tags, on a phone", async () 
   await page.close();
 });
 
+test("a to-do marked done takes a done date, which backdates it; open again drops it", async () => {
+  const page = await h.open("/entry/todo%3Abeta-list");
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: /Edit todo:/ }).waitFor();
+  assert.equal(await page.getByLabel("Done on", { exact: true }).count(), 0, "only for a done to-do");
+  await page.getByLabel("Status", { exact: true }).selectOption("done");
+  await page.getByLabel("Done on", { exact: true }).fill("2026-11-20");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(/\/entry\/todo(%3A|:)beta-list$/);
+  const meta = await page.evaluate(() => window.__mock.lastEdit.meta);
+  assert.equal(meta.status, "done");
+  assert.equal(meta.done_at, "2026-11-20");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a page opens its editor from Edit, and Cancel goes back untouched", async () => {
   const page = await h.open("/pages/project%3Alaunch");
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });

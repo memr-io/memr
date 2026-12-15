@@ -2365,3 +2365,87 @@ async fn a_backdated_log_line_is_filed_in_order_and_counts_for_its_day() {
         .collect();
     assert_eq!(days[..2], ["2025-12-31", "2026-01-05"], "{row}");
 }
+
+/// update's `at` with status done backdates the completion: kept as done_at, the result line stamped with it, the ticket's
+/// bar and activity ending on that day (the edit itself, today, does not count). Reopening clears it.
+#[tokio::test]
+async fn a_backdated_completion_ends_the_ticket_on_its_day() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let name = format!("Old done ticket {tag}");
+    let (_, t) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": name, "lane": "career"}),
+    )
+    .await;
+    let id = t["id"].clone();
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "done"}, "at": "2999-01-01"}),
+    )
+    .await;
+    assert!(err && r.as_str().unwrap_or("").contains("future"), "{r}");
+    let (err, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "log": "began", "at": "2025-12-31"}),
+    )
+    .await;
+    assert!(!err);
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "done"}, "result": "shipped", "at": "2026-01-10 08:00"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let (_, todo) = call_tool(&mut cx, "get", json!({"id": id})).await;
+    assert_eq!(todo["meta"]["done_at"], "2026-01-10 08:00 UTC", "{todo}");
+    let (_, log) = call_tool(&mut cx, "get", json!({"id": r["logged"][0]["id"]})).await;
+    let want = format!("2026-01-10 08:00 UTC (assistant): Done: {name}: shipped");
+    assert_eq!(
+        log["detail"].as_str().unwrap().lines().last(),
+        Some(want.as_str()),
+        "{log}"
+    );
+    let ticket = |rows: Vec<Value>| rows.into_iter().find(|r| r["id"] == id).expect("listed");
+    let row = ticket(crate::tickets::rows(cx.pg, user, ns).await.unwrap());
+    assert_eq!(
+        (row["start"].as_str(), row["end"].as_str()),
+        (Some("2025-12-31"), Some("2026-01-10")),
+        "{row}"
+    );
+    assert_eq!(
+        row["activity"],
+        json!(["2025-12-31", "2026-01-10"]),
+        "{row}"
+    );
+    // reopened: done_at is gone and the ticket is going on again, with today's edit counted
+    let (err, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "open"}}),
+    )
+    .await;
+    assert!(!err);
+    let (_, todo) = call_tool(&mut cx, "get", json!({"id": id})).await;
+    assert!(todo["meta"].get("done_at").is_none(), "{todo}");
+    let row = ticket(crate::tickets::rows(cx.pg, user, ns).await.unwrap());
+    assert_eq!(row["ongoing"], true, "{row}");
+    assert!(row["activity"].as_array().unwrap().len() > 2, "{row}");
+}

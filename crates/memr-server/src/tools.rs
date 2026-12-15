@@ -1945,15 +1945,15 @@ impl Ctx<'_> {
         .to_string())
     }
 
-    /// The stamp an update's `at` asks for its lines (see [`crate::backdate`]): None without one; refused when there
-    /// are no lines to stamp, when it is not a date or a date and time, or when it is after now.
-    async fn log_at(&mut self, a: &Value, has_lines: bool) -> Result<Option<String>, String> {
+    /// The stamp an update's `at` asks for its lines and a to-do's completion (see [`crate::backdate`]): None without
+    /// one; refused when there is nothing to stamp, when it is not a date or a date and time, or when it is after now.
+    async fn log_at(&mut self, a: &Value, stamps: bool) -> Result<Option<String>, String> {
         if !truthy(&a["at"]) {
             return Ok(None);
         }
-        if !has_lines {
+        if !stamps {
             return Err(problems_err(vec![
-                "at goes with log, decision or result".into(),
+                "at goes with log, decision, result or status done".into(),
             ]));
         }
         let now = self.stamp().await?;
@@ -2388,6 +2388,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     if !problems.is_empty() {
         return Err(problems_err(problems));
     }
+    crate::backdate::mark_done_at(&cur, &c, at.as_deref(), &mut row["data"]);
     // Only the roles given are replaced (save_entry leaves the others alone).
     let (links, roles) = note_links(blocked_by);
     let change = cx.save(&row, &links, &roles, reason).await?;
@@ -2582,8 +2583,9 @@ impl Ctx<'_> {
             (vec![], lines)
         };
         let project = self.project_for_lines(id, &lines).await?;
+        let done = cur["type"] == "todo" && c["status"] == "done";
         let at = self
-            .log_at(a, !(lines.is_empty() && own.is_empty()))
+            .log_at(a, done || !(lines.is_empty() && own.is_empty()))
             .await?;
         Ok((own, lines, project, at))
     }
