@@ -8,12 +8,14 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { continues, monthGrid, parseMonth, placeMonth, shiftMonth, type MonthEvents } from "../../core/calendar";
 import { addDays } from "../../core/feed";
+import { shownEvents } from "../../core/lane-filter";
 import { laneLook, useLanes } from "../../core/lanes";
 import { errorText } from "../../core/notes";
 import { api, plain, type LaneDef } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
 import { EventRow } from "../../ui/EventRow";
+import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
 import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme, type Theme } from "../../ui/theme";
@@ -43,8 +45,8 @@ export default function Calendar() {
     queryFn: () => api.range({ from: first, to: last, min_importance: 1, lanes: [] }),
     placeholderData: keepPreviousData,
   });
-  const hidden = new Set(lanes.filter((l) => l.hidden).map((l) => l.key));
-  const placed = placeMonth((q.data ?? []).filter((e) => !hidden.has(e.lane)), grid, ym, now);
+  const off = useLanesOff();
+  const placed = placeMonth(shownEvents(q.data ?? [], lanes, off), grid, ym, now);
   // The picked day: the address's, else today in today's month, else the month's first day with something on it.
   const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].length);
   const picked = p.d && DAY.test(p.d) && p.d >= first && p.d <= last ? p.d : now.startsWith(ym) ? now : busy ?? `${ym}-01`;
@@ -56,6 +58,7 @@ export default function Calendar() {
   return (
     <Screen title="Timeline">
       <TimelineViews at="calendar" />
+      <LanePicker lanes={lanes} seen={(q.data ?? []).map((e) => e.lane)} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Btn text="‹" label="Previous month" onPress={() => go(shiftMonth(ym, -1))} />
         <Btn text="›" label="Next month" onPress={() => go(shiftMonth(ym, 1))} />

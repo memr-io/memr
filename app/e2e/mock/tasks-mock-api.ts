@@ -63,7 +63,7 @@ const delay = <T,>(v: T) => Promise.resolve(v); // the latency now lives in gate
 
 const impl = {
   async lanes() { return delay(LANES.map((l, position) => ({ ...l, position }))); },
-  async manifest() { return delay({ lanes: ["life", "education", "career", "home", "travel"].map((lane) => ({ lane, count: 1 })), span: { from: ((window as any).__mockInit?.noBorn ? "2009-06-15" : "1987-08-21"), to: "2026-11-28" }, chapters: [], counts: { events: 6, needs_date: 0, needs_detail: 0, undated: 0, entities: 0 } }); },
+  async manifest() { return delay({ lanes: [...new Set([...EV.values()].map((e) => e.lane as string))].map((lane) => ({ lane, count: [...EV.values()].filter((e) => e.lane === lane).length })), span: { from: ((window as any).__mockInit?.noBorn ? "2009-06-15" : "1987-08-21"), to: "2026-11-28" }, chapters: [], counts: { events: 6, needs_date: 0, needs_detail: 0, undated: 0, entities: 0 } }); },
   async limits(): Promise<Limits> { return delay({ plan: "personal", state: "active", write_cap_month: 5000, writes_this_month: 177, writes_left: 4823, writes_reset: "2026-12-01", allowed_kinds: ["all"], kind_caps: {}, kind_counts: {}, embeddings: true }); },
   async namespaces() { return delay([{ id: "n1", name: "Acme", kind: "shared", scoped: false, plan: "personal", role: "owner", state: "active", active: true }]); },
   async namespaceAllowance() { return delay({ plan: "personal", cap: 1, owned: 1, canAdd: false }); },

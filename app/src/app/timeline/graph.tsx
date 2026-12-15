@@ -2,16 +2,18 @@
 // on screen (plus half a window either side) at the detail that zoom calls for, and refits to the whole life on "Fit".
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { addDays } from "../../core/feed";
 import { YEAR, clampWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
+import { lanesWithOff, shownEvents } from "../../core/lane-filter";
 import { useLanes } from "../../core/lanes";
 import { entryPath } from "../../core/markdown";
 import { errorText } from "../../core/notes";
 import { api, ext, plain } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Meta } from "../../ui/bits";
+import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { LifeGraph } from "../../ui/LifeGraph";
 import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme } from "../../ui/theme";
@@ -80,8 +82,9 @@ export default function Graph() {
     placeholderData: keepPreviousData,
   });
   const over = overlays && oLanes.data && anyShown ? { lanes: oLanes.data, events: oEvents.data ?? [] } : undefined;
-  const hidden = new Set(lanes.filter((l) => l.hidden).map((l) => l.key));
-  const events = (q.data ?? []).filter((e) => !hidden.has(e.lane));
+  const off = useLanesOff();
+  const events = shownEvents(q.data ?? [], lanes, off);
+  const graphLanes = useMemo(() => lanesWithOff(lanes, off), [lanes, off]);
   const min = Number(asked.split("|")[2]);
 
   return (
@@ -95,8 +98,9 @@ export default function Graph() {
         <Btn text={all ? "Auto detail" : "Show everything"} onPress={() => router.setParams({ all: all ? undefined : "1" })} />
         <Meta>{min <= 1 ? "Showing everything" : `Showing importance ${min} and up (zoom in for more)`}</Meta>
       </View>
+      <LanePicker lanes={lanes} seen={(q.data ?? []).map((e) => e.lane)} />
       {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      <LifeGraph events={events} lanes={lanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move} overlays={over}
+      <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move} overlays={over}
         onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
     </View>
   );
