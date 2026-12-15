@@ -1,7 +1,8 @@
 //! To-dos on the timeline ("tickets"). A to-do with a lane is drawn in that lane like an event: from the first day it had
 //! any activity until it was done, or as still going on while it is open. Its activity is every day something happened to
-//! it or to its own log (an edit, a status change, a log line), read from the change history, in UTC days. Done ones stay,
-//! as history; archived ones are left out.
+//! it (an edit, a status change; from the change history) and every day a line of its own log is stamped with (a line
+//! backdated with `update`'s `at` counts for its own day, see `backdate`), in UTC days. Done ones stay, as history;
+//! archived ones are left out.
 //!
 //! The rows have the shape of the app's event summaries, with `kind: "todo"`, the to-do's `todo_status`, its `activity`
 //! days and the id of its `log` note (if it has one), so every timeline view can draw them as they draw events.
@@ -17,17 +18,16 @@ const SQL: &str = "with t as (
     where namespace_id = $1 and kind = 'note' and type = 'todo' and deleted = false and coalesce(lane, '') <> ''
       and coalesce(data->>'status', 'open') <> 'archived'),
   logs as (
-    select l.id, l.parent_id from public.entry l join t on l.parent_id = t.id
+    select l.id, l.parent_id, l.body from public.entry l join t on l.parent_id = t.id
     where l.namespace_id = $1 and l.kind = 'note' and l.deleted = false and l.data->>'subkind' = 'log'),
   acts as (
-    select t.id as tid, (h.at at time zone 'utc')::date as day from t
+    select t.id as tid, to_char((h.at at time zone 'utc')::date, 'YYYY-MM-DD') as day from t
       join public.history h on h.namespace_id = $1 and h.row_id = t.id and h.tbl in ('event', 'entity')
     union
-    select logs.parent_id, (h.at at time zone 'utc')::date from logs
-      join public.history h on h.namespace_id = $1 and h.row_id = logs.id and h.tbl in ('event', 'entity'))
+    select logs.parent_id, (regexp_matches(logs.body, '^(\\d{4}-\\d{2}-\\d{2})', 'gn'))[1] from logs)
   select to_jsonb(x) from (
     select t.*, (select min(l.id) from logs l where l.parent_id = t.id) as log_id,
-      coalesce((select jsonb_agg(to_char(d.day, 'YYYY-MM-DD') order by d.day) from (select distinct day from acts where tid = t.id) d), '[]'::jsonb) as activity
+      coalesce((select jsonb_agg(d.day order by d.day) from (select distinct day from acts where tid = t.id) d), '[]'::jsonb) as activity
     from t order by t.id) x";
 
 /// The to-dos with a lane, as timeline rows (see the module docs); those with no activity at all are left out.
@@ -50,6 +50,7 @@ pub(crate) fn row(r: &Value) -> Option<Value> {
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
+        .filter(|d| crate::backdate::stamp_of(d).is_some())
         .collect();
     let (first, last) = (*days.first()?, *days.last()?);
     let status = r["data"]["status"].as_str().unwrap_or("open");

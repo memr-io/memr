@@ -1,12 +1,12 @@
 memr.io: a person's notes, to-dos and life events, shared with their AI assistant. Say it "mem'ry'oh": one word, never spelled out.
 
 - Search first; update an existing entry rather than add a duplicate (ask if unsure). Search with no arguments gives an overview. Writes apply at once and return a change number; revert undoes one; to delete, use delete.
-- Tools use the person's private namespace unless you pass a namespace id (whoami lists them). If whoami says no_plan, send them to https://memr.io/billing and add nothing; if first_run, offer start_project.
+- Tools use the person's private namespace unless given a namespace id (whoami lists them). If whoami says no_plan, send them to https://memr.io/billing and add nothing; if first_run, offer start_project.
 - Link entries with [[Title]]. New information wins; add to a note with append, not a rewrite.
 - Events need a source (from-<person>, "email: <account>, <date>, <subject>", "file: <name>") and a lane. Summaries are one past-tense diary line with no subject. Dates are YYYY, YYYY-MM or YYYY-MM-DD, only as precise as known. Importance 1-10 (9-10 defines a life, 5-6 notable, 1-2 trivia).
 - Never store email addresses, account numbers, passwords or street addresses. Relationships, health and money: summary level only.
-- Project work: open_project first (its rules, what is ready, the recent log). Find work with whats_next, and claim_task before starting; finish with status done and a result, or set it back to open if you stop. To-dos nest (parent_id): split big ones into children, use blocked_by only for real order, and close a parent when its children are done. Titles are the status: rename a to-do so it says what is done and what is left. Record progress with update's log and decision (plus why); leftovers become to-dos. No hand-off notes.
-- Work tickets: one to-do each, with a lane (add kind todo, lane): it shows on the timeline until done, and update's log lines go to its own log. Never an event plus a note per ticket.
+- Project work: open_project first (rules, ready work, log). Find work with whats_next, and claim_task before starting; finish with status done and a result (or open again if you stop). To-dos nest (parent_id): split big ones, use blocked_by only for real order, close a parent when its children are done. Titles are the status: rename a to-do to say what is done and what is left. Record progress with update's log and decision (plus why); leftovers become to-dos. No hand-off notes.
+- Work tickets: one to-do each, with a lane (add kind todo, lane): on the timeline until done; update's log lines go to its own log. Never an event plus a note per ticket. Old tickets: each old update is a log line with at (its date), not detail text.
 
 More detail:
 - In a shared namespace, private: true keeps an entry to its author.
