@@ -184,7 +184,9 @@ begin
       jsonb_build_object('summary', '', 'body', '', 'data', '{}'::jsonb, 'importance', 6, 'ongoing', false,
         'date_status', 'needs_date', 'confidence', 'confirmed', 'source', '', 'visibility', 'private', 'sensitive', false,
         'created_at', now(), 'updated_at', now())
-      || t.r || jsonb_build_object('namespace_id', $1, 'deleted', false, 'private_to', null, 'created_by', $2, 'updated_by', $2)) e
+      || t.r || jsonb_build_object('namespace_id', $1, 'deleted', false, 'private_to', null, 'created_by', $2, 'updated_by', $2)
+      -- entries are only readable inside their namespace: an old 'public' (it never meant anything) comes in as private
+      || case when t.r ->> 'visibility' = 'public' then '{"visibility": "private"}'::jsonb else '{}'::jsonb end) e
     where t.lvl = $3 and ($4::text is null or t.id = $4)
     order by t.ord$q$;
   -- The per-row history, [[mention]] and private-page triggers are held off while the rows go in (`memr.purging`); their

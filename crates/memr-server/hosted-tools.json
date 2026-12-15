@@ -482,8 +482,7 @@
        "enum": [
         "private",
         "family",
-        "shared",
-        "public"
+        "shared"
        ]
       },
       "sensitive": {
