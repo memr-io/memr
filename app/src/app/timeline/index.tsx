@@ -1,4 +1,4 @@
-// The timeline as a list: events by year (newest first, or oldest), with what is coming up on top. Auto detail leaves out the
+// The timeline as a list: events by year (newest first, or oldest), with what is coming up on top, faded and in the same order. Auto detail leaves out the
 // small things (importance under 3, like single flights); ?all=1 shows everything.
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -51,8 +51,15 @@ export default function Timeline() {
             <Btn text={oldestFirst ? "Oldest first ⇅" : "Newest first ⇅"} onPress={() => router.setParams({ order: oldestFirst ? undefined : "oldest" })} />
           </View>
           {!all ? <Meta>Smaller details (importance under 3), like individual flights, are hidden. <Text role="button" onPress={() => router.setParams({ all: "1" })} style={{ textDecorationLine: "underline" }}>Show everything</Text></Meta> : null}
+          {/* what is coming up runs the same way as the years below (newest first by default), and is drawn a little faded:
+              it has not happened yet */}
           {d.upcoming.length ? (
-            <View><Group title="Coming up" />{d.upcoming.map((e) => <Item key={e.id} e={e} tasks={d.counts[e.id] ?? 0} />)}</View>
+            <View>
+              <Group title="Coming up" />
+              <View role="list" aria-label="Coming up" style={{ opacity: 0.7 }}>
+                {(oldestFirst ? d.upcoming : [...d.upcoming].reverse()).map((e) => <Item key={e.id} e={e} tasks={d.counts[e.id] ?? 0} />)}
+              </View>
+            </View>
           ) : null}
           {byYear(list.slice(0, shown)).map((g) => (
             <View key={g.year}><Group title={g.year} />{g.events.map((e) => <Item key={e.id} e={e} />)}</View>

@@ -1,4 +1,4 @@
-use crate::{AuthError, Shared, State, mcp};
+use crate::{AuthError, Shared, State, diag, mcp};
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
@@ -70,6 +70,10 @@ pub fn build(db: Db, services: Services, web: crate::WebOptions) -> (Router, Mcp
         .route("/api/pictures/{*path}", get(picture_file))
         .layer(axum::extract::DefaultBodyLimit::max(10 << 20))
         .merge(crate::web::routes(web))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            diag::api_log,
+        ))
         .layer(axum::middleware::from_fn(crate::api::namespace_param))
         .with_state(state);
     (router, handle)
@@ -208,11 +212,22 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
     Json(answer).into_response()
 }
 
-/// One JSON-RPC message. Only a real tool call touches the database.
+/// One JSON-RPC message. Only a real tool call touches the database; each one is logged (see [`crate::diag`]).
 async fn answer(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &Value) -> Value {
     if let Some(v) = mcp::handle_static(req) {
         return v;
     }
+    let call = diag::Call::for_mcp(req, session);
+    let watch = diag::Watch {
+        call: call.clone(),
+        db: &s.db,
+    };
+    let out = diag::run(call.clone(), answer_db(s, who, session, req)).await;
+    call.finish(&diag::mcp_outcome(&out), watch.db);
+    out
+}
+
+async fn answer_db(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &Value) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let fail = |msg: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": msg}});
     let listing = req.get("method").and_then(Value::as_str) == Some("tools/list");
@@ -226,11 +241,15 @@ async fn answer(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &
         Err(e) => return fail(format!("the database is unavailable: {e}")),
     };
     pg.set_claims(who.claims.clone());
-    let p = match s.svc.tenancy.resolve(&mut pg, who, None).await {
-        Ok(p) => p,
+    let resolved = diag::timed("resolve", async {
+        let p = s.svc.tenancy.resolve(&mut pg, who, None).await?;
+        Ok::<_, String>((p, s.svc.entitlements.entitlement(&p).await))
+    })
+    .await;
+    let (p, ent) = match resolved {
+        Ok(r) => r,
         Err(e) => return fail(e),
     };
-    let ent = s.svc.entitlements.entitlement(&p).await;
     let mut cx = mcp::Ctx {
         pg: &mut pg,
         user: p.user,
@@ -246,7 +265,7 @@ async fn answer(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &
         }),
         session: session.map(str::to_string),
     };
-    mcp::handle(&mut cx, req).await
+    diag::timed("handle", mcp::handle(&mut cx, req)).await
 }
 
 #[cfg(test)]

@@ -46,3 +46,38 @@ test("recent changes says when there are none", async () => {
   assert.ok(await page.getByText(/any change can be undone/).isVisible());
   await page.close();
 });
+
+test("coming up is faded and runs newest first, as the years below do", async () => {
+  const page = await h.open("/timeline", { mock: { events: [{ id: "ev:conference", lane: "career", title: "Conference in Oslo", start: "2027-06-02" }] } });
+  const soon = page.getByRole("list", { name: "Coming up" });
+  await soon.waitFor({ timeout: 15_000 });
+  assert.deepEqual(await soon.getByRole("link").allInnerTexts(), ["Conference in Oslo", "Trip to Lisbon"]);
+  const opacity = await soon.evaluate((el) => Number(getComputedStyle(el).opacity));
+  assert.ok(opacity > 0.5 && opacity < 1, `faded, not hidden: ${opacity}`);
+  await page.getByRole("button", { name: /Newest first/ }).click();
+  await page.waitForURL(/order=oldest/);
+  await page.getByRole("button", { name: /Oldest first/ }).waitFor();
+  assert.deepEqual(await soon.getByRole("link").allInnerTexts(), ["Trip to Lisbon", "Conference in Oslo"]);
+  await page.close();
+});
+
+test("an event opened from the timeline has a Back to it, scrolled where it was", async () => {
+  // enough events that the list scrolls
+  const events = Array.from({ length: 60 }, (_, i) => ({ id: `ev:filler-${i}`, lane: "life", title: `Filler ${i}`, start: `20${String(10 + (i % 15)).padStart(2, "0")}-0${1 + (i % 9)}-1${i % 10}` }));
+  const page = await h.open("/timeline", { mock: { events } });
+  const target = page.getByRole("link", { name: "Moved to Raleigh" });
+  await target.waitFor({ timeout: 15_000 });
+  await target.scrollIntoViewIfNeeded();
+  const scroller = () => page.evaluate(() => Math.max(...[...document.querySelectorAll("*")].filter((el) => el.scrollHeight > el.clientHeight + 10 && getComputedStyle(el).overflowY !== "visible").map((el) => el.scrollTop)));
+  const before = await scroller();
+  assert.ok(before > 100, `the list is scrolled (${before})`);
+  await target.click();
+  await page.getByRole("heading", { name: "Moved to Raleigh", level: 2 }).waitFor();
+  await page.getByRole("button", { name: /Back/ }).click();
+  await page.getByRole("heading", { name: "Timeline", level: 2 }).waitFor();
+  await target.waitFor();
+  assert.ok(await target.isVisible(), "back where it was: the event is still in view");
+  assert.ok(Math.abs((await scroller()) - before) < 40, `scroll kept: ${before} then ${await scroller()}`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

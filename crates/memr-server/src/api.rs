@@ -777,7 +777,7 @@ pub struct FindQ {
 async fn find(St(s): St<State>, h: HeaderMap, Query(q): Query<FindQ>) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
     let limit = q.limit.unwrap_or(10).clamp(1, 100);
-    let qv = crate::embedding::query_vector(s.svc.embedder.as_deref(), &q.q);
+    let qv = crate::embedding::query_vector_for_call(s.svc.embedder.as_deref(), &q.q).await;
     let got = rows(&mut pg, u, "select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, null, null, null, null, null, null, $3::int, $4::text) r", &[&ns, &q.q, &limit, &qv]).await?;
     Ok(Json(json!(got.iter().map(|h| json!({
         "id": h["id"], "kind": h["kind"], "title": h["title"], "summary": or(&h["summary"], json!("")), "lane": h["lane"],

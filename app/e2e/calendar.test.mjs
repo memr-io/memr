@@ -66,3 +66,25 @@ test("on a phone a day shows dots, and tapping it lists its events; Add event st
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("today shows events still going on, with a dashed lane line", async () => {
+  const page0 = await h.open("/timeline/calendar");
+  const today = await page0.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  await page0.close();
+  const shift = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const page = await h.open("/timeline/calendar", { mock: { events: [
+    { id: "ev:sabbatical", lane: "career", title: "Sabbatical", start: shift(today, -200), end: shift(today, 200) },
+    { id: "ev:renovation", lane: "home", title: "Kitchen renovation", start: shift(today, -3), ongoing: true },
+  ] } });
+  const cell = page.locator('[aria-current="date"]');
+  await cell.waitFor({ timeout: 15_000 });
+  await page.getByRole("list", { name: /^Events on / }).getByRole("link", { name: "Sabbatical" }).waitFor();
+  const label = await cell.getAttribute("aria-label");
+  assert.match(label, /Sabbatical/);
+  assert.match(label, /Kitchen renovation/);
+  const line = cell.getByText(/Sabbatical \(ongoing\)/);
+  assert.ok(await line.isVisible(), "the title says it is ongoing");
+  assert.equal(await line.evaluate((el) => getComputedStyle(el).borderLeftStyle), "dashed");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

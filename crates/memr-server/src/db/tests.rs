@@ -145,3 +145,24 @@ async fn no_named_prepared_statement_is_left_on_the_connection() {
         .unwrap();
     assert_eq!(n[0], 0, "statements are unnamed: nothing is prepared");
 }
+
+#[tokio::test]
+async fn stats_count_what_is_lent_and_waiting() {
+    let db = Db::with_connector(2, || async { Err(PgError::Internal("refused".into())) });
+    assert!(
+        db.lock().await.is_err(),
+        "a connection that cannot open is an error"
+    );
+    let s = db.stats();
+    assert_eq!(
+        (s.size, s.in_use, s.idle, s.waiting),
+        (2, 0, 0, 0),
+        "a failed open gives its turn back"
+    );
+    // a caller that gives up while it waits is no longer counted
+    let busy = db.permits.acquire_many(2).await.unwrap();
+    assert!(timeout(Duration::from_millis(50), db.lock()).await.is_err());
+    assert_eq!(db.stats().waiting, 0);
+    assert_eq!(db.stats().in_use, 2);
+    drop(busy);
+}

@@ -133,6 +133,10 @@ const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number])
 });
 // Events can be added, edited and removed, so the new app's editors can be tested end to end.
 const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detail: "", source: "", meta: {}, links: [] }]));
+// More events a test seeds (window.__mockInit.events: rows with id, lane, title, start and any other fields to override).
+for (const x of ((window as any).__mockInit?.events ?? []) as Record<string, any>[]) {
+  EV.set(x.id, { ...eventRow([x.id, x.lane ?? "life", x.title, x.start, x.importance ?? 5] as never), detail: "", source: "", meta: {}, links: [], ...x });
+}
 const suggestAsked: string[] = []; // what the field asked for, read by the tests through window.__suggestAsked
 (globalThis as { __suggestAsked?: string[] }).__suggestAsked = suggestAsked;
 const filled: [string, string][] = []; // entries filled in by a suggestion's action, read through window.__filled
@@ -141,7 +145,8 @@ let entryExtraNow = { lines: ["Extra entry line"], credit: [{ text: "Entry credi
 const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
-    return [...EV.values()].filter((e) => e.start && e.start >= q.from && e.start <= q.to && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
+    // as memrd answers: every event that overlaps the range (one still going on counts until today and beyond)
+    return [...EV.values()].filter((e) => e.start && e.start <= q.to && (e.ongoing || (e.end ?? e.start) >= q.from) && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
       .sort((a, b) => a.start.localeCompare(b.start)).map(({ detail: _d, source: _s, meta: _m, links: _l, ...row }) => row);
   },
   async event(id: string) {

@@ -28,6 +28,23 @@ pub fn query_vector(e: Option<&dyn Embeds>, q: &str) -> Option<String> {
     e?.embed(q).ok()
 }
 
+/// [`query_vector`] for async code: the embedding is CPU work (or, for some deployments, a blocking network call), so on a
+/// multi-threaded runtime it runs with the thread marked as blocking, and other requests keep being served meanwhile. Its
+/// time counts as the current call's `embed` phase (see [`crate::diag`]).
+pub(crate) async fn query_vector_for_call(e: Option<&dyn Embeds>, q: &str) -> Option<String> {
+    let e = e?;
+    let started = std::time::Instant::now();
+    let multi = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    let v = if multi {
+        tokio::task::block_in_place(|| query_vector(Some(e), q))
+    } else {
+        query_vector(Some(e), q)
+    };
+    crate::diag::phase("embed", started.elapsed());
+    v
+}
+
 struct Job {
     msg_id: i64,
     ns: uuid::Uuid,
@@ -131,7 +148,14 @@ async fn claim_jobs(db: &Db) -> Result<Vec<Job>, String> {
 async fn embed_and_store(db: &Db, embedder: &Arc<dyn Embeds>, j: Job) -> Result<(), String> {
     let e = embedder.clone();
     let text = j.content.clone();
-    let vec = match tokio::task::spawn_blocking(move || e.embed(&text)).await {
+    let started = std::time::Instant::now();
+    let embedded = tokio::task::spawn_blocking(move || e.embed(&text)).await;
+    let took = started.elapsed();
+    if took >= crate::diag::slow_after() {
+        // the model shares the machine's processors with search: a slow one here explains a slow search at the same time
+        eprintln!("embeddings: one entry took {}ms SLOW", took.as_millis());
+    }
+    let vec = match embedded {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => return Err(format!("{}: {e}", j.entry)),
         Err(e) => return Err(format!("{}: {e}", j.entry)),

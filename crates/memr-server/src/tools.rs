@@ -1061,7 +1061,7 @@ async fn list_flagged(
 /// Keyword search, with meaning too when a model is ready (as hosted).
 async fn search_text(cx: &mut Ctx<'_>, a: &Value, q: &str, limit: i64) -> R {
     // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
-    let qv = crate::embedding::query_vector(cx.embedder, q);
+    let qv = crate::embedding::query_vector_for_call(cx.embedder, q).await;
     let hits = search_hits(cx, &[cx.ns], a, q, limit, qv).await?;
     if hits.is_empty() {
         return Ok(match matches_elsewhere(cx, a, q).await {

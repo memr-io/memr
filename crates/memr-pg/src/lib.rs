@@ -22,6 +22,8 @@ pub use args::{Arg, Typed};
 mod schema;
 pub use schema::bundled_migrations;
 
+pub mod trace;
+
 #[derive(Debug, thiserror::Error)]
 pub enum PgError {
     /// The database refused (a hosted function raised, a limit or row-level security said no). The message is the
@@ -46,14 +48,19 @@ impl From<tokio_postgres::Error> for PgError {
             }
             Some(db) => {
                 eprintln!(
-                    "memrd: database error {}: {}",
+                    "memrd: database error{} code={}: {}",
+                    trace::tag(),
                     db.code().code(),
                     db.message()
                 );
                 PgError::Internal(db.message().to_string())
             }
             None => {
-                eprintln!("memrd: database error: {e}");
+                eprintln!(
+                    "memrd: database error{}: {}",
+                    trace::tag(),
+                    trace::chain(&e)
+                );
                 PgError::Internal(e.to_string())
             }
         }
