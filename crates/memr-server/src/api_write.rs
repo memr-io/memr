@@ -709,6 +709,7 @@ async fn set_picture(
         writes: true,
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
+        extras: s.svc.extras.as_deref(),
         resolver: None,
         session: None,
     };
@@ -728,6 +729,7 @@ async fn remove_picture(St(s): St<State>, h: HeaderMap, Path(id): Path<String>) 
         writes: true,
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
+        extras: s.svc.extras.as_deref(),
         resolver: None,
         session: None,
     };

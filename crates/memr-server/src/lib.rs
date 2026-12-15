@@ -15,6 +15,7 @@ pub mod bundle;
 mod connection;
 mod db;
 pub mod embedding;
+pub mod extras;
 pub mod install;
 pub mod mcp;
 pub mod pictures;
@@ -150,6 +151,8 @@ pub struct Services {
     /// Turns text into a search vector (and, for the worker, an entry's vector). None, or an answer of `Err`, means search
     /// is keyword-only.
     pub embedder: Option<Arc<dyn embedding::Embeds>>,
+    /// Extra lines for an event's card and the `get` tool (see [`extras`]); none adds nothing.
+    pub extras: Option<Box<dyn extras::Extras>>,
 }
 
 /// `/api/config` for a self-hosted install: one person, no billing, no namespace switcher, no admin area. (Replaces the

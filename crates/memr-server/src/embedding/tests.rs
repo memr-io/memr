@@ -75,6 +75,7 @@ async fn worker_embeds_and_search_finds_by_meaning() {
         writes: true,
         pictures: None,
         embedder: Some(&Fake),
+        extras: None,
         resolver: None,
         session: None,
     };

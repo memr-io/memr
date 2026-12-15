@@ -39,6 +39,7 @@ fn app(connection: Option<std::sync::Arc<dyn memr_server::Connection>>) -> axum:
             capabilities: memr_server::selfhost_capabilities(),
             pictures: None,
             embedder: None,
+            extras: None,
         },
         memr_server::WebOptions {
             connection,

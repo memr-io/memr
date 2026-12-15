@@ -57,6 +57,7 @@ fn handle() -> McpHandle {
         capabilities: serde_json::json!({}),
         pictures: None,
         embedder: None,
+        extras: None,
     };
     memr_server::build(
         memr_server::Db::new("postgres://nobody@127.0.0.1:1/none"),

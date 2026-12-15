@@ -238,6 +238,7 @@ async fn answer(s: &Shared, who: &crate::Identity, session: Option<&str>, req: &
         writes: ent.writes,
         pictures: s.svc.pictures.as_deref(),
         embedder: s.svc.embedder.as_deref(),
+        extras: s.svc.extras.as_deref(),
         resolver: Some(mcp::Resolver {
             tenancy: s.svc.tenancy.as_ref(),
             entitlements: s.svc.entitlements.as_ref(),

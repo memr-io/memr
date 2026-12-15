@@ -66,6 +66,11 @@ test("an event shows its lane, dates and tasks", async () => {
   assert.ok(await page.getByText(/Homes?$/).isVisible(), "the lane's label");
   assert.ok(await page.getByText("2014-03-01").isVisible());
   assert.ok(await page.getByText("No tasks yet.").isVisible());
+  // the extra lines a deployment adds, with the reader's locale and a credit that links out
+  await page.getByText(/^Extra line \(.+\)$/).waitFor({ timeout: 15_000 });
+  assert.match(await page.getByText(/^Extra line/).innerText(), /\(en-US\)/);
+  const credit = page.getByRole("link", { name: "Credit here" });
+  assert.equal(await credit.getAttribute("href"), "https://example.org/");
   await page.getByLabel("Task", { exact: true }).fill("Find the lease");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Task added" }).waitFor();
@@ -79,5 +84,14 @@ test("an entry or event that does not exist says so", async () => {
   await page.close();
   page = await h.open("/event/ev%3Agone");
   await page.getByText("This event no longer exists.").waitFor({ timeout: 15_000 });
+  await page.close();
+});
+
+test("an event with no extra lines shows no extra slot", async () => {
+  const page = await h.open("/event/ev%3Aschool");
+  await page.getByRole("heading", { level: 2 }).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByLabel("More about this event").count(), 0);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });

@@ -143,6 +143,11 @@ const mockExtra = {
     const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
     return delay({ ...e, links: e.links.map((l: any) => ({ ...l, name: byId(l.entity_id)?.name ?? l.entity_id })), children: [], tasks: [], mentions: {}, backlinks: [] });
   },
+  // Extra lines for one event only (with a credit link), so a test sees the slot filled and every other card without it.
+  async eventExtra(id: string, locale?: string) {
+    if (!EV.has(id)) throw new ApiError(404, [`Not found: ${id}`]);
+    return delay(id === "ev:move" ? { lines: [`Extra line (${locale ?? "no locale"})`], credit: [{ text: "Credit here", url: "https://example.org/" }] } : { lines: [], credit: [] });
+  },
   async addEvent(e: Record<string, any>) {
     if (!e.title) throw new ApiError(400, ["title is required"]);
     const id = evSlug(e.title);
