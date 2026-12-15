@@ -2038,10 +2038,11 @@ async fn an_entrys_extra_actions_are_carried_out_by_the_deployment() {
 }
 
 /// A text field may ask the deployment for suggestions as the person types: a post (the typed text stays out of URLs)
-/// that answers at most a few, for a field the deployment knows. An install that adds none answers none.
+/// that answers at most a few, for a field the deployment knows, with their credit. A suggestion may be one of the
+/// person's entries, or carry an action for the entry added from it. An install that adds none answers none.
 #[tokio::test]
 async fn a_field_asks_the_deployment_for_suggestions() {
-    use memr_server::extras::{Extras, Suggestion};
+    use memr_server::extras::{Credit, Extras, Suggestion};
     struct Names;
     #[async_trait]
     impl Extras for Names {
@@ -2059,8 +2060,16 @@ async fn a_field_asks_the_deployment_for_suggestions() {
                 .map(|i| Suggestion {
                     label: format!("{typed} {i} ({})", locale.unwrap_or("-")),
                     value: format!("{typed}-{i}"),
+                    entry: (i == 1).then(|| "place:home".to_string()),
+                    act: (i == 2).then(|| "find".to_string()),
                 })
                 .collect()
+        }
+        fn suggest_credit(&self, field: &str) -> Vec<Credit> {
+            vec![Credit {
+                text: format!("Credit for {field}"),
+                url: None,
+            }]
         }
     }
     let Ok(app_url) = std::env::var("MEMR_TEST_PG_APP") else {
@@ -2078,7 +2087,7 @@ async fn a_field_asks_the_deployment_for_suggestions() {
     let plain = router(Db::new(app_url.clone()), services(None));
     let names = router(Db::new(app_url), services(Some(Box::new(Names))));
     let ask = |field: &str, value: &str| json!({"field": field, "value": value, "locale": "en-GB"});
-    let none = (StatusCode::OK, json!({"suggestions": []}));
+    let none = (StatusCode::OK, json!({"suggestions": [], "credit": []}));
 
     assert_eq!(
         send(
@@ -2104,7 +2113,16 @@ async fn a_field_asks_the_deployment_for_suggestions() {
         memr_server::extras::MAX_SUGGESTIONS,
         "a few at most"
     );
-    assert_eq!(got[0], json!({"label": "Por 1 (en-GB)", "value": "Por-1"}));
+    assert_eq!(
+        got[0],
+        json!({"label": "Por 1 (en-GB)", "value": "Por-1", "entry": "place:home"})
+    );
+    assert_eq!(
+        got[1],
+        json!({"label": "Por 2 (en-GB)", "value": "Por-2", "act": "find"})
+    );
+    assert_eq!(got[2], json!({"label": "Por 3 (en-GB)", "value": "Por-3"}));
+    assert_eq!(x["credit"], json!([{"text": "Credit for names"}]));
     assert_eq!(
         send(
             &names,
@@ -2113,7 +2131,8 @@ async fn a_field_asks_the_deployment_for_suggestions() {
             Some(ask("other", "Por"))
         )
         .await,
-        none
+        none,
+        "no suggestions, no credit"
     );
     assert_eq!(
         send(

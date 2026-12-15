@@ -8,15 +8,17 @@ import { errorText } from "../core/notes";
 import { useFormOpen } from "../core/live";
 import { privateAllowed, useEntities, useLaneChoices } from "../core/editing";
 import {
-  ApiError, CONFIDENCE, caps, preparePicture, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, spanRowsOf, suggest,
-  type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
+  ApiError, CONFIDENCE, caps, preparePicture, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, offerLink, spanRowsOf, suggest,
+  withOffers, type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
 } from "../core/shared";
-import { Btn, Meta } from "./bits";
+import { Btn, Credits, Meta } from "./bits";
 import { confirm } from "./confirm";
 import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
 import { MdEditor } from "./MdEditor";
 import { useFilePicker } from "./Picture";
 import { useSay } from "./status";
+import { useFieldSuggestions } from "./SuggestField";
+import { readerLocale } from "./extra";
 import { radius, size, useTheme } from "./theme";
 
 export function EventEditor({ event, defaults = {} }: { event: EventDetail | null; defaults?: Partial<EventInput> }) {
@@ -57,9 +59,17 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
     try {
       // A picture chosen for a new event is checked and shrunk first, so a bad file stops the save before anything is added.
       const picture = !event && picked ? await preparePicture(picked) : null;
-      // New people, places and orgs first, so the links can point at them.
+      // New people, places and orgs first, so the links can point at them. One the deployment offered is filled in by its
+      // action right after it is added; if that fails, the entry is still there to fix on its own page.
       const made: DraftLink[] = [];
-      for (const l of links) made.push(l.entity_id ? l : { ...l, entity_id: (await api.addEntity({ kind: l.role, name: l.name })).id });
+      const unfilled: string[] = [];
+      for (const l of links) {
+        if (l.entity_id) { made.push(l); continue; }
+        const { act, ...rest } = l;
+        const added = (await api.addEntity({ kind: l.role, name: l.name })).id;
+        made.push({ ...rest, entity_id: added });
+        if (act) await api.entryExtraAct(added, act.action, act.value, readerLocale()).catch(() => unfilled.push(l.name));
+      }
       setLinks(made);
       const finalLinks = made.map((l) => ({ entity_id: l.entity_id!, role: l.role as "place" | "person" | "org" }));
       let id: string;
@@ -68,12 +78,12 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
         if (!Object.keys(changes).length) { say("No changes"); return back(event.id); }
         await api.editEvent(event.id, changes);
         id = event.id;
-        say("Saved");
+        say(unfilled.length ? `Saved, but ${unfilled.join(", ")} could not be filled in: see its page` : "Saved");
       } else {
         const { source, ...rest } = draft;
         id = (await api.addEvent({ ...rest, ...(source ? { source } : {}), links: finalLinks,
           ...(defaults.parent_id ? { parent_id: defaults.parent_id } : {}) } as Partial<EventInput>)).id;
-        let note = "Added";
+        let note = unfilled.length ? `Added, but ${unfilled.join(", ")} could not be filled in: see its page` : "Added";
         if (picture) {
           try { await api.setPicture(id, picture); }
           catch (err) { note = `Added, but the picture was not saved: ${err instanceof ApiError ? err.problems.join("; ") : errorText(err)}`; }
@@ -156,15 +166,20 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   );
 }
 
-/** Linked people, places and orgs, and a search box to add more: pick a match, or "Create new" adds one that isn't there yet. */
+/** Linked people, places and orgs, and a search box to add more: pick a match, or "Create new" adds one that isn't there yet.
+ * The deployment may suggest more for the kind of new entry (the field named after it: "place", "person", "org"), after
+ * the person's own matches: one of their entries, or something to add, filled in by the deployment once it is added. */
 function LinkPicker({ links, setLinks, all, loadError }: { links: DraftLink[]; setLinks: (f: (l: DraftLink[]) => DraftLink[]) => void; all: import("../core/shared").EntitySummary[]; loadError: string | null }) {
   const t = useTheme();
   const [kind, setKind] = useState("place");
   const [typed, setTyped] = useState("");
   const [active, setActive] = useState(0);
-  const shown = suggest(all, typed, links);
+  const got = useFieldSuggestions(kind, typed, readerLocale());
+  const shown = withOffers(suggest(all, typed, links), got.suggestions, all, links, kind);
+  const offered = shown.some((x) => "offer" in x);
   const push = (l: DraftLink) => { setLinks((ls) => (hasLink(ls, l) ? ls : [...ls, l])); setTyped(""); setActive(0); };
-  const choose = (x: Suggestion) => push("ent" in x ? { entity_id: x.ent.id, role: x.ent.kind, name: x.ent.name } : { entity_id: null, role: kind, name: x.create });
+  const choose = (x: Suggestion) => push("ent" in x ? { entity_id: x.ent.id, role: x.ent.kind, name: x.ent.name }
+    : "offer" in x ? offerLink(x.offer, kind) : { entity_id: null, role: kind, name: x.create });
   const add = () => { if (typed.trim()) push(linkFor(all, typed.trim(), kind)); };
   const key = (e: { nativeEvent: { key: string }; preventDefault?: () => void }) => {
     const k = e.nativeEvent.key;
@@ -195,15 +210,18 @@ function LinkPicker({ links, setLinks, all, loadError }: { links: DraftLink[]; s
       {shown.length ? (
         <View role="menu" aria-label="Matches" style={{ borderWidth: 1, borderColor: t.grid, borderRadius: radius }}>
           {shown.map((x, i) => (
-            <Pressable key={"ent" in x ? x.ent.id : "create"} role="menuitem" aria-selected={i === active} onPress={() => choose(x)}
+            <Pressable key={"ent" in x ? x.ent.id : "offer" in x ? `offer:${x.offer.label}` : "create"} role="menuitem" aria-selected={i === active} onPress={() => choose(x)}
               style={{ paddingHorizontal: 10, paddingVertical: 6, backgroundColor: i === active ? t.surface : "transparent" }}>
               {"ent" in x
                 ? <Text style={{ color: t.ink }}><Text style={{ color: t.muted, fontSize: size.small }}>{x.ent.kind}  </Text>{x.ent.name}{x.ent.subkind ? <Text style={{ color: t.muted, fontSize: size.small }}>  {x.ent.subkind}</Text> : null}</Text>
-                : <Text style={{ color: t.accent }}>Create new {kind} “{x.create}”</Text>}
+                : "offer" in x
+                  ? <Text style={{ color: t.ink }}><Text style={{ color: t.muted, fontSize: size.small }}>{kind}  </Text>{x.offer.label}<Text style={{ color: t.accent, fontSize: size.small }}>  add</Text></Text>
+                  : <Text style={{ color: t.accent }}>Create new {kind} “{x.create}”</Text>}
             </Pressable>
           ))}
         </View>
       ) : null}
+      {offered ? <Credits credit={got.credit ?? []} /> : null}
       {loadError ? <Meta>Couldn't load people and places: {loadError}</Meta> : <Meta>Pick from the list so it links to the right one. "Create new" adds one that isn't there yet.</Meta>}
     </View>
   );

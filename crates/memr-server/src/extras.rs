@@ -44,10 +44,20 @@ pub struct Action {
 }
 
 /// Something a field could mean, offered as the person types: `label` is shown, `value` is what picking it sends.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+///
+/// In a field that links an entry (the event editor's people, places and orgs), a suggestion may also be one of the
+/// person's own entries (`entry`: picking it links that one), or something to add (`act`: picking it adds a new entry
+/// named `label` and then carries out that entry action on it with `value`, so the new entry starts out filled in).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Suggestion {
     pub label: String,
     pub value: String,
+    /// The id of the person's own entry this suggestion is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// An [`Action::id`] to carry out, with `value`, on the entry added from this suggestion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<String>,
 }
 
 /// The most suggestions a field shows.
@@ -125,22 +135,33 @@ pub trait Extras: Send + Sync {
     ) -> Vec<Suggestion> {
         Vec::new()
     }
+
+    /// The credit the suggestions for `field` need, shown under them whenever there are some.
+    fn suggest_credit(&self, _field: &str) -> Vec<Credit> {
+        Vec::new()
+    }
 }
 
-/// Suggestions for `field` from `extras`, at most [`MAX_SUGGESTIONS`] (none when the deployment has no [`Extras`]).
+/// Suggestions for `field` from `extras`, at most [`MAX_SUGGESTIONS`], and the credit they need (both empty when the
+/// deployment has no [`Extras`] or no suggestions).
 pub async fn suggest(
     extras: Option<&dyn Extras>,
     who: &Principal,
     field: &str,
     typed: &str,
     locale: Option<&str>,
-) -> Vec<Suggestion> {
+) -> (Vec<Suggestion>, Vec<Credit>) {
     let Some(x) = extras else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut s = x.suggest(who, field, typed, locale).await;
     s.truncate(MAX_SUGGESTIONS);
-    s
+    let credit = if s.is_empty() {
+        Vec::new()
+    } else {
+        x.suggest_credit(field)
+    };
+    (s, credit)
 }
 
 /// The extra lines for an event from `extras`, if any (none when the deployment has no [`Extras`] or adds nothing).

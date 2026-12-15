@@ -1,6 +1,6 @@
 // The editors' DOM-free half: choices, the link picker's ranking, checks before saving, and what changed.
 // Shared by the event and entry editors here and by the new app.
-import type { EntityDetail, EntitySummary, EventDetail, EventInput } from "./api.js";
+import type { EntityDetail, EntitySummary, EventDetail, EventInput, FieldSuggestion } from "./api.js";
 
 export const IMPORTANCE: [number, string][] = [
   [10, "10 · defines a life"], [9, "9 · life chapter"], [8, "8 · major milestone"], [7, "7 · milestone"],
@@ -17,9 +17,11 @@ export const SUBKIND_HINT: Record<string, string> = {
   org: "e.g. job, school, band",
 };
 
-export interface DraftLink { entity_id: string | null; role: string; name: string }
+/** A link in the editor; a new entry (no id yet) may carry an entry action to carry out once it is added. */
+export interface DraftLink { entity_id: string | null; role: string; name: string; act?: { action: string; value: string } }
 export interface SpanRow { start: string; end: string }
-export type Suggestion = { ent: EntitySummary } | { create: string };
+/** One line in the link picker: one of the person's entries, something the deployment offers to add, or a new entry. */
+export type Suggestion = { ent: EntitySummary } | { offer: FieldSuggestion } | { create: string };
 
 /** How well a name matches what was typed: exact, prefix, word prefix, substring, letters in order; -1 for none. */
 export function matchScore(name: string, q: string): number {
@@ -42,6 +44,33 @@ export function suggest(all: EntitySummary[], typed: string, links: DraftLink[])
     .sort((a, b) => a.s - b.s || a.ent.name.localeCompare(b.ent.name)).slice(0, 8);
   return [...hits.map((h): Suggestion => ({ ent: h.ent })), { create: typed.trim() }];
 }
+
+/** The link picker's lines with what the deployment suggests for a new `kind` added (`got`), after the person's own
+ * matches and before "Create new": a suggestion that is one of their entries (by id, or a `kind` entry of the same
+ * name) links that entry and is left out when it is already listed or linked; the rest offer to add a new entry. */
+export function withOffers(shown: Suggestion[], got: FieldSuggestion[], all: EntitySummary[], links: DraftLink[], kind: string): Suggestion[] {
+  const listed = new Set(shown.flatMap((x) => ("ent" in x ? [x.ent.id] : [])));
+  for (const l of links) if (l.entity_id) listed.add(l.entity_id);
+  const named = new Set(links.filter((l) => !l.entity_id && l.role === kind).map((l) => l.name.toLowerCase()));
+  const extra: Suggestion[] = [];
+  const offers: Suggestion[] = [];
+  for (const s of got) {
+    const ent = s.entry ? all.find((x) => x.id === s.entry) ?? { id: s.entry, kind, name: s.label, subkind: null, sensitive: false }
+      : all.find((x) => x.kind === kind && x.name.toLowerCase() === s.label.toLowerCase());
+    if (ent) {
+      if (!listed.has(ent.id)) { listed.add(ent.id); extra.push({ ent }); }
+    } else if (!named.has(s.label.toLowerCase())) {
+      named.add(s.label.toLowerCase());
+      offers.push({ offer: s });
+    }
+  }
+  const create = shown.filter((x) => "create" in x);
+  return [...shown.filter((x) => !("create" in x)), ...extra, ...offers, ...create];
+}
+
+/** The link for a picked offer: a new `kind` entry named as offered, with the action to carry out once it is added. */
+export const offerLink = (s: FieldSuggestion, kind: string): DraftLink =>
+  ({ entity_id: null, role: kind, name: s.label, ...(s.act ? { act: { action: s.act, value: s.value } } : {}) });
 
 /** The Add button: an exact name match links to it (the chosen kind breaks ties); otherwise a new one. */
 export function linkFor(all: EntitySummary[], name: string, kind: string): DraftLink {

@@ -3,10 +3,10 @@
 // none, so nothing here shows on a self-hosted install.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Linking, Platform, Text, TextInput, View } from "react-native";
+import { Text, TextInput, View } from "react-native";
 import { errorText } from "../core/notes";
 import { api, type EntryExtra, type EventExtra, type ExtraAction } from "../core/shared";
-import { Btn, Meta } from "./bits";
+import { Btn, Credits } from "./bits";
 import { SuggestField } from "./SuggestField";
 import { radius, useTheme } from "./theme";
 
@@ -14,23 +14,6 @@ import { radius, useTheme } from "./theme";
 export function readerLocale(): string | undefined {
   const nav = (globalThis as { navigator?: { language?: string } }).navigator?.language;
   return nav || Intl.DateTimeFormat().resolvedOptions().locale || undefined;
-}
-
-/** The credit line under extra lines, each credit linked when it has a URL. */
-export function Credits({ credit }: { credit: EventExtra["credit"] }) {
-  if (!credit.length) return null;
-  return (
-    <Meta>
-      {credit.map((c, i) => {
-        const sep = i ? " · " : "";
-        if (!c.url) return <Text key={i}>{sep}{c.text}</Text>;
-        const url = c.url;
-        // react-native-web draws href/hrefAttrs as a real <a target="_blank" rel="noopener">; a phone opens the URL itself.
-        const web = Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {};
-        return <Text key={i}>{sep}<Text role="link" {...(web as object)} onPress={Platform.OS === "web" ? undefined : () => void Linking.openURL(url)} style={{ textDecorationLine: "underline" }}>{c.text}</Text></Text>;
-      })}
-    </Meta>
-  );
 }
 
 /** Extra lines the service adds to an event, if any, with their credit. Asked apart from the event, and quietly: a card
