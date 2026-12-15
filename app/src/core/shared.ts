@@ -2,7 +2,7 @@
 // memr.io's hosted client builds on too.
 export * from "../lib/api.js";
 export { createApi } from "../lib/api.js";
-export { configureHost, host, caps, ext, type Host, type Capabilities, type Extensions, type NamespaceSwitch } from "../lib/host.js";
+export { configureHost, host, caps, ext, type Host, type Capabilities, type Extensions, type NamespaceSwitch, type Overlays, type OverlayLane, type OverlayEvent } from "../lib/host.js";
 export { DEFAULT_LANES, type LaneDef } from "../lib/lanes.js";
 export * from "../lib/notes-data.js";
 export { PAGE_KINDS, isPageKind, type TodoView, type Place } from "../lib/nav.js";
