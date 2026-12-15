@@ -29,10 +29,11 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
     return typeof HTMLElement !== "undefined" && n instanceof HTMLElement ? n : null;
   }, []);
   // "handled": with the keyboard up, a tap on a button acts at once instead of only closing the keyboard
-  // and scrolling puts the keyboard away, as phone apps do
+  // and scrolling puts the keyboard away, as phone apps do (on a phone only: react-native-web blurs the focused field on any
+  // scroll, so a field that scrolls into view, or a page that moves while one types, would lose the typing)
   return (
     <ScreenScroller.Provider value={scroller}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
         {back ? (
           <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={12} style={styles.back}>
             <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>
