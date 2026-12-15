@@ -31,6 +31,7 @@ pub(crate) fn routes() -> Router<State> {
         .route("/api/entities", get(entities))
         .route("/api/entities/{id}", get(entity))
         .route("/api/entities/{id}/extra", get(entity_extra))
+        .route("/api/extra/suggest", post(extra_suggest))
         .route("/api/find", get(find))
         .route("/api/gaps", get(gaps))
         .route("/api/detail-gaps", get(detail_gaps))
@@ -569,6 +570,29 @@ async fn entity_extra(
         .await
         .unwrap_or_default();
     Ok(Json(extra.to_json()))
+}
+
+/// Suggestions a deployment offers for a text field as the person types (see [`crate::extras`]): `{field, value,
+/// locale}` in a body (what is typed stays out of URLs and logs), answering `{suggestions: [{label, value}]}`. Reading
+/// only, so any reader may ask; an install with no extras, an unknown field or text under 2 or over 100 characters has
+/// none.
+async fn extra_suggest(St(s): St<State>, h: HeaderMap, Json(body): Json<Value>) -> Res {
+    let field = body["field"].as_str().unwrap_or("").trim();
+    let typed = body["value"].as_str().unwrap_or("").trim();
+    if field.is_empty() || field.len() > 64 {
+        return Err(ApiErr::one(StatusCode::BAD_REQUEST, "Say which field."));
+    }
+    let who = {
+        let (_pg, u, ns) = who(&s, &h).await?;
+        crate::Principal { user: u, ns }
+    };
+    let n = typed.chars().count();
+    if !(2..=100).contains(&n) {
+        return Ok(Json(json!({ "suggestions": [] })));
+    }
+    let locale = reader_locale(body["locale"].as_str(), &h);
+    let got = crate::extras::suggest(s.svc.extras.as_deref(), &who, field, typed, locale).await;
+    Ok(Json(json!({ "suggestions": got })))
 }
 
 pub(crate) async fn event_detail(

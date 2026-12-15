@@ -55,8 +55,11 @@ export interface TaskRow { id: string; name: string; status: string; due: string
 /** Extra lines a deployment may add to an event's card, and the credit they need (both empty when there are none). */
 export type EventExtra = { lines: string[]; credit: { text: string; url?: string }[] };
 /** An action a deployment offers on an entry's page: a button that sends `id` back, with the text typed in a field when
- * it has `input` (the field's placeholder), else its fixed `value`. */
-export type ExtraAction = { id: string; label: string; input?: string; value?: string };
+ * it has `input` (the field's placeholder), else its fixed `value`. `suggest` names the field the deployment offers
+ * suggestions for as the person types (see `Api.suggest`); picking one sends this action with the suggestion's value. */
+export type ExtraAction = { id: string; label: string; input?: string; value?: string; suggest?: string };
+/** Something a field could mean, offered by the deployment as the person types: `label` shows, `value` is sent. */
+export type FieldSuggestion = { label: string; value: string };
 /** Extra lines a deployment may add to an entry's page, the actions it offers there, and a note on the last action. */
 export type EntryExtra = EventExtra & { actions?: ExtraAction[]; note?: string };
 export type EventDetail = Omit<EventRecord, "links"> & { links: (Link & { name: string })[]; children: EventSummary[]; tasks?: TaskRow[]; effective?: { start: string | null; end: string | null; ongoing: boolean } } & Wiki;
@@ -218,6 +221,8 @@ export interface Api {
   entryExtra(entryId: string, locale?: string): Promise<EntryExtra>;
   /** Carry out one of those actions; answers what the page shows after it. */
   entryExtraAct(entryId: string, action: string, value: string | undefined, locale?: string): Promise<EntryExtra>;
+  /** Suggestions the deployment offers for what is typed so far in `field` (none from an install that adds none). */
+  suggest(field: string, value: string, locale?: string, signal?: AbortSignal): Promise<{ suggestions: FieldSuggestion[] }>;
   entity(entityId: string): Promise<EntityDetail>;
   find(q: string, limit?: number, signal?: AbortSignal): Promise<FindHit[]>;
   gaps(): Promise<Gap[]>;
@@ -268,6 +273,8 @@ export function createApi(): Api {
     eventExtra: (eventId, locale) => call<EventExtra>(`events/${id(eventId)}/extra${locale ? `?${new URLSearchParams({ locale })}` : ""}`),
     entryExtra: (entryId, locale) => call<EntryExtra>(`entities/${id(entryId)}/extra${locale ? `?${new URLSearchParams({ locale })}` : ""}`),
     entryExtraAct: (entryId, action, value, locale) => post<EntryExtra>(`entities/${id(entryId)}/extra`, { action, value, locale }),
+    // a post, so what is typed stays out of URLs and logs
+    suggest: (field, value, locale, signal) => call<{ suggestions: FieldSuggestion[] }>("extra/suggest", { method: "POST", body: JSON.stringify({ field, value, locale }), signal }),
     entity: (entityId) => call<EntityDetail>(`entities/${id(entityId)}`),
     find: (q, limit = 10, signal) => call<FindHit[]>(`find?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
     gaps: () => call<Gap[]>("gaps"),

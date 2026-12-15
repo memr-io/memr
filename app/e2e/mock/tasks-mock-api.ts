@@ -133,7 +133,9 @@ const eventRow = ([id, lane, title, start, importance]: (typeof EVENTS)[number])
 });
 // Events can be added, edited and removed, so the new app's editors can be tested end to end.
 const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detail: "", source: "", meta: {}, links: [] }]));
-let entryExtraNow = { lines: ["Extra entry line"], credit: [{ text: "Entry credit", url: "https://example.org/entry" }], actions: [{ id: "look", label: "Look up", input: "A name" }, { id: "clear", label: "Clear it" }] as { id: string; label: string; input?: string; value?: string }[] };
+const suggestAsked: string[] = []; // what the field asked for, read by the tests through window.__suggestAsked
+(globalThis as { __suggestAsked?: string[] }).__suggestAsked = suggestAsked;
+let entryExtraNow = { lines: ["Extra entry line"], credit: [{ text: "Entry credit", url: "https://example.org/entry" }], actions: [{ id: "look", label: "Look up", input: "A name", suggest: "names" }, { id: "clear", label: "Clear it" }] as { id: string; label: string; input?: string; value?: string; suggest?: string }[] };
 const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
@@ -157,9 +159,16 @@ const mockExtra = {
   async entryExtraAct(id: string, action: string, value?: string) {
     if (id !== "todo:beta-list") throw new ApiError(400, ["There is nothing to do here."]);
     if (action === "look" && value === "nothing") throw new ApiError(400, [`Nothing called "${value}".`]);
+    if (action === "look" && /-\d$/.test(value ?? "")) { entryExtraNow = { ...entryExtraNow, lines: [`Picked ${value}`] }; return delay({ ...entryExtraNow, note: `Now ${value}.` }); } // a suggestion
     if (action === "look") return delay({ ...entryExtraNow, actions: [...entryExtraNow.actions, { id: "pick", label: `Use ${value} one`, value: `${value}-1` }, { id: "pick", label: `Use ${value} two`, value: `${value}-2` }] });
     if (action === "pick") { entryExtraNow = { ...entryExtraNow, lines: [`Picked ${value}`] }; return delay({ ...entryExtraNow, note: `Now ${value}.` }); }
     throw new ApiError(400, ["Unknown action."]);
+  },
+  // Suggestions for the "names" field only: three for anything typed, none for "zzz".
+  async suggest(field: string, value: string) {
+    suggestAsked.push(value);
+    if (field !== "names" || value.startsWith("zzz")) return delay({ suggestions: [] });
+    return delay({ suggestions: [1, 2, 3].map((i) => ({ label: `${value} town ${i}`, value: `${value}-${i}` })) });
   },
   async addEvent(e: Record<string, any>) {
     if (!e.title) throw new ApiError(400, ["title is required"]);
