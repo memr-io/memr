@@ -204,10 +204,13 @@ impl Drop for Watch<'_> {
     fn drop(&mut self) {
         // finish() already ran on the normal path; here only an abandoned call is left to report
         if !self.call.finished.load(Ordering::Relaxed) {
-            self.call.finish(
-                &Outcome::Error("cancelled: the client went away before the answer".into()),
-                self.db,
-            );
+            // an assistant's call given up is worth a line; a browser leaving a page mid-request is not (unless slow)
+            let outcome = if self.call.kind == "mcp" {
+                Outcome::Error("cancelled: the client went away before the answer".into())
+            } else {
+                Outcome::Refused("cancelled".into())
+            };
+            self.call.finish(&outcome, self.db);
         }
     }
 }
