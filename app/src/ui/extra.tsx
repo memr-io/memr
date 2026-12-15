@@ -1,11 +1,13 @@
 // What a deployment adds to an event's card or an entry's page (the service's `extra` routes): a few lines, their credit,
-// and on an entry's page a few actions. memrd adds none, so nothing here shows on a self-hosted install.
+// and on an entry's page a few actions (a field may offer the deployment's suggestions as the person types). memrd adds
+// none, so nothing here shows on a self-hosted install.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Linking, Platform, Text, TextInput, View } from "react-native";
 import { errorText } from "../core/notes";
 import { api, type EntryExtra, type EventExtra, type ExtraAction } from "../core/shared";
 import { Btn, Meta } from "./bits";
+import { SuggestField } from "./SuggestField";
 import { radius, useTheme } from "./theme";
 
 /** The reader's locale (the browser's or the phone's language), which the extra lines may use for numbers and units. */
@@ -79,13 +81,17 @@ export function EntryExtraInfo({ id }: { id: string }) {
   const asking = actions.filter((a) => a.input != null);
   const buttons = actions.filter((a) => a.input == null);
   return (
-    <View aria-label="More about this" style={{ gap: 6 }}>
+    <View aria-label="More about this" style={{ gap: 6, zIndex: 10 /* a field's suggestions lie over what follows */ }}>
       {(x.lines ?? []).map((line, i) => <Text key={i} style={{ color: t.ink2 }}>{line}</Text>)}
       {x.note ? <Text role="status" style={{ color: t.ink }}>{x.note}</Text> : null}
       {asking.map((a) => (
-        <View key={a.id} role="form" aria-label={a.label} style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <TextInput value={typed[a.id] ?? ""} onChangeText={(v) => setTyped((m) => ({ ...m, [a.id]: v }))} onSubmitEditing={() => run(a)}
-            placeholder={a.input} placeholderTextColor={t.muted} aria-label={a.input || a.label} style={[input, { flex: 1, minWidth: 160, maxWidth: 360 }]} />
+        <View key={a.id} role="form" aria-label={a.label} style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center", zIndex: 10 }}>
+          {a.suggest ? (
+            <SuggestField field={a.suggest} value={typed[a.id] ?? ""} onChange={(v) => setTyped((m) => ({ ...m, [a.id]: v }))}
+              onPick={(sug) => act.mutate({ action: a.id, value: sug.value })} onSubmit={() => run(a)}
+              placeholder={a.input} label={a.input || a.label} locale={readerLocale()} disabled={act.isPending} />
+          ) : <TextInput value={typed[a.id] ?? ""} onChangeText={(v) => setTyped((m) => ({ ...m, [a.id]: v }))} onSubmitEditing={() => run(a)}
+            placeholder={a.input} placeholderTextColor={t.muted} aria-label={a.input || a.label} style={[input, { flex: 1, minWidth: 160, maxWidth: 360 }]} />}
           <Btn text={a.label} onPress={() => run(a)} disabled={act.isPending} />
         </View>
       ))}

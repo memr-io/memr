@@ -124,3 +124,43 @@ test("an entry with no extras shows no extra slot", async () => {
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a field offers the deployment's suggestions as the person types; picking one carries out its action", async () => {
+  const page = await h.open("/entry/todo%3Abeta-list");
+  const field = page.getByRole("combobox", { name: "A name" });
+  await field.waitFor({ timeout: 15_000 });
+  const options = page.getByRole("listbox", { name: "Suggestions for A name" }).getByRole("option");
+  // too short: nothing is asked
+  await field.pressSequentially("Po");
+  await page.waitForTimeout(600);
+  assert.equal(await options.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.__suggestAsked), [], "nothing asked under three characters");
+  // typing on asks once, after a pause, with no button pressed
+  await field.pressSequentially("rtl", { delay: 30 });
+  await options.first().waitFor();
+  assert.deepEqual(await options.allInnerTexts(), ["Portl town 1", "Portl town 2", "Portl town 3"]);
+  assert.deepEqual(await page.evaluate(() => window.__suggestAsked), ["Portl"], "one ask for the whole burst of typing");
+  // the keyboard moves through them and Enter picks
+  await field.press("ArrowDown");
+  await field.press("ArrowDown");
+  assert.equal(await options.nth(1).getAttribute("aria-selected"), "true");
+  await field.press("Enter");
+  await page.getByRole("status").filter({ hasText: "Now Portl-2." }).waitFor();
+  // a click picks too
+  await field.pressSequentially("Bath");
+  await options.nth(2).click();
+  await page.getByRole("status").filter({ hasText: "Now Bath-3." }).waitFor();
+  await field.pressSequentially("Bat");
+  await options.first().waitFor();
+  await field.press("Escape");
+  assert.equal(await options.count(), 0, "Escape closes the list");
+  await field.fill("");
+  // with no suggestion picked, Enter sends what was typed (the action's own answer)
+  await field.pressSequentially("zzz top");
+  await page.waitForTimeout(600);
+  assert.equal(await options.count(), 0, "none to offer: a plain field");
+  await field.press("Enter");
+  await page.getByRole("button", { name: "Use zzz top one" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

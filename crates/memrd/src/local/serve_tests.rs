@@ -1881,6 +1881,7 @@ async fn an_entrys_extra_actions_are_carried_out_by_the_deployment() {
                     label: "Say".into(),
                     input: Some("what".into()),
                     value: None,
+                    suggest: None,
                 }],
                 ..Extra::default()
             })
@@ -2034,4 +2035,114 @@ async fn an_entrys_extra_actions_are_carried_out_by_the_deployment() {
     );
     let got = tool(&plain, "get", json!({"id": id})).await;
     assert!(got.get("extra").is_none(), "{got}");
+}
+
+/// A text field may ask the deployment for suggestions as the person types: a post (the typed text stays out of URLs)
+/// that answers at most a few, for a field the deployment knows. An install that adds none answers none.
+#[tokio::test]
+async fn a_field_asks_the_deployment_for_suggestions() {
+    use memr_server::extras::{Extras, Suggestion};
+    struct Names;
+    #[async_trait]
+    impl Extras for Names {
+        async fn suggest(
+            &self,
+            _: &Principal,
+            field: &str,
+            typed: &str,
+            locale: Option<&str>,
+        ) -> Vec<Suggestion> {
+            if field != "names" {
+                return vec![];
+            }
+            (1..=20)
+                .map(|i| Suggestion {
+                    label: format!("{typed} {i} ({})", locale.unwrap_or("-")),
+                    value: format!("{typed}-{i}"),
+                })
+                .collect()
+        }
+    }
+    let Ok(app_url) = std::env::var("MEMR_TEST_PG_APP") else {
+        return;
+    };
+    let services = |extras: Option<Box<dyn Extras>>| Services {
+        auth: Box::new(TokenAuth::new(TOKEN.into())),
+        tenancy: Box::new(OwnerTenancy),
+        entitlements: Box::new(LocalEntitlements),
+        capabilities: memr_server::selfhost_capabilities(),
+        pictures: None,
+        embedder: None,
+        extras,
+    };
+    let plain = router(Db::new(app_url.clone()), services(None));
+    let names = router(Db::new(app_url), services(Some(Box::new(Names))));
+    let ask = |field: &str, value: &str| json!({"field": field, "value": value, "locale": "en-GB"});
+    let none = (StatusCode::OK, json!({"suggestions": []}));
+
+    assert_eq!(
+        send(
+            &plain,
+            "POST",
+            "/api/extra/suggest",
+            Some(ask("names", "Por"))
+        )
+        .await,
+        none
+    );
+    let (st, x) = send(
+        &names,
+        "POST",
+        "/api/extra/suggest",
+        Some(ask("names", " Por ")),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{x}");
+    let got = x["suggestions"].as_array().unwrap();
+    assert_eq!(
+        got.len(),
+        memr_server::extras::MAX_SUGGESTIONS,
+        "a few at most"
+    );
+    assert_eq!(got[0], json!({"label": "Por 1 (en-GB)", "value": "Por-1"}));
+    assert_eq!(
+        send(
+            &names,
+            "POST",
+            "/api/extra/suggest",
+            Some(ask("other", "Por"))
+        )
+        .await,
+        none
+    );
+    assert_eq!(
+        send(
+            &names,
+            "POST",
+            "/api/extra/suggest",
+            Some(ask("names", "P"))
+        )
+        .await,
+        none,
+        "too short"
+    );
+    let long = "x".repeat(101);
+    assert_eq!(
+        send(
+            &names,
+            "POST",
+            "/api/extra/suggest",
+            Some(ask("names", &long))
+        )
+        .await,
+        none
+    );
+    let (st, _) = send(
+        &names,
+        "POST",
+        "/api/extra/suggest",
+        Some(json!({"value": "Por"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "no field");
 }

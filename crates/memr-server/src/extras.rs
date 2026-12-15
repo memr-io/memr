@@ -37,7 +37,21 @@ pub struct Action {
     /// A fixed `value` to send (for an action without `input`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// For an action with `input`: the field (as [`Extras::suggest`] knows it) to ask for suggestions as the person
+    /// types. Picking one sends this action with the suggestion's value; typing and sending still works.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<String>,
 }
+
+/// Something a field could mean, offered as the person types: `label` is shown, `value` is what picking it sends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    pub label: String,
+    pub value: String,
+}
+
+/// The most suggestions a field shows.
+pub const MAX_SUGGESTIONS: usize = 8;
 
 /// The extra lines for one event or entry and the credit they need, and for an entry's page the actions it offers and a
 /// note on the last one (what it did, or why it could not). Shown as they are: lines, note, actions, then the credit.
@@ -98,6 +112,35 @@ pub trait Extras: Send + Sync {
     ) -> Result<Extra, String> {
         Err("There is nothing to do here.".into())
     }
+
+    /// Suggestions for what `who` has typed so far (`typed`, trimmed, never empty) in `field` (a name the deployment
+    /// gave out, such as an [`Action::suggest`]), best first. None for a field it does not know, or on a failure: the
+    /// field then works as a plain text field.
+    async fn suggest(
+        &self,
+        _who: &Principal,
+        _field: &str,
+        _typed: &str,
+        _locale: Option<&str>,
+    ) -> Vec<Suggestion> {
+        Vec::new()
+    }
+}
+
+/// Suggestions for `field` from `extras`, at most [`MAX_SUGGESTIONS`] (none when the deployment has no [`Extras`]).
+pub async fn suggest(
+    extras: Option<&dyn Extras>,
+    who: &Principal,
+    field: &str,
+    typed: &str,
+    locale: Option<&str>,
+) -> Vec<Suggestion> {
+    let Some(x) = extras else {
+        return Vec::new();
+    };
+    let mut s = x.suggest(who, field, typed, locale).await;
+    s.truncate(MAX_SUGGESTIONS);
+    s
 }
 
 /// The extra lines for an event from `extras`, if any (none when the deployment has no [`Extras`] or adds nothing).
@@ -184,6 +227,7 @@ mod tests {
                 label: "Do".into(),
                 input: Some("what".into()),
                 value: None,
+                suggest: Some("names".into()),
             }],
             note: Some("done".into()),
             ..e.clone()
@@ -191,7 +235,7 @@ mod tests {
         assert!(!acting.is_empty());
         assert_eq!(
             acting.to_json(),
-            serde_json::json!({"lines": ["a"], "credit": [{"text": "b"}], "actions": [{"id": "x", "label": "Do", "input": "what"}], "note": "done"})
+            serde_json::json!({"lines": ["a"], "credit": [{"text": "b"}], "actions": [{"id": "x", "label": "Do", "input": "what", "suggest": "names"}], "note": "done"})
         );
         assert_eq!(acting.shown(), e.shown(), "an assistant sees no actions");
         let only_actions = Extra {
