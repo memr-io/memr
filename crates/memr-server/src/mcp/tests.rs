@@ -433,10 +433,10 @@ async fn add_search_revert_through_the_tools() {
     );
     let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
     assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
-    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql) and delete
+    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql), delete and on_this_day
     let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 20);
     let delete = tools.iter().find(|t| t["name"] == "delete").unwrap();
     assert_eq!(delete["annotations"]["destructiveHint"], true);
 }
@@ -2044,4 +2044,120 @@ async fn get_of_an_event_carries_the_deployments_extra_lines() {
         got["extra"],
         json!({"lines": [format!("about {id}")], "credit": [{"text": "from somewhere", "url": "https://example.org/"}]})
     );
+}
+
+/// on_this_day lists events whose day-precise start falls on the month and day in an earlier year, oldest first; the
+/// default day is today in the person's time zone.
+#[tokio::test]
+async fn on_this_day_lists_earlier_years_of_the_same_day() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    for (title, start) in [
+        ("Second", "2020-11-07"),
+        ("First", "2015-11-07"),
+        ("Same year", "2031-11-07"),
+        ("Month only", "2019-11"),
+        ("Day after", "2018-11-08"),
+        ("Leap", "2024-02-29"),
+    ] {
+        let (err, added) = call_tool(
+            &mut cx,
+            "add",
+            json!({"kind": "event", "title": format!("{title} {tag}"), "start": start, "lane": "life", "confidence": "confirmed", "source": "from-test"}),
+        )
+        .await;
+        assert!(!err, "{added}");
+    }
+    let mine = |v: &Value| -> Vec<String> {
+        v["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["title"].as_str())
+            .filter(|t| t.ends_with(tag))
+            .map(|t| t.trim_end_matches(tag).trim().to_string())
+            .collect()
+    };
+    let (err, day) = call_tool(&mut cx, "on_this_day", json!({"date": "2031-11-07"})).await;
+    assert!(!err, "{day}");
+    assert_eq!(mine(&day), ["First", "Second"], "{day}");
+    assert_eq!(day["date"], "2031-11-07");
+    assert!(
+        day.get("time_zone").is_none(),
+        "a date given needs no zone: {day}"
+    );
+    let first = day["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["title"] == format!("First {tag}"))
+        .unwrap();
+    assert_eq!(first["date"], "2015-11-07");
+    assert_eq!(first["lane"], "life");
+    // leap days come up on 28 February of a common year
+    let (_, feb) = call_tool(&mut cx, "on_this_day", json!({"date": "2027-02-28"})).await;
+    assert_eq!(mine(&feb), ["Leap"], "{feb}");
+    let (_, leap) = call_tool(&mut cx, "on_this_day", json!({"date": "2028-02-28"})).await;
+    assert!(mine(&leap).is_empty(), "{leap}");
+    // a cut list says so
+    let (_, cut) = call_tool(&mut cx, "on_this_day", json!({"date": "11-07", "limit": 1})).await;
+    assert_eq!(cut["events"].as_array().map(Vec::len), Some(1), "{cut}");
+    assert!(cut["total"].as_i64().unwrap() >= 2, "{cut}");
+    let (err, bad) = call_tool(&mut cx, "on_this_day", json!({"date": "2026-02-30"})).await;
+    assert!(err && bad.as_str().unwrap().contains("a real day"), "{bad}");
+    // today: in the person's zone when they set a real one, else UTC
+    for (zone, used) in [
+        (None, "UTC"),
+        (Some("Mars/Olympus"), "UTC"),
+        (Some("Pacific/Kiritimati"), "Pacific/Kiritimati"),
+    ] {
+        cx.pg
+            .exec_service(
+                "delete from public.user_preferences where user_id = $1",
+                &[&user],
+            )
+            .await
+            .unwrap();
+        if let Some(z) = zone {
+            cx.pg
+                .exec_service(
+                    "insert into public.user_preferences (user_id, timezone) values ($1, $2)",
+                    &[&user, &z],
+                )
+                .await
+                .unwrap();
+        }
+        let (err, today) = call_tool(&mut cx, "on_this_day", json!({})).await;
+        assert!(!err, "{today}");
+        assert_eq!(today["time_zone"], used, "{today}");
+        let want = cx
+            .pg
+            .json_rows_service(
+                "select to_jsonb(to_char((now() at time zone $1)::date, 'YYYY-MM-DD'))",
+                &[&used],
+            )
+            .await
+            .unwrap();
+        assert_eq!(today["date"], want[0], "{today}");
+    }
+    cx.pg
+        .exec_service(
+            "delete from public.user_preferences where user_id = $1",
+            &[&user],
+        )
+        .await
+        .unwrap();
 }

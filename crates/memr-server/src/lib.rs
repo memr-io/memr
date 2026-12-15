@@ -18,6 +18,7 @@ pub mod embedding;
 pub mod extras;
 pub mod install;
 pub mod mcp;
+pub mod on_this_day;
 pub mod pictures;
 mod routes;
 pub(crate) mod tools;

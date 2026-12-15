@@ -659,6 +659,7 @@ async fn call_project_tool(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R>
         "set_picture" => set_picture(cx, a).await,
         "remove_picture" => remove_picture(cx, a).await,
         "delete" => delete(cx, a).await,
+        "on_this_day" => crate::on_this_day::on_this_day(cx, a).await,
         _ => return None,
     })
 }
