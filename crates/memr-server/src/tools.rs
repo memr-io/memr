@@ -2532,17 +2532,14 @@ fn apply_shared_changes(a: &Value, c: &Value, cur: &Value, row: &mut Value) -> R
     Ok(())
 }
 
-/// A to-do keeps its own log (a `log` note under it) when it is on the timeline (it has a lane), or when it sits in no
-/// project: then its log and result lines go there, not to a project's log. One entry per ticket, with its history.
-fn own_log(cur: &Value, c: &Value, in_project: bool) -> bool {
-    if cur["type"] != "todo" {
-        return false;
-    }
-    let lane = match c.get("lane") {
-        Some(l) => truthy(l),
-        None => truthy(&cur["lane"]),
-    };
-    lane || !in_project
+/// A to-do keeps its own log (a `log` note under it) when it is on the timeline (it has a lane, or is given one): then its
+/// log and result lines go there, not to a project's log. One entry per work ticket, with its history.
+fn own_log(cur: &Value, c: &Value) -> bool {
+    cur["type"] == "todo"
+        && match c.get("lane") {
+            Some(l) => truthy(l),
+            None => truthy(&cur["lane"]),
+        }
 }
 
 impl Ctx<'_> {
@@ -2562,33 +2559,15 @@ impl Ctx<'_> {
         ),
         String,
     > {
-        let (own, lines) = self
-            .split_lines(id, cur, c, project_lines(a, c, cur)?)
-            .await?;
+        let lines = project_lines(a, c, cur)?;
+        // a ticket's log lines go to its own log; the rest to its project
+        let (own, lines) = if own_log(cur, c) {
+            lines.into_iter().partition(|(r, _)| *r == "log")
+        } else {
+            (vec![], lines)
+        };
         let project = self.project_for_lines(id, &lines).await?;
         Ok((own, lines, project))
-    }
-
-    /// The lines that go to the to-do's own log, and those left for its project (see [`own_log`]).
-    async fn split_lines(
-        &mut self,
-        id: &str,
-        cur: &Value,
-        c: &Value,
-        lines: Vec<(&'static str, String)>,
-    ) -> Result<(Vec<(&'static str, String)>, Vec<(&'static str, String)>), String> {
-        if cur["type"] != "todo" || !lines.iter().any(|(r, _)| *r == "log") {
-            return Ok((vec![], lines));
-        }
-        let in_project = self
-            .chain_of(id)
-            .await?
-            .iter()
-            .any(|p| p["type"] == "project");
-        if !own_log(cur, c, in_project) {
-            return Ok((vec![], lines));
-        }
-        Ok(lines.into_iter().partition(|(r, _)| *r == "log"))
     }
 
     /// A lane a to-do may be put in: one of this namespace's lanes. None clears it.

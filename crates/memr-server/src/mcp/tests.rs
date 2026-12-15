@@ -2202,7 +2202,7 @@ async fn a_todo_with_a_lane_is_a_ticket_with_its_own_log() {
     let id = r["id"].as_str().unwrap().to_string();
     let (_, got) = call_tool(&mut cx, "get", json!({"id": id})).await;
     assert_eq!(got["lane"], "career", "{got}");
-    // in no project and with a lane: the log is its own
+    // with a lane: the log is its own
     let (err, r) = call_tool(
         &mut cx,
         "update",
