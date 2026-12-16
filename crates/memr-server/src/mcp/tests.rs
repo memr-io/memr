@@ -788,7 +788,8 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
         embedder: None,
         extras: None,
         resolver: None,
-        session: None,
+        // a Claude client: it connected as claude (see session_for)
+        session: Some("claude.0b6f6a4e-0000-4000-8000-000000000000".into()),
     };
     let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
     let (_, proj) = call_tool(
@@ -903,6 +904,35 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
     .await;
     let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t7["id"]})).await;
     assert!(num(v["by"].as_str().unwrap_or("")) > num(&by6), "{v}");
+    // another client is named after itself, from the same counter; one that gave no name is agent
+    let (_, t8) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Eight", "parent_id": proj["id"]}),
+    )
+    .await;
+    cx.session = Some(session_for(
+        &json!({"params": {"clientInfo": {"name": "Cursor"}}}),
+    ));
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t8["id"]})).await;
+    let by8 = v["by"].as_str().unwrap_or("").to_string();
+    let cursor_n = by8
+        .strip_prefix("cursor-")
+        .and_then(|k| k.parse::<i64>().ok());
+    assert!(v["claimed"] == true && cursor_n.is_some(), "{v}");
+    let (_, t9) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Nine", "parent_id": proj["id"]}),
+    )
+    .await;
+    cx.session = None;
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t9["id"]})).await;
+    let agent_n = v["by"]
+        .as_str()
+        .and_then(|b| b.strip_prefix("agent-"))
+        .and_then(|k| k.parse::<i64>().ok());
+    assert!(v["claimed"] == true && agent_n > cursor_n, "{v}");
     // a name the agent picks itself is refused
     let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
     assert!(
@@ -925,7 +955,8 @@ async fn two_assistants_share_a_list_by_claiming() {
         embedder: None,
         extras: None,
         resolver: None,
-        session: None,
+        // a Claude client: it connected as claude (see session_for)
+        session: Some("claude.0b6f6a4e-0000-4000-8000-000000000000".into()),
     };
     let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
     let (_, proj) = call_tool(
@@ -2471,4 +2502,26 @@ async fn a_backdated_completion_ends_the_ticket_on_its_day() {
     let row = ticket(crate::tickets::rows(cx.pg, user, ns).await.unwrap());
     assert_eq!(row["ongoing"], true, "{row}");
     assert!(row["activity"].as_array().unwrap().len() > 2, "{row}");
+}
+
+#[test]
+fn a_session_id_carries_the_clients_name() {
+    assert_eq!(client_word("Cursor").as_deref(), Some("cursor"));
+    assert_eq!(client_word("cursor-vscode").as_deref(), Some("cursor"));
+    assert_eq!(client_word("Claude Code").as_deref(), Some("claude"));
+    assert_eq!(client_word("claude-ai").as_deref(), Some("claude"));
+    assert_eq!(client_word("  9lives"), None);
+    assert_eq!(
+        client_word("abcdefghijklmnopqrstuvwxyz").as_deref(),
+        Some("abcdefghijklmnop")
+    );
+    let s = session_for(&json!({"params": {"clientInfo": {"name": "Cursor"}}}));
+    assert!(s.starts_with("cursor."), "{s}");
+    assert_eq!(session_client(Some(&s)), Some("cursor"));
+    let bare = session_for(&json!({"params": {}}));
+    assert!(Uuid::parse_str(&bare).is_ok(), "{bare}");
+    assert_eq!(session_client(Some(&bare)), None);
+    assert_eq!(session_client(None), None);
+    assert_eq!(session_client(Some("Evil-Name.x")), None);
+    assert_eq!(session_client(Some("cursor.")), None);
 }
