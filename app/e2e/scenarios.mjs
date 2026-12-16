@@ -203,6 +203,43 @@ export const scenarios = [
     },
   },
   {
+    name: "a place is merged into another from its editor: its events link to the other, then it is gone",
+    async run(d, { tag }) {
+      const old = (await d.api("POST", "entities", { kind: "place", name: `${tag} Sherman Theater` })).id;
+      const found = (await d.api("POST", "entities", { kind: "place", name: `${tag} Sherman Theater (Stroudsburg)` })).id;
+      const show = (await d.api("POST", "events", { title: `${tag} A show`, start: "2004-06", lane: "life", source: "from-test", links: [{ entity_id: old, role: "place" }] })).id;
+      const page = await d.open(DESKTOP, `${at("entry", old)}/edit`);
+      await page.getByRole("button", { name: "More options" }).click(T);
+      await page.getByText("1 event links to it.").waitFor(T);
+      await page.getByRole("button", { name: "Merge into…" }).click();
+      const pick = page.getByLabel("Merge into", { exact: true });
+      await page.waitForFunction((id) => [...document.querySelectorAll('select[aria-label="Merge into"] option')].some((o) => o.value === id), found, T);
+      await pick.selectOption(found);
+      page.once("dialog", (dlg) => dlg.accept());
+      await page.getByRole("button", { name: "Merge", exact: true }).click();
+      await page.waitForFunction(() => location.pathname.startsWith("/people"), null, T);
+      const ev = await d.api("GET", `events/${encodeURIComponent(show)}`);
+      assert.deepEqual(ev.links.map((l) => l.entity_id), [found]);
+      assert.ok(!(await d.api("GET", "entities")).some((e) => e.id === old), "the old place is deleted");
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
+    name: "a page is deleted from its editor, and what was inside it moves up",
+    async run(d, { tag }) {
+      const shed = (await d.api("POST", "entities", { kind: "project", name: `${tag} Old shed` })).id;
+      const todo = (await d.api("POST", "entities", { kind: "todo", name: `${tag} Paint it`, parent_id: shed })).id;
+      const page = await d.open(DESKTOP, `${at("entry", shed)}/edit`);
+      await page.getByRole("button", { name: "More options" }).click(T);
+      await page.getByText("1 entry sits inside it.").waitFor(T);
+      page.once("dialog", (dlg) => dlg.accept());
+      await page.getByRole("button", { name: "Delete this page…" }).click();
+      await page.waitForFunction(() => location.pathname.startsWith("/pages"), null, T);
+      assert.equal((await d.api("GET", `entities/${encodeURIComponent(todo)}`)).project ?? null, null, "the to-do moved to the top level");
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
     name: "an event is edited on its page, and the change is kept",
     async run(d, { tag, ids }) {
       const page = await d.open(DESKTOP, at("event", ids.job));
