@@ -45,7 +45,9 @@ begin
   if new.kind = 'note' and new.type <> 'todo' and pk = 'event' then
     raise exception 'a note can only sit inside another note: link it from the event with [[Title]] instead';
   end if;
-  if new.kind = 'note' and new.type <> 'todo' and pt = 'todo' and coalesce(new.data ->> 'subkind', '') <> 'log' then
+  -- An import (memr.purging) brings old files in as they were; private.simpler_organization() tidies them.
+  if new.kind = 'note' and new.type <> 'todo' and pt = 'todo' and coalesce(new.data ->> 'subkind', '') <> 'log'
+     and coalesce(current_setting('memr.purging', true), '') <> 'on' then
     raise exception 'a note can''t sit inside a to-do (only to-dos can): put it beside the to-do (in the to-do''s parent, or nowhere) and link it from the to-do with [[Title]]';
   end if;
   with recursive up as (
