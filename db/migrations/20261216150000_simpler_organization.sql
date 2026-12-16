@@ -1,8 +1,9 @@
 -- Simpler organization: three kinds of entry (to-do, event, note), and where each may sit.
 --   * A to-do sits inside anything; a note only inside a note that is not a to-do; an event only inside an event. A to-do's
 --     own log (a log note the tools keep inside a work ticket) is the one note allowed inside a to-do.
---   * A memory (a remembered moment) is an event now, not a note: each one becomes an event with a vague date (the year it
---     was written, flagged needs_date), keeping its id, text and links, in the lane its words suggest or "life".
+--   * Memory is no longer a note type: a memory is an event (the tools add one for kind memory). The memory notes people
+--     kept were lasting facts and preferences, so each becomes a rules note (a plain note with subkind rules), keeping its
+--     id, place, text, links and tags. New memory notes are refused (an import of old files still brings them in).
 --   * A note found inside a to-do moves to the nearest note above the to-do (or the top level), and the to-do links to it.
 -- Every change is an ordinary update (history, Recent changes) with its reason, each move is listed in the log of the
 -- project above it, and the rows as they were are kept in private.organization_moves, so
@@ -60,6 +61,21 @@ begin
   return new;
 end $$;
 
+-- Memory is not a note type any more: a memory is an event, a lasting fact a rules note. An import of old files
+-- (memr.purging) and the undo below may still write one.
+create function private.tg_entry_no_memory_note() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.kind = 'note' and new.type = 'memory'
+     and coalesce(current_setting('memr.purging', true), '') <> 'on'
+     and not (coalesce(current_setting('memr.org_undo', true), '') = 'on' and private.is_trusted()) then
+    raise exception 'memory is not a note type any more: a memory is an event (kind event, or kind memory), and a lasting fact or preference is a note with subkind rules';
+  end if;
+  return new;
+end $$;
+create trigger tg_entry_no_memory_note before insert or update of kind, type on public.entry
+  for each row when (new.kind = 'note' and new.type = 'memory') execute function private.tg_entry_no_memory_note();
+
 -- The nearest entry above p_id (p_id itself first) that matches: a note that is not a to-do, or a project.
 create function private.org_above(p_namespace uuid, p_id text, p_project boolean) returns public.entry
 language sql stable set search_path = '' as $$
@@ -111,29 +127,11 @@ begin
   end if;
 end $$;
 
--- The lane a memory's words suggest, among the namespace's lanes; else life; else its first lane.
-create function private.org_lane(p_namespace uuid, p_text text) returns text
-language sql stable set search_path = '' as $$
-  select coalesce(
-    (select g.lane from (values
-        (1, 'band', '\m(band|gig|concert|tour|album|drummer|guitar|bass)\M'),
-        (2, 'travel', '\m(trip|travel|vacation|holiday|flight|flew|hotel|visited)\M'),
-        (3, 'career', '\m(job|work|career|boss|office|hired|promotion|salary|employer|coworker)\M'),
-        (4, 'education', '\m(school|college|university|class|degree|graduated|teacher)\M'),
-        (5, 'relationship', '\m(wife|husband|girlfriend|boyfriend|dating|married|wedding|anniversary)\M'),
-        (6, 'home', '\m(house|home|apartment|moved|kitchen|yard|garage)\M')) as g(o, lane, re)
-      where lower(p_text) ~ g.re
-        and exists (select 1 from public.lane l where l.namespace_id = p_namespace and l.key = g.lane)
-      order by g.o limit 1),
-    (select key from public.lane where namespace_id = p_namespace and key = 'life'),
-    (select key from public.lane where namespace_id = p_namespace order by position, key limit 1))
-$$;
-
 -- Do it (or, with p_dry, only count). Returns what was done: counts, and anything it could not change, with the reason.
 create function private.simpler_organization(p_dry boolean default false) returns jsonb
 language plpgsql set search_path = '' as $$
 declare
-  r record; dest public.entry; v_lane text; yr int; moved int := 0; memories int := 0; skipped jsonb := '[]';
+  r record; dest public.entry; moved int := 0; memories int := 0; skipped jsonb := '[]';
 begin
   perform set_config('memr.exempt_quota', 'on', true);
   -- Notes inside to-dos (a note inside such a note moves with it).
@@ -162,37 +160,24 @@ begin
     end;
   end loop;
 
-  -- Memories become events.
+  -- Memory notes become rules notes, where they are.
   for r in
     select m.* from public.entry m where not m.deleted and m.kind = 'note' and m.type = 'memory' order by m.namespace_id, m.id
   loop
     memories := memories + 1;
     continue when p_dry;
     begin
-      v_lane := private.org_lane(r.namespace_id, r.title || ' ' || r.body || ' ' || coalesce(r.data ->> 'tags', ''));
-      yr := coalesce(substr(r.start_date, 1, 4)::int, extract(year from r.created_at)::int);
-      perform set_config('memr.reason', left(format('memories are events now: "%s" (date to fix)', r.title), 300), true);
-      perform private.org_keep(r.namespace_id, r.id, 'memory became an event');
-      if r.parent_id is not null then
-        perform private.org_keep(r.namespace_id, r.parent_id, 'note links the memory');
-      end if;
-      update public.entry set kind = 'event', type = v_lane, lane = v_lane,
-             start_date = yr::text, start_prec = 'year', end_date = null, end_prec = null, ongoing = false,
-             sort_start = make_date(yr, 1, 1), sort_end = make_date(yr, 12, 31), date_status = 'needs_date', parent_id = null,
-             data = r.data - 'status' - 'subkind' - 'claimed_by' - 'claimed_at' - 'claimed_seen' - 'due' - 'assignee'
+      perform set_config('memr.reason', left(format('a memory is an event now; "%s" is a lasting fact, so a rules note', r.title), 300), true);
+      perform private.org_keep(r.namespace_id, r.id, 'memory note became a rules note');
+      update public.entry set type = 'note', data = r.data || '{"subkind": "rules"}'
        where namespace_id = r.namespace_id and id = r.id;
-      if r.parent_id is not null then
-        update public.entry set body = rtrim(body, E'\n') || E'\n\nMemory: ' || private.org_link(r.namespace_id, r.id, r.title)
-         where namespace_id = r.namespace_id and id = r.parent_id and kind = 'note';
-        perform private.org_log(r.namespace_id, r.parent_id, format('The memory "%s" is an event now (in %s, date to fix); "%s" links to it.',
-          r.title, v_lane, (select title from public.entry where namespace_id = r.namespace_id and id = r.parent_id)));
-      end if;
+      perform private.org_log(r.namespace_id, r.id, format('The memory note "%s" is a rules note now (a memory is an event; this is a lasting fact).', r.title));
     exception when others then
       memories := memories - 1;
       skipped := skipped || jsonb_build_object('id', r.id, 'namespace', r.namespace_id, 'why', sqlerrm);
     end;
   end loop;
-  return jsonb_build_object('dry_run', p_dry, 'notes_moved_out_of_todos', moved, 'memories_to_events', memories, 'skipped', skipped);
+  return jsonb_build_object('dry_run', p_dry, 'notes_moved_out_of_todos', moved, 'memories_to_rules', memories, 'skipped', skipped);
 end $$;
 
 -- Put back what simpler_organization changed (newest first): each recorded row as it was, and made logs deleted. An entry
@@ -222,6 +207,6 @@ end $$;
 
 revoke all on function private.simpler_organization(boolean), private.undo_simpler_organization(),
   private.org_above(uuid, text, boolean), private.org_link(uuid, text, text), private.org_keep(uuid, text, text),
-  private.org_log(uuid, text, text), private.org_lane(uuid, text) from public, anon, authenticated;
+  private.org_log(uuid, text, text) from public, anon, authenticated;
 
 select private.simpler_organization();

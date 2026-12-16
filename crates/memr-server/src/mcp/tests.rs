@@ -2260,10 +2260,28 @@ async fn a_todo_with_a_lane_is_a_ticket_with_its_own_log() {
     let (err, r) = call_tool(
         &mut cx,
         "add",
-        json!({"kind": "memory", "name": format!("Memory {tag}"), "lane": "career"}),
+        json!({"kind": "topic", "name": format!("Topic {tag}"), "lane": "career"}),
     )
     .await;
     assert!(!err, "{r}");
+    // a memory is an event: this year when no date is given, needing a better one, in life unless a lane is given
+    let (err, r) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "memory", "name": format!("Memory {tag}"), "source": "from-sam", "confidence": "confirmed"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let (_, m) = call_tool(&mut cx, "get", json!({"id": r["id"]})).await;
+    assert_eq!(
+        (
+            m["id"].as_str().map(|id| id.starts_with("ev:")),
+            m["lane"].as_str(),
+            m["date_status"].as_str()
+        ),
+        (Some(true), Some("life"), Some("needs_date")),
+        "{m}"
+    );
 }
 
 /// A to-do inside a project with no lane still logs to the project, as before.

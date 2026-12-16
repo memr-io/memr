@@ -46,17 +46,17 @@ async fn nobody_can_make_an_entry_public() {
     let Some((user, ns, mut c)) = owner().await else {
         return;
     };
-    let id = format!("memory:vis-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let id = format!("note:vis-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let tx = c.transaction().await.unwrap();
     as_user(&tx, user).await;
-    let insert = "insert into public.entry (namespace_id, id, kind, type, title, visibility) values ($1, $2, 'note', 'memory', 'Vis', $3)";
+    let insert = "insert into public.entry (namespace_id, id, kind, type, title, visibility) values ($1, $2, 'note', 'note', 'Vis', $3)";
 
     // a direct insert (what a REST client could send) and save_entry, the tools' and the app's way in
     tx.execute("savepoint s", &[]).await.unwrap();
     assert!(refused(tx.execute(insert, &[&ns, &id, &"public"]).await));
     tx.execute("rollback to savepoint s", &[]).await.unwrap();
     let row =
-        json!({"id": id, "kind": "note", "type": "memory", "title": "Vis", "visibility": "public"});
+        json!({"id": id, "kind": "note", "type": "note", "title": "Vis", "visibility": "public"});
     let saved = tx
         .execute(
             "select public.save_entry($1, $2, null, null, null)",
@@ -81,14 +81,14 @@ async fn an_entry_that_already_says_public_can_still_be_edited() {
     let Some((user, ns, mut c)) = owner().await else {
         return;
     };
-    let id = format!("memory:old-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let id = format!("note:old-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let tx = c.transaction().await.unwrap();
     // a row from before the rule: written with the triggers off, as no person could
     tx.batch_execute("set local session_replication_role = replica")
         .await
         .unwrap();
     tx.execute(
-        "insert into public.entry (namespace_id, id, kind, type, title, visibility) values ($1, $2, 'note', 'memory', 'Old', 'public')",
+        "insert into public.entry (namespace_id, id, kind, type, title, visibility) values ($1, $2, 'note', 'note', 'Old', 'public')",
         &[&ns, &id],
     )
     .await

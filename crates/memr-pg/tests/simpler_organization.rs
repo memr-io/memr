@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_lines)]
 
 //! The simpler-organization migration (db/migrations/20261216150000_simpler_organization.sql) on realistic data: notes
-//! inside to-dos move out and are linked, memories become events with a vague date, every move is in the project's log,
+//! inside to-dos move out and are linked, memory notes become rules notes where they are, every change is in the project's log,
 //! the rule holds afterwards, and the undo puts everything back. Runs against the database db/test.sh sets up; skipped
 //! when MEMR_TEST_PG is not set. Every change is rolled back.
 
@@ -27,10 +27,22 @@ insert into public.entry (namespace_id, id, kind, type, title, body, data, paren
  ($NS, 'person:so-dana', 'note', 'person', 'SO Dana', '', '{}', null, now(), null, null, null, null, null, 'needs_date'),
  ($NS, 'memory:so-gig', 'note', 'memory', 'SO First gig', 'Played a gig with the band at a bar, with [[SO Dana]].', '{"status":"open","tags":["music"]}', null, '2019-05-02', null, null, null, null, null, 'needs_date'),
  ($NS, 'memory:so-food', 'note', 'memory', 'SO Food habits', 'Bakes bread.', '{"status":"open"}', null, '2024-03-01', null, null, null, null, null, 'needs_date'),
- ($NS, 'memory:so-dana-met', 'note', 'memory', 'SO Met Dana', 'At a party.', '{}', 'person:so-dana', '2021-01-01', null, null, null, null, null, 'needs_date');
+ ($NS, 'memory:so-dana-met', 'note', 'memory', 'SO Met Dana', 'At a party.', '{}', 'person:so-dana', '2021-01-01', null, null, null, null, null, 'needs_date'),
+ ($NS, 'memory:so-water', 'note', 'memory', 'SO Water at dawn', 'Kyle waters before work.', '{}', 'project:so-garden', '2025-01-01', null, null, null, null, null, 'needs_date');
 insert into public.link (namespace_id, from_id, to_namespace_id, to_id, role) values ($NS, 'memory:so-gig', $NS, 'person:so-dana', 'mention');
 set local session_replication_role = origin;
 "#;
+
+async fn log_has(tx: &tokio_postgres::Transaction<'_>, line: &str) -> bool {
+    one(
+        tx,
+        "select body from public.entry where id = 'note:so-garden-log'",
+    )
+    .await["body"]
+        .as_str()
+        .unwrap()
+        .contains(line)
+}
 
 async fn one(tx: &tokio_postgres::Transaction<'_>, sql: &str) -> Value {
     tx.query_one(&format!("select to_jsonb(x) from ({sql}) x"), &[])
@@ -40,7 +52,7 @@ async fn one(tx: &tokio_postgres::Transaction<'_>, sql: &str) -> Value {
 }
 
 #[tokio::test]
-async fn notes_leave_to_dos_memories_become_events_and_undo_puts_them_back() {
+async fn notes_leave_to_dos_memories_become_rules_and_undo_puts_them_back() {
     let Ok(url) = std::env::var("MEMR_TEST_PG") else {
         eprintln!("skipped: MEMR_TEST_PG not set (run db/test.sh)");
         return;
@@ -62,7 +74,7 @@ async fn notes_leave_to_dos_memories_become_events_and_undo_puts_them_back() {
 
     let dry = one(&tx, "select private.simpler_organization(true) r").await;
     assert_eq!(dry["r"]["notes_moved_out_of_todos"], 3, "{dry}");
-    assert_eq!(dry["r"]["memories_to_events"], 3, "{dry}");
+    assert_eq!(dry["r"]["memories_to_rules"], 4, "{dry}");
     let done = one(&tx, "select private.simpler_organization() r").await;
     assert_eq!(done["r"]["skipped"], serde_json::json!([]), "{done}");
     assert_eq!(done["r"]["notes_moved_out_of_todos"], 3);
@@ -113,56 +125,46 @@ async fn notes_leave_to_dos_memories_become_events_and_undo_puts_them_back() {
     );
     assert!(log.contains("\"SO Soil prices\""), "{log}");
 
-    let gig = one(&tx, "select kind, type, lane, start_date, date_status, data from public.entry where id = 'memory:so-gig'").await;
+    let gig = one(
+        &tx,
+        "select id, kind, type, data, parent_id from public.entry where id = 'memory:so-gig'",
+    )
+    .await;
     assert_eq!(
         (
             gig["kind"].as_str(),
-            gig["lane"].as_str(),
-            gig["start_date"].as_str(),
-            gig["date_status"].as_str()
+            gig["type"].as_str(),
+            gig["data"]["subkind"].as_str(),
+            gig["parent_id"].as_str()
         ),
-        (
-            Some("event"),
-            Some("band"),
-            Some("2019"),
-            Some("needs_date")
-        ),
+        (Some("note"), Some("note"), Some("rules"), None),
         "{gig}"
     );
-    assert!(
-        gig["data"].get("status").is_none() && gig["data"]["tags"][0] == "music",
-        "{gig}"
-    );
-    assert_eq!(
-        one(
-            &tx,
-            "select lane from public.entry where id = 'memory:so-food'"
-        )
-        .await["lane"],
-        "life"
-    );
+    assert_eq!(gig["data"]["tags"][0], "music", "{gig}");
     assert_eq!(one(&tx, "select count(*) n from public.link where from_id = 'memory:so-gig' and to_id = 'person:so-dana'").await["n"], 1, "links kept");
-    let met = one(
-        &tx,
-        "select kind, parent_id from public.entry where id = 'memory:so-dana-met'",
-    )
-    .await;
     assert_eq!(
-        (met["kind"].as_str(), met["parent_id"].as_str()),
-        (Some("event"), None)
+        one(&tx, &parent("memory:so-dana-met")).await["parent_id"],
+        "person:so-dana",
+        "a rules note stays where the memory was"
     );
-    let dana = one(
-        &tx,
-        "select body from public.entry where id = 'person:so-dana'",
-    )
-    .await;
     assert!(
-        dana["body"]
-            .as_str()
-            .unwrap()
-            .contains("Memory: [[SO Met Dana]]"),
-        "{dana}"
+        log_has(
+            &tx,
+            "The memory note \"SO Water at dawn\" is a rules note now"
+        )
+        .await
     );
+    // New memory notes are refused: a memory is an event.
+    let refused = tx.batch_execute("savepoint m; insert into public.entry (namespace_id, id, kind, type, title) values ((select namespace_id from public.entry where id = 'memory:so-gig'), 'memory:so-new', 'note', 'memory', 'SO New')").await.unwrap_err();
+    assert!(
+        refused
+            .as_db_error()
+            .unwrap()
+            .message()
+            .contains("a memory is an event"),
+        "{refused:?}"
+    );
+    tx.batch_execute("rollback to savepoint m").await.unwrap();
 
     // The rule holds now, with the reason.
     let refused = tx.batch_execute("savepoint s; update public.entry set parent_id = 'todo:so-dig' where id = 'note:so-bed-design'").await.unwrap_err();
@@ -179,14 +181,14 @@ async fn notes_leave_to_dos_memories_become_events_and_undo_puts_them_back() {
     assert_eq!(
         (
             again["r"]["notes_moved_out_of_todos"].as_i64(),
-            again["r"]["memories_to_events"].as_i64()
+            again["r"]["memories_to_rules"].as_i64()
         ),
         (Some(0), Some(0)),
         "nothing left: running it again does nothing"
     );
 
     let undone = one(&tx, "select private.undo_simpler_organization() n").await;
-    assert!(undone["n"].as_i64().unwrap() >= 9, "{undone}");
+    assert!(undone["n"].as_i64().unwrap() >= 10, "{undone}");
     assert_eq!(
         one(&tx, &parent("note:so-bed-design")).await["parent_id"],
         "todo:so-dig"
