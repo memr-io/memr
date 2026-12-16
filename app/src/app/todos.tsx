@@ -9,6 +9,7 @@ import { Choice } from "../ui/form";
 import { NotesBody } from "../ui/NotesBody";
 import { Screen } from "../ui/Screen";
 import { useSay } from "../ui/status";
+import { Busy } from "../ui/Busy";
 
 const VIEWS: [TodoView, string][] = [["open", "Open"], ["plan", "Plan"], ["done", "Done"]];
 
@@ -33,7 +34,7 @@ export default function Todos() {
         ) : null}
       </View>
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {!v && q.isPending ? <Meta>Loading…</Meta> : null}
+      {!v && q.isPending ? <Busy /> : null}
       {v ? <NotesBody v={v} act={act} showDone={false} onShowDone={() => {}} /> : null}
     </Screen>
   );

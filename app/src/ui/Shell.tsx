@@ -9,6 +9,7 @@ import { caps, ext } from "../core/shared";
 import { TABS, UNTABBED } from "../core/routes";
 import { OutIcon, TabIcon } from "./icons";
 import { useWide } from "./layout";
+import { Updating } from "./Busy";
 import { StatusLine, StatusProvider } from "./status";
 import { NamespaceSwitcher } from "./Namespaces";
 import { SearchBox } from "./SearchBox";
@@ -131,6 +132,7 @@ function Header() {
       {caps().version && wide ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
       <NamespaceSwitcher />
       <View style={{ flex: 1 }} />
+      <Updating />
       <SearchBox ref={box} />
     </View>
   );

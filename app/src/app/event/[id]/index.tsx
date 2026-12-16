@@ -15,6 +15,7 @@ import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { radius, useTheme } from "../../../ui/theme";
+import { Busy } from "../../../ui/Busy";
 
 export default function EventPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -27,7 +28,7 @@ export default function EventPage() {
     const gone = q.error instanceof ApiError && q.error.status === 404;
     return <Screen title={gone ? "Not found" : "Couldn't load the event"}><Meta>{gone ? "This event no longer exists." : errorText(q.error)}</Meta>{gone ? null : <Btn text="Retry" onPress={() => void q.refetch()} />}</Screen>;
   }
-  if (!e) return <Screen title="…"><Meta>Loading…</Meta></Screen>;
+  if (!e) return <Screen title="…"><Busy /></Screen>;
   const flag = e.meta?.needs_detail as { question?: string } | undefined;
   return (
     <Screen title={plain(e.title)}>

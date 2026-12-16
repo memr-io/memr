@@ -15,6 +15,7 @@ import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
 import { useTheme } from "../../ui/theme";
 import { PageTree } from "../../ui/Trees";
+import { Busy } from "../../ui/Busy";
 
 const VIEWS: [TodoView, string][] = [["tree", "Inside"], ["open", "Open"], ["plan", "Plan"], ["done", "Done"]];
 
@@ -67,7 +68,7 @@ export default function Page() {
         onAdd={(e) => act.add({ kind: e.kind, name: e.name, parent_id: scope.id, ...(e.kind === "todo" ? { meta: { status: "open" } } : {}) })} /> : null}
       {scope && !emptyPage ? <Seg label="Show" value={todoView} options={VIEWS} onChange={(view) => router.setParams({ view: view === "tree" ? undefined : view })} /> : null}
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {!v && q.isPending ? <Meta>Loading…</Meta> : null}
+      {!v && q.isPending ? <Busy /> : null}
       {v && scope ? <NotesBody v={v} act={act} showDone={treeShowDone} onShowDone={(on) => router.setParams({ done: on ? "1" : undefined })} /> : null}
       {scope ? <Backlinks items={scope.backlinks} /> : null}
     </Screen>

@@ -10,6 +10,7 @@ import { Btn, Meta, Tag } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { useSay } from "../ui/status";
 import { radius, useTheme } from "../ui/theme";
+import { Busy } from "../ui/Busy";
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -28,7 +29,7 @@ export default function Changes() {
     <Screen title="Recent changes">
       <Meta>{canUndo ? "Every change applies at once, and any change can be undone. If something was edited again since, undo that later change first." : "Every change, newest first."}</Meta>
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {q.isPending ? <Meta>Loading…</Meta> : null}
+      {q.isPending ? <Busy /> : null}
       {q.data && !q.data.length ? <Meta>Nothing yet.</Meta> : null}
       <View role="list" style={{ gap: 8 }}>
         {(q.data ?? []).map((c) => <Card key={c.change} c={c} canUndo={canUndo} onUndo={() => undo.mutate(c.change)} busy={undo.isPending} />)}

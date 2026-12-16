@@ -6,11 +6,12 @@ import { api, plain } from "../../../core/shared";
 import { Btn, Meta } from "../../../ui/bits";
 import { EntityEditor } from "../../../ui/EntityEditor";
 import { Screen } from "../../../ui/Screen";
+import { Busy } from "../../../ui/Busy";
 
 export default function EditEntry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useQuery({ queryKey: ["entity", id, "edit"], queryFn: () => api.entity(id) });
   if (q.error) return <Screen title="Couldn't load it"><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></Screen>;
-  if (!q.data) return <Screen title="…"><Meta>Loading…</Meta></Screen>;
+  if (!q.data) return <Screen title="…"><Busy /></Screen>;
   return <Screen title={`Edit ${q.data.kind}: ${plain(q.data.name)}`}><EntityEditor key={q.data.id} en={q.data} /></Screen>;
 }

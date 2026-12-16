@@ -7,6 +7,7 @@ import { useNotes, type useTodoActions } from "../core/notes";
 import { Btn, EntryLink, Meta, Tag, WhoTag } from "./bits";
 import { Check } from "./Check";
 import { size, useTheme } from "./theme";
+import { Busy } from "./Busy";
 
 function useFolds() {
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -86,7 +87,7 @@ export function PageTree({ currentId }: { currentId: string }) {
   };
   return (
     <View role="navigation" aria-label="Page tree" style={styles.pageTree}>
-      {q.isPending ? <Meta>Loading…</Meta> : null}
+      {q.isPending ? <Busy /> : null}
       {nodes.length ? <View role="list">{nodes.map((n) => item(n, 0))}</View> : null}
     </View>
   );
