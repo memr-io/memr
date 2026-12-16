@@ -632,6 +632,7 @@ fn each_id(a: &mut Value, f: &mut impl FnMut(&mut String)) {
 pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
     match name {
         "add" | "search" => Some(match three_kinds(a) {
+            Ok(a) if name == "add" => call_entry_tool(cx, name, &memory_as(a, MEMORY_AS)).await,
             Ok(a) => call_entry_tool(cx, name, &a).await,
             Err(e) => Err(e),
         }),
@@ -658,6 +659,43 @@ pub(crate) fn three_kinds(a: &Value) -> R {
     }
     a.as_object_mut().unwrap().remove("type");
     Ok(a)
+}
+
+/// What `add` makes of a memory (`kind memory`, or `kind note` with `type memory`). Memories are going away: the simpler
+/// organization migration turns the stored ones into something else, and new ones should become the same thing. Which
+/// thing is still to be decided, so the choice is this one constant.
+// the other choices wait on the decision
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemoryAs {
+    /// A memory note, as before.
+    MemoryNote,
+    /// A plain note.
+    Note,
+    /// An event: the name is its title, the lane `life` unless one is given, and with no date it needs one.
+    Event,
+}
+
+pub(crate) const MEMORY_AS: MemoryAs = MemoryAs::MemoryNote;
+
+pub(crate) fn memory_as(mut a: Value, to: MemoryAs) -> Value {
+    if a.get("kind").and_then(Value::as_str) != Some("memory") {
+        return a;
+    }
+    match to {
+        MemoryAs::MemoryNote => {}
+        MemoryAs::Note => a["kind"] = json!("note"),
+        MemoryAs::Event => {
+            a["kind"] = json!("event");
+            let o = a.as_object_mut().unwrap();
+            if let Some(name) = o.remove("name") {
+                o.entry("title").or_insert(name);
+            }
+            o.entry("lane").or_insert(json!("life"));
+            o.remove("subkind");
+        }
+    }
+    a
 }
 
 /// The tools that read and write entries.
@@ -2992,5 +3030,31 @@ fn set_event_dates(
         ("date_status", json!(st.as_str())),
     ] {
         row[k] = v;
+    }
+}
+
+#[cfg(test)]
+mod memory_as_tests {
+    use super::{MemoryAs, memory_as};
+    use serde_json::json;
+
+    #[test]
+    fn a_memory_becomes_what_the_switch_says() {
+        let m =
+            json!({"kind": "memory", "name": "First gig", "subkind": "x", "source": "from-sam"});
+        assert_eq!(memory_as(m.clone(), MemoryAs::MemoryNote), m);
+        assert_eq!(memory_as(m.clone(), MemoryAs::Note)["kind"], "note");
+        let e = memory_as(m, MemoryAs::Event);
+        assert_eq!(
+            e,
+            json!({"kind": "event", "title": "First gig", "lane": "life", "source": "from-sam"})
+        );
+        let laned = memory_as(
+            json!({"kind": "memory", "name": "Tour", "lane": "band"}),
+            MemoryAs::Event,
+        );
+        assert_eq!(laned["lane"], "band");
+        let other = json!({"kind": "person", "name": "Sam"});
+        assert_eq!(memory_as(other.clone(), MemoryAs::Event), other);
     }
 }
