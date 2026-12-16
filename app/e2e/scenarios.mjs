@@ -217,7 +217,7 @@ export const scenarios = [
       await pick.selectOption(found);
       page.once("dialog", (dlg) => dlg.accept());
       await page.getByRole("button", { name: "Merge", exact: true }).click();
-      await page.waitForFunction(() => location.pathname.startsWith("/people"), null, T);
+      await page.waitForFunction(() => /\/people(\?|\/|$)/.test(location.pathname + location.search), null, T);
       const ev = await d.api("GET", `events/${encodeURIComponent(show)}`);
       assert.deepEqual(ev.links.map((l) => l.entity_id), [found]);
       assert.ok(!(await d.api("GET", "entities")).some((e) => e.id === old), "the old place is deleted");
@@ -234,7 +234,7 @@ export const scenarios = [
       await page.getByText("1 entry sits inside it.").waitFor(T);
       page.once("dialog", (dlg) => dlg.accept());
       await page.getByRole("button", { name: "Delete this page…" }).click();
-      await page.waitForFunction(() => location.pathname.startsWith("/pages"), null, T);
+      await page.waitForFunction(() => /\/pages(\?|\/|$)/.test(location.pathname), null, T);
       assert.equal((await d.api("GET", `entities/${encodeURIComponent(todo)}`)).project ?? null, null, "the to-do moved to the top level");
       assert.deepEqual(page.errors, []);
     },
