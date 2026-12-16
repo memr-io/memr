@@ -13,6 +13,8 @@ import { Btn, Chip, Meta } from "./bits";
 import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
 import { MdEditor } from "./MdEditor";
 import { useSay } from "./status";
+import { confirm } from "./confirm";
+import { deleteEntry, describeTies, mergeEntry, tiesOf } from "../lib/merge";
 
 const IMPORTANCE: [number, string][] = Array.from({ length: 10 }, (_, i) => [10 - i, String(10 - i)]);
 
@@ -36,6 +38,83 @@ function useTodoChoices(en: EntityDetail) {
       return { blockers, projects: projectList, assignees };
     },
   });
+}
+
+/** What it is called in "Delete this …": its kind for people, places, orgs and to-dos, else "page". */
+const noun = (kind: string) => (kind === "todo" ? "to-do" : isLifeEntity(kind) ? kind : "page");
+
+/** Entries of the same kind this one could be merged into, by name. */
+function useMergeChoices(en: EntityDetail, on: boolean) {
+  return useQuery({
+    queryKey: ["merge-choices", en.id],
+    enabled: on,
+    queryFn: async () => {
+      const rows = isLifeEntity(en.kind)
+        ? (await api.entities()).filter((e) => e.kind === en.kind)
+        : await api.notes(en.kind, en.kind === "todo" ? "open,in_progress,done,archived" : undefined);
+      return rows.filter((r) => r.id !== en.id).map((r) => ({ id: r.id, name: r.name })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+  });
+}
+
+/** Delete this entry, or merge it into another of its kind; each says first what links to it. */
+function DeleteOrMerge({ en, onProblems }: { en: EntityDetail; onProblems: (p: string[]) => void }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const say = useSay();
+  const [merging, setMerging] = useState(false);
+  const [into, setInto] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ties = useQuery({ queryKey: ["ties", en.id], queryFn: () => tiesOf(api, en) });
+  const targets = useMergeChoices(en, merging);
+  const what = noun(en.kind);
+  const t = ties.data;
+  async function run(f: () => Promise<string>) {
+    setBusy(true);
+    try {
+      say(await f());
+      // Everything else is re-read; what was about the deleted entry is not (it would only answer "not found").
+      await qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(en.id) });
+      const home = isLifeEntity(en.kind) ? `/people?kind=${en.kind}` : en.kind === "todo" ? "/todos" : "/pages";
+      router.replace((t?.parent ? entryPath(t.parent.kind, t.parent.id) : home) as never);
+    } catch (err) {
+      onProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    const tt = t ?? (await tiesOf(api, en));
+    const inside = tt.children.length ? ` What is inside it moves up to ${tt.parent ? `“${tt.parent.name}”` : "the top level"}.` : "";
+    if (!(await confirm(`Delete “${en.name}”? ${describeTies(tt)}${inside} You can undo it from Recent changes.`, "Delete"))) return;
+    await run(async () => { await deleteEntry(api, en, tt); return "Deleted. Undo it from Recent changes."; });
+  }
+  async function merge() {
+    const target = targets.data?.find((x) => x.id === into);
+    if (!target) return onProblems([`Pick the ${what} to merge it into.`]);
+    const tt = t ?? (await tiesOf(api, en));
+    if (!(await confirm(`Merge “${en.name}” into “${target.name}”? ${describeTies(tt)} All of that moves to “${target.name}”, then “${en.name}” is deleted. Each step can be undone from Recent changes.`, "Merge"))) return;
+    await run(() => mergeEntry(api, en, target, tt));
+  }
+  const options: [string, string][] = [["", targets.isLoading ? "Loading…" : `Pick a ${what}`], ...(targets.data ?? []).map((x): [string, string] => [x.id, x.name])];
+  return (
+    <View style={{ gap: 8 }}>
+      {t ? <Meta>{describeTies(t)}</Meta> : null}
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        <Btn text={`Delete this ${what}…`} tone="danger" disabled={busy} onPress={() => void remove()} />
+        <Btn text="Merge into…" disabled={busy} onPress={() => setMerging((x) => !x)} />
+      </View>
+      {merging ? (
+        <Field label="Merge into" hint={`its links, events and what is inside it move to the ${what} you pick, then this one is deleted`}>
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <Choice label="Merge into" value={into} options={options} onChange={setInto} />
+            <Btn text="Merge" tone="danger" disabled={busy || !into} onPress={() => void merge()} />
+          </View>
+          {targets.data && !targets.data.length ? <Meta>No other {what} to merge into.</Meta> : null}
+        </Field>
+      ) : null}
+    </View>
+  );
 }
 
 export function EntityEditor({ en }: { en: EntityDetail }) {
@@ -155,7 +234,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
         </>
       ) : null}
       <Field label={isNote ? "Detail" : "Write-up"}><MdEditor label={isNote ? "Detail" : "Write-up"} value={f.detail} onChange={set("detail")} rows={9} /></Field>
-      <More title="More options" hint="confidence, visibility, source" open={more} onToggle={() => setMore((x) => !x)}>
+      <More title="More options" hint="confidence, visibility, source, delete, merge" open={more} onToggle={() => setMore((x) => !x)}>
         <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
           <Field label="Confidence"><Choice label="Confidence" value={f.confidence} options={CONFIDENCE as [EntityDetail["confidence"], string][]} onChange={set("confidence")} /></Field>
           <Field label="Visibility"><Choice label="Visibility" value={f.visibility} options={VISIBILITY as [EntityDetail["visibility"], string][]} onChange={set("visibility")} /></Field>
@@ -167,6 +246,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
         </Field>
         <Field label="Source"><Input label="Source" value={f.source} onChangeText={set("source")} /></Field>
         <Meta>Leave it as it is and you're added to the sources. The kind ({en.kind}) is part of its id and can't change.</Meta>
+        {more ? <DeleteOrMerge en={en} onProblems={setProblems} /> : null}
       </More>
       <Problems list={problems} />
       <View style={{ flexDirection: "row", gap: 8 }}>
