@@ -59,11 +59,8 @@ test("pathTo walks from a root down to a page, and is empty for a page not in th
   assert.deepEqual(pathTo(tree, "zzz"), []);
 });
 
-test("the Notes view's type chips: an unknown type is all, and one type lists its notes from any depth by name", async () => {
-  const { noteType, notesOfType } = await import("../src/lib/projects.ts");
-  assert.equal(noteType("place"), "place");
-  assert.equal(noteType("nonsense"), "");
-  assert.equal(noteType(undefined), "");
+test("one type's notes, from any depth, by name", async () => {
+  const { notesOfType } = await import("../src/lib/projects.ts");
   const tree = nestProjects([{ ...p("a", "Work"), kind: "project" }, { ...p("b", "Zebra", "a"), kind: "topic" }, { ...p("c", "apple"), kind: "topic" }], []);
   assert.deepEqual(notesOfType(tree, "topic").map((n) => [n.name, n.children.length]), [["apple", 0], ["Zebra", 0]]);
 });

@@ -58,20 +58,24 @@ test("adding a to-do puts it in the list", async () => {
   await page.close();
 });
 
-test("the pages outline nests and folds, with open counts", async () => {
+test("the notes explorer nests and folds, with open counts, and other types in folders", async () => {
   const page = await h.open("/notes");
   await page.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
-  assert.ok(await page.getByRole("link", { name: "Beta program" }).isVisible(), "nested pages show unfolded");
+  assert.equal(await page.getByRole("link", { name: "Beta program" }).count(), 0, "nested pages start folded");
+  await page.getByRole("button", { name: "Expand Acme Notes" }).click();
+  await page.getByRole("button", { name: "Expand Launch" }).click();
+  await page.getByRole("link", { name: "Beta program" }).waitFor();
   await page.getByRole("button", { name: "Collapse Acme Notes" }).click();
   await page.getByRole("link", { name: "Beta program" }).waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Expand Acme Notes" }).click();
-  await page.getByRole("link", { name: "Beta program" }).waitFor();
-  assert.ok(await page.getByText("memory", { exact: true }).isVisible(), "a page that is not a project shows its kind");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "House: finish basement" }) }).first();
+  assert.match(await row.innerText(), /\d/, "a page with open to-dos shows how many");
+  assert.ok(await page.getByRole("button", { name: /^Memories, \d+$/ }).isVisible(), "a memory note is in its folder");
   await page.close();
 });
 
 test("a page shows where it sits, its working notes and what is inside", async () => {
   const page = await h.open("/notes");
+  await page.getByRole("button", { name: "Expand Acme Notes" }).click();
   await page.getByRole("link", { name: "Launch" }).click();
   await page.waitForURL(/\/notes\/project(%3A|:)launch$/);
   await page.getByRole("heading", { name: "Launch", level: 2 }).waitFor();
@@ -179,42 +183,86 @@ test("a page that no longer exists says so", async () => {
   await page.close();
 });
 
-test("Notes' People chip lists people, places and orgs by name, adds one, and opens it; /people still goes there", async () => {
+test("/people opens Notes' People folder; added people are listed in it by name, and a person's page has the explorer", async () => {
   const page = await h.open("/people");
   await page.waitForURL(/\/notes\?type=person$/, { timeout: 15_000 });
   const side = page.getByTestId("sidebar");
   assert.equal(await side.getByRole("tab", { name: /Notes/ }).getAttribute("aria-selected"), "true");
-  await page.getByText("No people yet.").waitFor();
+  const tree = page.getByRole("navigation", { name: "Note tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor();
+  assert.equal(await page.getByRole("group", { name: "Type" }).count(), 0, "no type chips");
+  // No people yet, so no People folder; adding one (the folder the address asked for is the first kind) makes it.
+  assert.equal(await tree.getByRole("button", { name: /^People/ }).count(), 0);
   const add = page.getByRole("form", { name: "Add" });
   for (const name of ["Zoe Park", "Ana Lima"]) {
     await add.getByRole("textbox", { name: "Name" }).fill(name);
-    await add.getByRole("button", { name: "Add" }).click();
-    await page.getByRole("link", { name }).waitFor();
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await tree.getByRole("link", { name }).waitFor();
   }
-  const names = await page.getByRole("list", { name: "People" }).getByRole("link").allInnerTexts();
-  assert.deepEqual(names, ["Ana Lima", "Zoe Park"]);
-  // Places is the next type: its own list, its own add form, and its place in the address.
-  await page.getByRole("group", { name: "Type" }).getByRole("button", { name: "Places" }).click();
-  await page.waitForURL(/\/notes\?type=place$/);
-  await page.getByText("No places yet.").waitFor();
-  assert.ok(await page.getByPlaceholder("Add a place…").isVisible());
-  await page.getByRole("group", { name: "Type" }).getByRole("button", { name: "People" }).click();
-  await page.waitForURL(/\/notes\?type=person$/);
-  await page.getByRole("link", { name: "Ana Lima" }).click();
+  assert.equal(await tree.getByRole("button", { name: "People, 2" }).getAttribute("aria-expanded"), "true");
+  assert.deepEqual(await tree.getByRole("list", { name: "People" }).getByRole("link").allInnerTexts(), ["Ana Lima", "Zoe Park"]);
+  // A person's page: the same explorer beside it, People open and them marked.
+  await tree.getByRole("link", { name: "Ana Lima" }).click();
   await page.waitForURL(/\/entry\/person%3Aana-lima$/);
   await page.getByRole("heading", { name: "Ana Lima", level: 2 }).waitFor();
+  const beside = page.getByRole("navigation", { name: "Note tree" });
+  assert.equal(await beside.getByRole("link", { name: "Ana Lima" }).getAttribute("aria-current"), "page");
+  assert.equal(await beside.getByRole("button", { name: "People, 2" }).getAttribute("aria-expanded"), "true");
+  assert.equal(await beside.getByRole("button", { name: "Topics, 1" }).getAttribute("aria-expanded"), "false");
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
-test("an old /pages address opens the note at /notes, and a type chip lists one type", async () => {
-  const page = await h.open("/pages/project%3Alaunch");
-  await page.waitForURL(/\/notes\/project(%3A|:)launch$/, { timeout: 15_000 });
-  const all = await h.open("/pages");
-  await all.waitForURL(/\/notes$/, { timeout: 15_000 });
-  await all.getByRole("group", { name: "Type" }).getByRole("button", { name: "Projects" }).click();
-  await all.waitForURL(/\/notes\?type=project$/);
-  await all.getByRole("link", { name: "Launch" }).first().waitFor();
-  assert.deepEqual([...page.errors, ...all.errors], []);
-  await page.close(); await all.close();
+test("the Notes tab is an explorer: top-level projects and notes, then type folders with counts, and it works from the keyboard", async () => {
+  const old = await h.open("/pages/project%3Alaunch");
+  await old.waitForURL(/\/notes\/project(%3A|:)launch$/, { timeout: 15_000 });
+  const page = await h.open("/pages");
+  await page.waitForURL(/\/notes$/, { timeout: 15_000 });
+  const tree = page.getByRole("navigation", { name: "Note tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
+  assert.ok(await tree.getByRole("link", { name: "House: finish basement" }).isVisible());
+  // A topic at the top lives in its folder, which is closed until opened, and lists nothing until then.
+  const topics = tree.getByRole("button", { name: "Topics, 1" });
+  assert.equal(await topics.getAttribute("aria-expanded"), "false");
+  assert.equal(await tree.getByRole("link", { name: "MCP connectors" }).count(), 0);
+  await topics.click();
+  await tree.getByRole("link", { name: "MCP connectors" }).waitFor();
+  // Keyboard: arrows move between entries, right opens a branch, left closes it.
+  const acme = tree.getByRole("link", { name: "Acme Notes" });
+  await acme.focus();
+  await page.keyboard.press("ArrowRight");
+  await tree.getByRole("link", { name: "Launch", exact: true }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Backlog");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
+  await tree.getByRole("link", { name: "Launch", exact: true }).waitFor({ state: "detached" });
+  await page.keyboard.press("End");
+  assert.match(await page.evaluate(() => document.activeElement?.textContent), /^›Memories1$/, "folders come last");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "MCP connectors");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
+  await tree.getByRole("link", { name: "MCP connectors" }).waitFor({ state: "detached" });
+  // /notes?type=topic opens that folder; a topic's page marks it there.
+  await page.goto(page.url() + "?type=topic");
+  await tree.getByRole("link", { name: "MCP connectors" }).click();
+  await page.waitForURL(/\/notes\/topic(%3A|:)mcp$/);
+  await page.waitForFunction(() => document.querySelector('[aria-label="Note tree"] [aria-current="page"]')?.textContent === "MCP connectors");
+  assert.deepEqual([...old.errors, ...page.errors], []);
+  await old.close(); await page.close();
+});
+
+test("on a phone the Notes tab's explorer fills the screen and a note's page has it behind a button", async () => {
+  const page = await h.open("/notes", { viewport: PHONE });
+  const tree = page.getByRole("navigation", { name: "Note tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
+  await tree.getByRole("button", { name: "Topics, 1" }).click();
+  await tree.getByRole("link", { name: "MCP connectors" }).click();
+  await page.getByRole("heading", { name: "MCP connectors", level: 2 }).waitFor();
+  assert.equal(await page.getByRole("navigation", { name: "Note tree" }).count(), 0);
+  await page.getByRole("button", { name: "Note tree" }).click();
+  assert.equal(await page.getByRole("navigation", { name: "Note tree" }).getByRole("link", { name: "MCP connectors" }).getAttribute("aria-current"), "page");
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });

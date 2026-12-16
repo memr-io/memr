@@ -2,6 +2,7 @@
 // opens as a page.
 import { useQuery } from "@tanstack/react-query";
 import { Link, Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 import { errorText, useTodoActions } from "../../../core/notes";
 import { entryPath } from "../../../core/markdown";
@@ -19,6 +20,7 @@ import { useTheme } from "../../../ui/theme";
 import { TicketLog } from "../../../ui/EventRow";
 import { laneLook, useLanes } from "../../../core/lanes";
 import { Busy } from "../../../ui/Busy";
+import { WithExplorer } from "../../../ui/Explorer";
 
 const PEOPLE = ["person", "place", "org"];
 
@@ -67,9 +69,10 @@ export default function Entry() {
     (en.due_effective ?? meta.due) ? `due ${en.due_effective ?? meta.due}` : "",
     en.lane ? `on the timeline in ${laneLook(lanes, en.lane, t).label}` : "",
   ].filter(Boolean).join(" · ") : "";
-  return (
+  const screen = (toggle: ReactNode) => (
     <Screen title={plain(en.name)}>
       <Trail items={trail} label="Where this is" />
+      {toggle}
       <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
         <Tag text={en.subkind ? `${en.kind} · ${en.subkind}` : en.kind} />
         {(en as { private?: boolean }).private ? <Tag text="private" /> : null}
@@ -101,6 +104,8 @@ export default function Entry() {
       <Meta>Confidence: {en.confidence}{en.source ? ` · Source: ${en.source}` : ""}</Meta>
     </Screen>
   );
+  // a person, place or org (any entry but a to-do) has the note explorer beside it, with its folder open
+  return en.kind === "todo" ? screen(null) : <WithExplorer currentId={en.id}>{screen}</WithExplorer>;
 }
 
 function Chain({ id, chain }: { id: string; chain: ReturnType<typeof analyseTodos> }) {
