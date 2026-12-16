@@ -631,11 +631,33 @@ fn each_id(a: &mut Value, f: &mut impl FnMut(&mut String)) {
 
 pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
     match name {
-        "get" | "add" | "update" | "search" | "link" | "lanes" => {
-            Some(call_entry_tool(cx, name, a).await)
-        }
+        "add" | "search" => Some(match three_kinds(a) {
+            Ok(a) => call_entry_tool(cx, name, &a).await,
+            Err(e) => Err(e),
+        }),
+        "get" | "update" | "link" | "lanes" => Some(call_entry_tool(cx, name, a).await),
         _ => call_project_tool(cx, name, a).await,
     }
+}
+
+/// The three kinds the tools present (todo, event, note with a type) as the kinds stored: `kind: note, type: place` is
+/// `kind: place`, as the old names still say. A type with another kind is refused rather than guessed.
+pub(crate) fn three_kinds(a: &Value) -> R {
+    let Some(ty) = a.get("type").and_then(Value::as_str) else {
+        return Ok(a.clone());
+    };
+    let mut a = a.clone();
+    match a.get("kind").and_then(Value::as_str) {
+        None | Some("note") => a["kind"] = json!(ty),
+        Some(k) if k == ty => {}
+        Some(k) => {
+            return Err(format!(
+                "type is for notes: give kind note with type {ty}, or kind {k} with no type. Nothing was done."
+            ));
+        }
+    }
+    a.as_object_mut().unwrap().remove("type");
+    Ok(a)
 }
 
 /// The tools that read and write entries.

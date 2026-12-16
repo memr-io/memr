@@ -15,7 +15,7 @@
  {
   "name": "search",
   "title": "Search and list",
-  "description": "Find events and notes (people, places, orgs, memories, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With a note kind and no query: those notes, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
+  "description": "Find events and notes (people, places, orgs, memories, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With kind todo, or kind note and a type, and no query: those entries, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -24,7 +24,7 @@
      "minLength": 2
     },
     "kind": {
-     "description": "Only this kind. With no query, a note kind lists those notes, most recently edited first (open todos first, by due date)",
+     "description": "Only this kind: todo, event or note (with type; note alone is plain notes). Old names (person, project...) still work. With no query, lists those, most recently edited first (open to-dos first, by due date)",
      "type": "string",
      "enum": [
       "event",
@@ -37,6 +37,21 @@
       "goal",
       "note",
       "todo",
+      "scratch"
+     ]
+    },
+    "type": {
+     "description": "With kind note: only notes of this type",
+     "type": "string",
+     "enum": [
+      "note",
+      "project",
+      "person",
+      "place",
+      "org",
+      "topic",
+      "goal",
+      "memory",
       "scratch"
      ]
     },
@@ -168,11 +183,12 @@
  {
   "name": "add",
   "title": "Add an event or note",
-  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): person, place, org, memory, project, topic, goal, note, todo or scratch. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
+  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): kind todo, or kind note with a type (project, person, place, org, topic, goal, scratch; default a plain note). Nesting: a to-do can sit inside anything, a note only inside a note, an event only inside an event. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
   "inputSchema": {
    "type": "object",
    "properties": {
     "kind": {
+     "description": "todo, event or note (with type). Old names (person, place, project...) are shorthand for a note of that type",
      "type": "string",
      "enum": [
       "event",
@@ -185,6 +201,21 @@
       "goal",
       "note",
       "todo",
+      "scratch"
+     ]
+    },
+    "type": {
+     "description": "With kind note: its type (default note, a plain note). The old kind names (kind person, project...) still work as shorthand",
+     "type": "string",
+     "enum": [
+      "note",
+      "project",
+      "person",
+      "place",
+      "org",
+      "topic",
+      "goal",
+      "memory",
       "scratch"
      ]
     },
@@ -317,7 +348,7 @@
      }
     },
     "parent_id": {
-     "description": "The page or event this sits inside: for a note, a page id (any page or to-do can have a parent; a to-do can also sit inside an event, as one of its tasks); for an event, an event such as a role or a trip",
+     "description": "What this sits inside: for a to-do, anything (a note, an event or another to-do; inside an event it is one of its tasks); for a note, another note (a project, a topic...); for an event, an event such as a role or a trip",
      "type": "string"
     },
     "confidence": {

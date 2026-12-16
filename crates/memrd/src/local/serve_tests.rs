@@ -2166,3 +2166,120 @@ async fn a_field_asks_the_deployment_for_suggestions() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "no field");
 }
+
+/// The tools present three kinds (todo, event, note with a type), keep the old kind names, and refuse a note put inside
+/// a to-do with the reason (a to-do still goes anywhere; a to-do's own log may sit inside it).
+#[tokio::test]
+async fn three_kinds_and_the_nesting_rule() {
+    let (Ok(admin), Ok(app_url)) = (
+        std::env::var("MEMR_TEST_PG"),
+        std::env::var("MEMR_TEST_PG_APP"),
+    ) else {
+        return;
+    };
+    let mut pg = Pg::connect(&admin).await.unwrap();
+    pg.bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
+    let app = app_with(app_url, Box::new(LocalEntitlements));
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let place = tool(
+        &app,
+        "add",
+        json!({"kind":"note","type":"place","name":format!("Theater {tag}")}),
+    )
+    .await;
+    assert!(
+        place["id"].as_str().unwrap().starts_with("place:"),
+        "{place}"
+    );
+    let old = tool(
+        &app,
+        "add",
+        json!({"kind":"project","name":format!("Shed {tag}")}),
+    )
+    .await;
+    assert!(
+        old["id"].as_str().unwrap().starts_with("project:"),
+        "old names still work"
+    );
+    let found = tool(
+        &app,
+        "search",
+        json!({"kind":"note","type":"place","query":format!("Theater {tag}")}),
+    )
+    .await;
+    assert!(
+        found.to_string().contains(place["id"].as_str().unwrap()),
+        "{found}"
+    );
+    let mixed = tool_text(
+        &app,
+        "add",
+        json!({"kind":"todo","type":"place","name":"x"}),
+    )
+    .await;
+    assert!(mixed.contains("type is for notes"), "{mixed}");
+
+    let todo = tool(
+        &app,
+        "add",
+        json!({"kind":"todo","name":format!("Paint {tag}"),"parent_id":old["id"]}),
+    )
+    .await;
+    let sub = tool(
+        &app,
+        "add",
+        json!({"kind":"todo","name":format!("Buy paint {tag}"),"parent_id":todo["id"]}),
+    )
+    .await;
+    assert!(sub["id"].is_string(), "a to-do sits inside a to-do");
+    let refused = tool_text(
+        &app,
+        "add",
+        json!({"kind":"note","name":format!("Colours {tag}"),"parent_id":todo["id"]}),
+    )
+    .await;
+    assert!(
+        refused.contains("a note can't sit inside a to-do"),
+        "{refused}"
+    );
+    let note = tool(
+        &app,
+        "add",
+        json!({"kind":"note","name":format!("Colours {tag}"),"parent_id":old["id"]}),
+    )
+    .await;
+    let moved = tool_text(
+        &app,
+        "update",
+        json!({"id":note["id"],"changes":{"parent_id":todo["id"]}}),
+    )
+    .await;
+    assert!(moved.contains("a note can't sit inside a to-do"), "{moved}");
+    let log = tool(&app, "add", json!({"kind":"note","subkind":"log","name":format!("Paint {tag}: log"),"parent_id":todo["id"]})).await;
+    assert!(log["id"].is_string(), "a to-do's own log may sit inside it");
+    let ev = tool(&app, "add", json!({"kind":"event","title":format!("Show {tag}"),"lane":"life","start":"2004","confidence":"confirmed","source":"from-test"})).await;
+    let in_event = tool_text(
+        &app,
+        "add",
+        json!({"kind":"note","name":format!("Seats {tag}"),"parent_id":ev["id"]}),
+    )
+    .await;
+    assert!(
+        in_event.contains("a note can only sit inside another note"),
+        "{in_event}"
+    );
+    let ev_in_note = tool_text(&app, "add", json!({"kind":"event","title":format!("Gig {tag}"),"lane":"life","start":"2005","confidence":"confirmed","source":"from-test","parent_id":old["id"]})).await;
+    assert!(
+        ev_in_note.contains("an event can only sit inside another event"),
+        "{ev_in_note}"
+    );
+    let task = tool(
+        &app,
+        "add",
+        json!({"kind":"todo","name":format!("Book seats {tag}"),"parent_id":ev["id"]}),
+    )
+    .await;
+    assert!(task["id"].is_string(), "a to-do sits inside an event");
+}
