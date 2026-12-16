@@ -1,7 +1,7 @@
 // One entry that is not a page: a to-do (status, its chain, what it waits on), or a person, place or org (their events). A page
 // opens as a page.
 import { useQuery } from "@tanstack/react-query";
-import { Link, Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Link, Redirect, useLocalSearchParams, usePathname, useRouter } from "expo-router";
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 import { errorText, useTodoActions } from "../../../core/notes";
@@ -20,7 +20,7 @@ import { useTheme } from "../../../ui/theme";
 import { TicketLog } from "../../../ui/EventRow";
 import { laneLook, useLanes } from "../../../core/lanes";
 import { Busy } from "../../../ui/Busy";
-import { WithExplorer } from "../../../ui/Explorer";
+import { WithExplorer, notesPath } from "../../../ui/Explorer";
 
 const PEOPLE = ["person", "place", "org"];
 
@@ -31,6 +31,8 @@ export default function Entry() {
   const router = useRouter();
   const say = useSay();
   const act = useTodoActions(say);
+  // opened inside the Notes tab (/notes/entry/<id>), a renamed entry stays inside it
+  const inNotes = usePathname().startsWith("/notes/");
   const q = useQuery({
     queryKey: ["entity", id],
     queryFn: async () => {
@@ -50,7 +52,7 @@ export default function Entry() {
   if (!q.data) return <Screen title="…"><Busy /></Screen>;
   const { en, chain, tree } = q.data;
   // Pages open as pages; a renamed entry has a new id, so the old address shows the new one.
-  if (isPageKind(en.kind) || en.id !== id) return <Redirect href={entryPath(en.kind, en.id) as never} />;
+  if (isPageKind(en.kind) || en.id !== id) return <Redirect href={(inNotes ? notesPath : entryPath)(en.kind, en.id) as never} />;
   const isNote = !PEOPLE.includes(en.kind);
   const meta = (en.meta ?? {}) as { tags?: string[]; status?: string; due?: string; assignee?: string; claimed_by?: string; claimed_at?: string };
   const status = meta.status ?? "open";
