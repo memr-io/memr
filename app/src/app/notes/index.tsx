@@ -1,43 +1,36 @@
-// Every note: the outline (each nested under its parent, with its open to-dos counted), or one type of note (?type=): projects,
-// topics, goals and plain notes as a list, people, places and orgs as their own list.
-import { useLocalSearchParams, useRouter } from "expo-router";
+// Every note, as an explorer: the person's own projects and notes as a folding tree, then a folder for each other type (People,
+// Places, Orgs, Topics, Goals...). ?type=person (an old chip's address, or /people) opens that folder.
+import { useQuery } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { errorText, useNotes, useTodoActions } from "../../core/notes";
-import { NOTE_TYPES, noteType, notesOfType } from "../../core/shared";
+import { PEOPLE_KINDS, canAddKind } from "../../core/people";
+import { api } from "../../core/shared";
+import { folderKind } from "../../lib/explorer";
 import { AddForm } from "../../ui/AddForm";
-import { Btn, Chip, Meta } from "../../ui/bits";
-import { NotesBody } from "../../ui/NotesBody";
-import { PeopleList } from "../../ui/PeopleList";
+import { Btn, Meta } from "../../ui/bits";
+import { NoteExplorer } from "../../ui/Explorer";
 import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
-import { PageOutline } from "../../ui/Trees";
 import { Busy } from "../../ui/Busy";
 
 export default function Notes() {
   const p = useLocalSearchParams<{ type?: string }>();
-  const router = useRouter();
-  const type = noteType(p.type);
+  const open = folderKind(p.type);
   const say = useSay();
   const q = useNotes({ place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false });
+  const limits = useQuery({ queryKey: ["limits"], queryFn: () => api.limits().catch(() => null), staleTime: 60_000 });
   const act = useTodoActions(say);
   const v = q.data;
-  const people = type === "person" || type === "place" || type === "org";
-  const listed = v && type && !people && v.body.type === "pages" ? notesOfType(v.body.nodes, type) : null;
+  // notes first, then people, places and orgs the plan allows; the folder the address opened is the first choice
+  const kinds = v ? [...v.addKinds, ...PEOPLE_KINDS.map((x) => x.kind).filter((k) => canAddKind(limits.data, k))] : [];
+  const ordered = open && kinds.includes(open) ? [open, ...kinds.filter((k) => k !== open)] : kinds;
   return (
     <Screen title="Notes">
-      <View role="group" aria-label="Type" style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {NOTE_TYPES.map(([k, label]) => <Chip key={k || "all"} text={label} on={type === k} onPress={() => router.setParams({ type: k || undefined })} />)}
-      </View>
-      {people ? <PeopleList kind={type} /> : (
-        <>
-          {v ? <AddForm key={type} placeholder={`New ${type && type !== "note" ? type : "note"}…`} kinds={type ? [type] : v.addKinds}
-            onAdd={(e) => act.add({ kind: e.kind, name: e.name })} /> : null}
-          {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-          {!v && q.isPending ? <Busy /> : null}
-          {listed ? (listed.length ? <PageOutline nodes={listed} /> : <Meta>None yet.</Meta>)
-            : v ? <NotesBody v={v} act={act} showDone={false} onShowDone={() => {}} /> : null}
-        </>
-      )}
+      {v ? <AddForm key={ordered.join()} placeholder="New note…" kinds={ordered} onAdd={(e) => act.add({ kind: e.kind, name: e.name })} /> : null}
+      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {!v && q.isPending ? <Busy /> : null}
+      {v ? <NoteExplorer openKind={open || undefined} big /> : null}
     </Screen>
   );
 }

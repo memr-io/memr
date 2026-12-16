@@ -1,13 +1,11 @@
-// Folding outlines: every page (the Pages outline), the page tree beside one page, and everything inside one page (its Inside view).
-import { Link } from "expo-router";
-import { useEffect, useState } from "react";
+// Folding outlines: every page (the Pages outline) and everything inside one page (its Inside view). The tree beside a page is the explorer (Explorer.tsx).
+import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { pathTo, plain, withoutRoles, type ProjectNode, type TreeNode } from "../core/shared";
-import { useNotes, type useTodoActions } from "../core/notes";
+import { plain, withoutRoles, type ProjectNode, type TreeNode } from "../core/shared";
+import type { useTodoActions } from "../core/notes";
 import { Btn, EntryLink, Meta, Tag, WhoTag } from "./bits";
 import { Check } from "./Check";
-import { size, useTheme } from "./theme";
-import { Busy } from "./Busy";
+import { useTheme } from "./theme";
 
 function useFolds() {
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -55,44 +53,6 @@ export function PageOutline({ nodes }: { nodes: ProjectNode[] }) {
   return <View style={styles.tree}><FoldAll ids={allIds(nodes)} setFolded={setFolded} /><View role="list">{nodes.map((n) => item(n, 0))}</View></View>;
 }
 
-/** The same query as the Pages outline, so the two share what was loaded. */
-const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
-
-/**
- * Every page, with the one being read marked: the branch it sits in is open (its parents, its siblings, its own pages), the
- * rest folded. Opening another page opens its branch too, and what the reader opened or folded stays as it was.
- */
-export function PageTree({ currentId }: { currentId: string }) {
-  const t = useTheme();
-  const q = useNotes(OUTLINE);
-  const nodes = q.data?.body.type === "pages" ? q.data.body.nodes : [];
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const path = pathTo(nodes, currentId).join("\n");
-  useEffect(() => {
-    if (path) setOpen((o) => { const add = path.split("\n").filter((id) => !o.has(id)); return add.length ? new Set([...o, ...add]) : o; });
-  }, [path]);
-  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const item = (n: ProjectNode, depth: number) => {
-    const here = n.id === currentId;
-    return (
-      <View key={n.id} role="listitem">
-        <View style={[styles.treeLine, { paddingLeft: depth * 14 }, here && { backgroundColor: t.page, borderLeftColor: t.accent }]}>
-          <Fold id={n.id} name={n.name} kids={n.children.length} folded={!open.has(n.id)} toggle={toggle} />
-          <Link href={`/notes/${encodeURIComponent(n.id)}`} aria-current={here ? "page" : undefined} numberOfLines={2}
-            style={{ flex: 1, color: here ? t.accent : t.ink, fontSize: size.small + 1, fontWeight: here ? "600" : "400" }}>{plain(n.name)}</Link>
-        </View>
-        {n.children.length && open.has(n.id) ? <View role="list">{n.children.map((c) => item(c, depth + 1))}</View> : null}
-      </View>
-    );
-  };
-  return (
-    <View role="navigation" aria-label="Note tree" style={styles.pageTree}>
-      {q.isPending ? <Busy /> : null}
-      {nodes.length ? <View role="list">{nodes.map((n) => item(n, 0))}</View> : null}
-    </View>
-  );
-}
-
 export function InsideTree({ nodes, today, showDone, onShowDone, act }: { nodes: TreeNode[]; today: string; showDone: boolean; onShowDone: (v: boolean) => void; act: ReturnType<typeof useTodoActions> }) {
   const t = useTheme();
   const { folded, toggle, setFolded } = useFolds();
@@ -138,6 +98,4 @@ const styles = StyleSheet.create({
   tree: { gap: 6 },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingVertical: 3 },
   gap: { width: 18, alignItems: "center" },
-  pageTree: { gap: 2 },
-  treeLine: { flexDirection: "row", alignItems: "flex-start", gap: 2, paddingVertical: 3, paddingRight: 6, borderLeftWidth: 2, borderLeftColor: "transparent", borderRadius: 4 },
 });
