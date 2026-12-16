@@ -193,17 +193,23 @@ test("/people opens Notes' People folder; added people are listed in it by name,
   assert.equal(await page.getByRole("group", { name: "Type" }).count(), 0, "no type chips");
   // No people yet, so no People folder; adding one (the folder the address asked for is the first kind) makes it.
   assert.equal(await tree.getByRole("button", { name: /^People/ }).count(), 0);
-  const add = page.getByRole("form", { name: "Add" });
+  // New note pops a form; the folder the address asked for is the kind picked at first, and the new entry opens.
   for (const name of ["Zoe Park", "Ana Lima"]) {
-    await add.getByRole("textbox", { name: "Name" }).fill(name);
-    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: "New note" }).click();
+    const form = page.getByRole("dialog", { name: "New note" });
+    await form.getByRole("textbox", { name: "Name" }).fill(name);
+    await form.getByRole("button", { name: "Create" }).click();
+    await form.waitFor({ state: "detached" });
+    await page.getByRole("heading", { name, level: 2 }).waitFor();
     await tree.getByRole("link", { name }).waitFor();
   }
   assert.equal(await tree.getByRole("button", { name: "People, 2" }).getAttribute("aria-expanded"), "true");
   assert.deepEqual(await tree.getByRole("list", { name: "People" }).getByRole("link").allInnerTexts(), ["Ana Lima", "Zoe Park"]);
   // A person's page: the same explorer beside it, People open and them marked.
+  await tree.getByRole("link", { name: "Zoe Park" }).click();
+  await page.getByRole("heading", { name: "Zoe Park", level: 2 }).waitFor();
   await tree.getByRole("link", { name: "Ana Lima" }).click();
-  await page.waitForURL(/\/entry\/person%3Aana-lima$/);
+  await page.waitForURL(/\/notes\/entry\/person%3Aana-lima$/);
   await page.getByRole("heading", { name: "Ana Lima", level: 2 }).waitFor();
   const beside = page.getByRole("navigation", { name: "Note tree" });
   assert.equal(await beside.getByRole("link", { name: "Ana Lima" }).getAttribute("aria-current"), "page");
@@ -251,6 +257,32 @@ test("the Notes tab is an explorer: top-level projects and notes, then type fold
   await page.waitForFunction(() => document.querySelector('[aria-label="Note tree"] [aria-current="page"]')?.textContent === "MCP connectors");
   assert.deepEqual([...old.errors, ...page.errors], []);
   await old.close(); await page.close();
+});
+
+test("the Notes tab opens beside its explorer, and opening an entry from it changes only the page", async () => {
+  const page = await h.open("/notes");
+  const tree = page.getByRole("navigation", { name: "Note tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
+  assert.ok(await page.getByRole("separator", { name: "Note tree width" }).isVisible(), "the tree is the resizable column");
+  // mark the explorer's element: if opening a note made a new explorer, the mark is gone
+  await page.evaluate(() => document.querySelector('[aria-label="Note tree"]').setAttribute("data-kept", "1"));
+  await tree.getByRole("button", { name: "Topics, 1" }).click();
+  await tree.getByRole("link", { name: "MCP connectors" }).click();
+  await page.getByRole("heading", { name: "MCP connectors", level: 2 }).waitFor();
+  await tree.getByRole("link", { name: "Acme Notes" }).click();
+  await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor();
+  assert.equal(await page.locator('[aria-label="Note tree"]').count(), 1, "one explorer");
+  assert.equal(await page.locator('[aria-label="Note tree"][data-kept="1"]').count(), 1, "the same explorer");
+  assert.equal(await tree.getByRole("button", { name: "Topics, 1" }).getAttribute("aria-expanded"), "true", "what was opened stays open");
+  // New note: a form pops up, and Cancel puts it away without adding anything
+  await page.getByRole("button", { name: "New note" }).click();
+  const form = page.getByRole("dialog", { name: "New note" });
+  await form.getByRole("textbox", { name: "Name" }).fill("Never mind");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await form.waitFor({ state: "detached" });
+  assert.equal(await tree.getByRole("link", { name: "Never mind" }).count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test("on a phone the Notes tab's explorer fills the screen and a note's page has it behind a button", async () => {
