@@ -17,6 +17,7 @@ import { useSay } from "../../../ui/status";
 import { useTheme } from "../../../ui/theme";
 import { TicketLog } from "../../../ui/EventRow";
 import { laneLook, useLanes } from "../../../core/lanes";
+import { Busy } from "../../../ui/Busy";
 
 const PEOPLE = ["person", "place", "org"];
 
@@ -44,7 +45,7 @@ export default function Entry() {
     const gone = q.error instanceof ApiError && q.error.status === 404;
     return <Screen title={gone ? "Not found" : "Couldn't load it"}><Meta>{gone ? "This entry no longer exists." : errorText(q.error)}</Meta>{gone ? null : <Btn text="Retry" onPress={() => void q.refetch()} />}</Screen>;
   }
-  if (!q.data) return <Screen title="…"><Meta>Loading…</Meta></Screen>;
+  if (!q.data) return <Screen title="…"><Busy /></Screen>;
   const { en, chain, tree } = q.data;
   // Pages open as pages; a renamed entry has a new id, so the old address shows the new one.
   if (isPageKind(en.kind) || en.id !== id) return <Redirect href={entryPath(en.kind, en.id) as never} />;

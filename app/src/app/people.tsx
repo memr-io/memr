@@ -11,6 +11,7 @@ import { AddForm } from "../ui/AddForm";
 import { Btn, EntryLink, Meta, Seg, Tag } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { useSay } from "../ui/status";
+import { Busy } from "../ui/Busy";
 
 export default function People() {
   const p = useLocalSearchParams<{ kind?: string }>();
@@ -32,7 +33,7 @@ export default function People() {
       <Seg label="Show" value={kind} options={PEOPLE_KINDS.map((x) => [x.kind, q.data ? `${x.label} (${counts[x.kind]})` : x.label])}
         onChange={(k) => router.setParams({ kind: k === "person" ? undefined : k })} />
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {q.isPending ? <Meta>Loading…</Meta> : null}
+      {q.isPending ? <Busy /> : null}
       {q.data && !rows.length ? <Meta>No {about.label.toLowerCase()} yet.</Meta> : null}
       <View role="list" style={{ gap: 6 }}>
         {rows.map((e) => (

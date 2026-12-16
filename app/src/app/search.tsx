@@ -9,6 +9,7 @@ import { api, describeDates, plain, type FindHit } from "../core/shared";
 import { Btn, Meta, Tag, ROW } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { size, useTheme } from "../ui/theme";
+import { Busy } from "../ui/Busy";
 
 export default function Search() {
   const { q = "" } = useLocalSearchParams<{ q?: string }>();
@@ -18,7 +19,7 @@ export default function Search() {
     <Screen title={query ? `Search: ${query}` : "Search"}>
       {query.length < 2 ? <Meta>Type at least two letters in the search box.</Meta> : null}
       {r.error ? <View style={{ gap: 6 }}><Meta>{errorText(r.error)}</Meta><Btn text="Retry" onPress={() => void r.refetch()} /></View> : null}
-      {r.isFetching && !r.data ? <Meta>Searching…</Meta> : null}
+      {r.isFetching && !r.data ? <Busy label="Searching…" /> : null}
       {r.data && !r.data.length ? <Meta>Nothing found.</Meta> : null}
       {r.data?.length ? <Meta>{r.data.length === 30 ? "The 30 best matches" : `${r.data.length} ${r.data.length === 1 ? "match" : "matches"}`}</Meta> : null}
       <View role="list">{(r.data ?? []).map((h) => <Hit key={h.id} h={h} />)}</View>

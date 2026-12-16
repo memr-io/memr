@@ -1,12 +1,13 @@
 // The timeline graph, drawn with react-native-svg from core/graph-scene.ts. Drag to pan; pinch (two fingers) or the mouse wheel
 // to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from "react-native-svg";
 import { laneLook } from "../core/lanes";
 import { AXIS_H, VARIANTS, buildScene, estimate, type Measure } from "../core/graph-scene";
 import { MAX_OVERLAY_ROWS, OVERLAY_PAD, OVERLAY_ROW, overlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
+import { useReducedMotion } from "./motion";
 import { radius, size, useTheme, type Theme } from "./theme";
 
 /** Mix two #rrggbb colors: `p` of the first. */
@@ -55,6 +56,7 @@ export interface GraphProps {
 
 export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
   const t = useTheme();
+  const reduce = useReducedMotion();
   const measure = useMeasure();
   const [box, setBox] = useState({ W: 0, H: 0 });
   const now = Date.now();
@@ -272,7 +274,9 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       ) : null}
       {scene && !events.length ? (
         <View role="status" style={styles.empty} pointerEvents="none">
-          {loading ? <Text style={{ color: t.muted }}>Loading the timeline…</Text> : (
+          {loading ? (
+            <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>
+          ) : (
             <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>Zoom out, pan, or show everything.</Text></>
           )}
         </View>
@@ -287,5 +291,5 @@ const styles = StyleSheet.create({
   tip: { position: "absolute", width: 260, borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
   host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
   card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, padding: 8, gap: 2, overflow: "hidden" },
-  empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 4 },
+  empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 8 },
 });

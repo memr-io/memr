@@ -15,6 +15,7 @@ import { EventRow as Item } from "../../ui/EventRow";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
 import { TimelineViews } from "../../ui/TimelineViews";
+import { Busy } from "../../ui/Busy";
 
 const PAGE = 120;
 
@@ -50,7 +51,7 @@ export default function Timeline() {
       <TimelineViews at="list" />
       <LanePicker lanes={lanes} seen={loaded ? [...loaded.past, ...loaded.upcoming].map((e) => e.lane) : []} />
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {!d && q.isPending ? <Meta>Loading…</Meta> : null}
+      {!d && q.isPending ? <Busy /> : null}
       {d ? (
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

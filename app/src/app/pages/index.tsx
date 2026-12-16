@@ -6,6 +6,7 @@ import { Btn, Meta } from "../../ui/bits";
 import { NotesBody } from "../../ui/NotesBody";
 import { Screen } from "../../ui/Screen";
 import { useSay } from "../../ui/status";
+import { Busy } from "../../ui/Busy";
 
 export default function Pages() {
   const say = useSay();
@@ -16,7 +17,7 @@ export default function Pages() {
     <Screen title="Pages">
       {v ? <AddForm placeholder="New page…" kinds={v.addKinds} onAdd={(e) => act.add({ kind: e.kind, name: e.name })} /> : null}
       {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {!v && q.isPending ? <Meta>Loading…</Meta> : null}
+      {!v && q.isPending ? <Busy /> : null}
       {v ? <NotesBody v={v} act={act} showDone={false} onShowDone={() => {}} /> : null}
     </Screen>
   );
