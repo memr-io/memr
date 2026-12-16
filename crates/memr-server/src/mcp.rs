@@ -80,6 +80,40 @@ pub fn all_tools() -> Value {
     tools()
 }
 
+/// The client's name as one short lowercase word, for the ids claim_task hands out: "Cursor" and "cursor-vscode" are
+/// cursor, "Claude Code" and "claude-ai" are claude. `None` when the name has no letters to make one from.
+pub fn client_word(name: &str) -> Option<String> {
+    let w: String = name
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    (!w.is_empty()).then_some(w)
+}
+
+/// The session id given to a client that connects (`initialize`): its name as [`client_word`] makes it, a dot and a
+/// fresh uuid; just the uuid when it sent no usable name.
+pub fn session_for(initialize: &Value) -> String {
+    let id = Uuid::new_v4();
+    match initialize
+        .pointer("/params/clientInfo/name")
+        .and_then(Value::as_str)
+        .and_then(client_word)
+    {
+        Some(w) => format!("{w}.{id}"),
+        None => id.to_string(),
+    }
+}
+
+/// The client's word from the session id it sent back (see [`session_for`]), if it has one.
+pub fn session_client(session: Option<&str>) -> Option<&str> {
+    let (w, rest) = session?.split_once('.')?;
+    (!rest.is_empty() && (1..=16).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_lowercase()))
+        .then_some(w)
+}
+
 /// The answers that need no database. `None` means "not a static method".
 pub fn handle_static(req: &Value) -> Option<Value> {
     let id = req.get("id").cloned();

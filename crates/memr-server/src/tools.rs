@@ -1680,7 +1680,12 @@ async fn claim_task(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     let id = s(a, "id").unwrap_or("");
     let ns = cx.ns;
-    let by = n(a, "n").map(|k| format!("claude-{k}"));
+    // named after the client that connected (cursor-3, claude-5); agent-N when it did not say
+    let word = crate::mcp::session_client(cx.session.as_deref()).unwrap_or("agent");
+    let by = Some(match n(a, "n") {
+        Some(k) => format!("{word}-{k}"),
+        None => format!("{word}-"),
+    });
     let reason = s(a, "reason");
     let r = cx
         .q(

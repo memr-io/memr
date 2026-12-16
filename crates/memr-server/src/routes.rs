@@ -182,7 +182,10 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
         )
             .into_response();
     };
-    let connecting = msg["method"] == "initialize";
+    // A client that connects gets an id to send with its later calls, so chats that run at once stay apart in the usage
+    // log. It starts with the client's name (cursor.<uuid>): claim_task names whoever claims after it.
+    let new_session =
+        (msg["method"] == "initialize" && session.is_none()).then(|| mcp::session_for(&msg));
     let answer = match msg {
         Value::Array(batch) => {
             let mut out = Vec::new();
@@ -203,10 +206,7 @@ async fn mcp_post(St(s): St<State>, headers: HeaderMap, body: Bytes) -> Response
     if answer.is_null() {
         return StatusCode::ACCEPTED.into_response(); // a notification: nothing to say
     }
-    if connecting && session.is_none() {
-        // A client that connects gets an id to send with its later calls, so chats that run at once stay apart in the
-        // usage log.
-        let id = uuid::Uuid::new_v4().to_string();
+    if let Some(id) = new_session {
         return ([("mcp-session-id", id)], Json(answer)).into_response();
     }
     Json(answer).into_response()
