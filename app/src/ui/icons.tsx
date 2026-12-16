@@ -11,11 +11,10 @@ import ListChecks from "lucide-react-native/icons/list-checks";
 import Rows3 from "lucide-react-native/icons/rows-3";
 import Settings from "lucide-react-native/icons/settings";
 import StickyNote from "lucide-react-native/icons/sticky-note";
-import Users from "lucide-react-native/icons/users";
 import type { Tab } from "../core/routes";
 
 const TAB_ICONS: Record<Tab, typeof CheckMark> = {
-  todos: ListChecks, pages: StickyNote, timeline: Rows3, people: Users, changes: History, settings: Settings,
+  todos: ListChecks, notes: StickyNote, timeline: Rows3, changes: History, settings: Settings,
 };
 
 type Props = { size?: number; color: string; strokeWidth?: number };

@@ -3,27 +3,26 @@
 // The old app kept its place in query parameters and the hash (`?tab=pages`, `?timeline=1`, `#entity=<id>`); the new app uses
 // paths, which are real URLs on the web and deep links on a phone:
 //   /todos                  my to-dos (?view=open|plan|done, ?who=)
-//   /pages, /pages/<id>     the outline of pages, one page
+//   /notes, /notes/<id>     the outline of notes (?type= one type: project, person, place...), one note
 //   /timeline, /timeline/graph, /timeline/calendar (?m=YYYY-MM, ?d=YYYY-MM-DD)
-//   /people                 people, places and orgs (?kind=person|place|org)
+//   /pages/..., /people     old addresses: they redirect to /notes
 //   /event/<id>, /entry/<id>  one event, one note of any kind
 //   /changes, /settings, /search?q=
 
-export type Tab = "todos" | "pages" | "timeline" | "people" | "changes" | "settings";
+export type Tab = "todos" | "notes" | "timeline" | "changes" | "settings";
 
 /** The app's views, in the order the tab bar (a sidebar on wide screens) shows them. `route` is the screen in app/ that holds the
- * view: pages and timeline are folders, so a page or the graph keeps its view lit. Six: past that a phone's tab bar would need "More". */
+ * view: notes and timeline are folders, so a note or the graph keeps its view lit. Six at most: past that a phone's tab bar would need "More". */
 export const TABS: { tab: Tab; route: string; label: string }[] = [
   { tab: "todos", route: "todos", label: "To-dos" },
-  { tab: "pages", route: "pages", label: "Pages" },
+  { tab: "notes", route: "notes", label: "Notes" },
   { tab: "timeline", route: "timeline", label: "Timeline" },
-  { tab: "people", route: "people", label: "People" },
   { tab: "changes", route: "changes", label: "Changes" },
   { tab: "settings", route: "settings", label: "Settings" },
 ];
 
 /** Screens that are opened from a view rather than being one: no tab of their own. */
-export const UNTABBED = ["index", "search", "event", "entry"];
+export const UNTABBED = ["index", "search", "event", "entry", "pages", "people"];
 
 /** Where an address in the old app's form (a bookmark, a link an assistant wrote) goes in the new app. */
 export function fromLegacy(search: string, hash: string): string {
@@ -38,6 +37,6 @@ export function fromLegacy(search: string, hash: string): string {
   if (settings !== null) return /^[a-z]+$/.test(settings) && settings !== "lanes" ? `/settings?tab=${settings}` : "/settings";
   if (q.get("timeline") === "1") return "/timeline";
   const tab = q.get("tab");
-  if (tab === "pages" || tab === "projects" || tab === "notes") return "/pages";
+  if (tab === "pages" || tab === "projects" || tab === "notes") return "/notes";
   return "/todos";
 }

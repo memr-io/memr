@@ -8,7 +8,7 @@ before(async () => { h = await start("dist-mock"); });
 after(async () => { await h?.close(); });
 
 test("a page's write-up is drawn as markdown, not shown as source", async () => {
-  const page = await h.open("/pages/project%3Aacme");
+  const page = await h.open("/notes/project%3Aacme");
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor({ timeout: 15_000 });
   const body = await page.innerText("main, body");
   assert.ok(body.includes("Pages:"), "bold text is there");
@@ -21,7 +21,7 @@ test("a page's write-up is drawn as markdown, not shown as source", async () => 
 });
 
 test("a page lists what mentions it", async () => {
-  const page = await h.open("/pages/project%3Alaunch");
+  const page = await h.open("/notes/project%3Alaunch");
   await page.getByRole("heading", { name: /Mentioned in/ }).waitFor({ timeout: 15_000 });
   await page.getByRole("link", { name: "Acme Notes" }).last().click();
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor();
@@ -55,7 +55,7 @@ test("a to-do that waits on another says what to finish first", async () => {
 
 test("a page asked for as an entry opens as a page", async () => {
   const page = await h.open("/entry/project%3Abacklog");
-  await page.waitForURL(/\/pages\/project(%3A|:)backlog$/, { timeout: 15_000 });
+  await page.waitForURL(/\/notes\/project(%3A|:)backlog$/, { timeout: 15_000 });
   await page.getByRole("heading", { name: "Backlog", level: 2 }).waitFor();
   await page.close();
 });

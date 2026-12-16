@@ -231,7 +231,7 @@ export function deriveNotes(data: NotesData, spec: NotesSpec, today: string): No
   let body: NotesBody;
   if (isOutline) {
     const nodes = outlineOf(rows, data.openTodos);
-    body = nodes.length ? { type: "pages", nodes } : { type: "empty", text: "No pages yet. A page holds to-dos, notes and other pages: start one above." };
+    body = nodes.length ? { type: "pages", nodes } : { type: "empty", text: "No notes yet. A note holds to-dos and other notes: start one above." };
   } else if (scope && todoView === "tree") body = { type: "tree", nodes: withoutRoles(tree?.children ?? []) };
   else if (!visible.length && !expired.length) body = { type: "empty", text: todoView === "done" ? "Nothing finished yet." : scope ? "No open to-dos in this page." : "Nothing to do." };
   else if (todoView === "plan") {

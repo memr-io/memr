@@ -8,7 +8,7 @@ export type Mentions = Record<string, { id: string; kind: string; title: string 
 /** Pages open as pages; to-dos, people, places and orgs as entries (lib/nav.ts isPageKind). */
 const PAGE = new Set(["project", "note", "memory", "topic", "goal", "scratch"]);
 export const entryPath = (kind: string, id: string): string =>
-  kind === "event" ? `/event/${encodeURIComponent(id)}` : PAGE.has(kind) ? `/pages/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
+  kind === "event" ? `/event/${encodeURIComponent(id)}` : PAGE.has(kind) ? `/notes/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
 
 /** The text with each [[target]] as a markdown link to its entry (`memr:<path>`), or `memr:missing` when it resolves to nothing. */
 export function linkWikis(text: string, mentions: Mentions = {}): string {

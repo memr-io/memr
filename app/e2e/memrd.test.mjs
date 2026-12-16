@@ -300,12 +300,12 @@ test("memrd · Pages: a page holds its to-dos past the first 100 of the install,
       await Promise.all(Array.from({ length: 20 }, (_, k) => add({ kind: "todo", name: `Item ${String(i + k).padStart(3, "0")} ${t}`, meta: { status: "open" }, parent_id: big })));
     }
     const items = (page, re) => page.getByRole("link", { name: re });
-    let page = await open(DESKTOP, `/pages/${encodeURIComponent(small)}?view=open`);
+    let page = await open(DESKTOP, `/notes/${encodeURIComponent(small)}?view=open`);
     await page.getByRole("heading", { name: `Few ${t}`, level: 2 }).waitFor(T);
     await page.getByRole("link", { name: `Inside 4 ${t}` }).first().waitFor(T);
     assert.equal(await items(page, new RegExp(`^Inside \\d ${t}$`)).count(), 5, "the page shows its 5");
 
-    page = await open(DESKTOP, `/pages/${encodeURIComponent(big)}?view=open`);
+    page = await open(DESKTOP, `/notes/${encodeURIComponent(big)}?view=open`);
     await page.getByRole("heading", { name: `Many ${t}`, level: 2 }).waitFor(T);
     const more = page.getByRole("button", { name: /^Show 20 more \(20 not shown\)$/ });
     await more.waitFor(T);
