@@ -1,3 +1,6 @@
+// A test reads best as one story, so it may be long.
+#![allow(clippy::too_many_lines)]
+
 //! The simpler-organization migration (db/migrations/20261216120000_simpler_organization.sql) on realistic data: notes
 //! inside to-dos move out and are linked, memories become events with a vague date, every move is in the project's log,
 //! the rule holds afterwards, and the undo puts everything back. Runs against the database db/test.sh sets up; skipped
