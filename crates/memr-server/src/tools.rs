@@ -632,6 +632,16 @@ fn each_id(a: &mut Value, f: &mut impl FnMut(&mut String)) {
 pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
     match name {
         "add" | "search" => Some(match three_kinds(a) {
+            Ok(a) if a.get("kind").and_then(Value::as_str) == Some("memory") => {
+                let year = match name {
+                    "add" => match cx.today().await {
+                        Ok(d) => d.get(..4).unwrap_or_default().to_string(),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    _ => String::new(),
+                };
+                call_entry_tool(cx, name, &memory_is_an_event(a, &year)).await
+            }
             Ok(a) => call_entry_tool(cx, name, &a).await,
             Err(e) => Err(e),
         }),
@@ -658,6 +668,26 @@ pub(crate) fn three_kinds(a: &Value) -> R {
     }
     a.as_object_mut().unwrap().remove("type");
     Ok(a)
+}
+
+/// A memory is an event: `kind memory` (or `kind note, type memory`) adds or finds events. A new one's name is its title,
+/// its lane `life` unless one is given, and with no date it gets this year, flagged as needing a better one. (A lasting
+/// fact or preference is a note with subkind rules.)
+pub(crate) fn memory_is_an_event(mut a: Value, year: &str) -> Value {
+    let o = a.as_object_mut().unwrap();
+    o.insert("kind".into(), json!("event"));
+    if year.is_empty() {
+        return a;
+    }
+    if let Some(name) = o.remove("name") {
+        o.entry("title").or_insert(name);
+    }
+    o.entry("lane").or_insert(json!("life"));
+    o.remove("subkind");
+    if !o.contains_key("start") && !o.contains_key("spans") {
+        o.insert("start".into(), json!(year));
+    }
+    a
 }
 
 /// The tools that read and write entries.
@@ -2992,5 +3022,33 @@ fn set_event_dates(
         ("date_status", json!(st.as_str())),
     ] {
         row[k] = v;
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::memory_is_an_event;
+    use serde_json::json;
+
+    #[test]
+    fn a_memory_is_an_event() {
+        let m = json!({"kind": "memory", "name": "First gig", "subkind": "x", "source": "from-sam", "confidence": "confirmed"});
+        assert_eq!(
+            memory_is_an_event(m, "2026"),
+            json!({"kind": "event", "title": "First gig", "lane": "life", "start": "2026", "source": "from-sam", "confidence": "confirmed"})
+        );
+        let dated = memory_is_an_event(
+            json!({"kind": "memory", "title": "Tour", "lane": "band", "start": "1999-06"}),
+            "2026",
+        );
+        assert_eq!(
+            dated,
+            json!({"kind": "event", "title": "Tour", "lane": "band", "start": "1999-06"})
+        );
+        // searching: only the kind changes
+        assert_eq!(
+            memory_is_an_event(json!({"kind": "memory", "query": "gig"}), ""),
+            json!({"kind": "event", "query": "gig"})
+        );
     }
 }
