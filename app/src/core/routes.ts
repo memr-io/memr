@@ -4,6 +4,7 @@
 // paths, which are real URLs on the web and deep links on a phone:
 //   /todos                  my to-dos (?view=open|plan|done, ?who=)
 //   /notes, /notes/<id>     the outline of notes (?type= one type: project, person, place...), one note
+//   /notes/entry/<id>       a person, place or org opened from the Notes explorer (the same page as /entry/<id>)
 //   /timeline, /timeline/graph, /timeline/calendar (?m=YYYY-MM, ?d=YYYY-MM-DD)
 //   /pages/..., /people     old addresses: they redirect to /notes
 //   /event/<id>, /entry/<id>  one event, one note of any kind

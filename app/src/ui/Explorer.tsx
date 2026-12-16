@@ -1,22 +1,35 @@
 // The note explorer: the person's own projects and notes as a folding tree, then a folder for each other type (People, Places,
-// Orgs, Topics, Goals...) with a count. The Notes tab is one; every note's page (a person's too) has one beside it, with that
-// entry marked and its branch or folder open. Arrow keys move through it on the web; a long folder shows its entries a page at a time.
-import { Link } from "expo-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+// Orgs, Topics, Goals...) with a count. On wide screens the Notes tab keeps one beside whatever it shows (NotesFrame, in
+// app/notes/_layout.tsx), so opening an entry from it changes only the page; an entry opened outside the tab has its own beside
+// it, with that entry marked and its branch or folder open. Arrow keys move through it on the web; a long folder shows its entries a page at a time.
+import { Link, useGlobalSearchParams, usePathname } from "expo-router";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useEntities } from "../core/editing";
 import { entryPath } from "../core/markdown";
 import { useNotes } from "../core/notes";
 import { plain, type ProjectNode } from "../core/shared";
-import { FOLDER_PAGE, explorerFolders, explorerTop, openFor, type Folder } from "../lib/explorer";
+import { FOLDER_PAGE, explorerFolders, explorerTop, folderKind, openFor, type Folder } from "../lib/explorer";
 import { Btn, Meta, Tag } from "./bits";
 import { Busy } from "./Busy";
+import { NewNote } from "./NewNote";
 import { useWide } from "./layout";
 import { Resizer, useWidth } from "./Resizer";
 import { size, useTheme } from "./theme";
 
 /** The same query as the notes outline, so the two share what was loaded. */
 const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
+
+/** True inside the Notes tab on a wide screen, where NotesFrame already shows the explorer: a page there adds none of its own. */
+const Framed = createContext(false);
+/** True anywhere inside the Notes tab: its explorer's entries open inside the tab (a person at /notes/entry/<id>), so the tab stays. */
+const InNotes = createContext(false);
+
+/** Where an entry opens from the Notes tab: pages and events as anywhere, any other entry inside the tab. */
+export const notesPath = (kind: string, id: string): string => {
+  const p = entryPath(kind, id);
+  return p.startsWith("/entry/") ? `/notes${p}` : p;
+};
 
 type Key = { key: string; preventDefault(): void; target?: unknown; currentTarget?: unknown; nativeEvent?: { target?: unknown } };
 const ITEMS = "a[href], [data-folder]";
@@ -43,6 +56,7 @@ function onTreeKey(e: Key) {
 
 export function NoteExplorer({ currentId, openKind, big }: { currentId?: string; openKind?: string; big?: boolean }) {
   const t = useTheme();
+  const inNotes = useContext(InNotes);
   const q = useNotes(OUTLINE);
   const ents = useEntities();
   const nodes = q.data?.body.type === "pages" ? q.data.body.nodes : null;
@@ -60,7 +74,7 @@ export function NoteExplorer({ currentId, openKind, big }: { currentId?: string;
   const row = (here: boolean, depth: number) => [styles.line, { paddingLeft: depth * 14 }, here && { backgroundColor: t.page, borderLeftColor: t.accent }];
   const link = (id: string, kind: string, name: string, here: boolean, extra?: ReactNode) => (
     <>
-      <Link href={entryPath(kind, id) as never} aria-current={here ? "page" : undefined} numberOfLines={2}
+      <Link href={(inNotes ? notesPath : entryPath)(kind, id) as never} aria-current={here ? "page" : undefined} numberOfLines={2}
         style={{ flex: 1, color: here ? t.accent : t.ink, fontSize: font, fontWeight: here ? "600" : "400" }}>{plain(name)}</Link>
       {extra}
     </>
@@ -76,7 +90,7 @@ export function NoteExplorer({ currentId, openKind, big }: { currentId?: string;
               <Text style={{ color: t.muted, transform: [{ rotate: isOpen ? "90deg" : "0deg" }] }}>›</Text>
             </Pressable>
           ) : <View style={styles.fold} />}
-          {link(n.id, n.kind, n.name, here, big && n.open ? <Tag text={String(n.open)} tone="accent" /> : null)}
+          {link(n.id, n.kind, n.name, here, n.open ? <Tag text={String(n.open)} tone="accent" /> : null)}
         </View>
         {n.children.length && isOpen ? <View role="list">{n.children.map((c) => note(c, depth + 1))}</View> : null}
       </View>
@@ -126,15 +140,48 @@ export function NoteExplorer({ currentId, openKind, big }: { currentId?: string;
 }
 
 /**
- * An entry's page with the explorer beside it: a resizable column on wide screens; on a phone, behind a button that
- * `children` is given to place (null on wide screens).
+ * The Notes tab's frame (app/notes/_layout.tsx): on wide screens a resizable column with the New note button and the explorer,
+ * which stays as it is while the page beside it changes; on a phone just the page (it shows the explorer itself).
+ */
+export function NotesFrame({ children }: { children: ReactNode }) {
+  const t = useTheme();
+  const wide = useWide();
+  const path = usePathname();
+  const p = useGlobalSearchParams<{ id?: string; type?: string }>();
+  const here = path === "/notes" || path.startsWith("/notes/");
+  const currentId = here && typeof p.id === "string" ? p.id : undefined;
+  const openKind = here ? folderKind(typeof p.type === "string" ? p.type : undefined) || undefined : undefined;
+  const w = useTreeWidth();
+  if (!wide) return <InNotes.Provider value>{children}</InNotes.Provider>;
+  return (
+    <InNotes.Provider value>
+      <Framed.Provider value>
+        <View style={styles.row}>
+          <ScrollView style={[styles.side, { width: w.width, backgroundColor: t.surface }]} contentContainerStyle={[styles.sideIn, { gap: 10 }]}>
+            <NewNote first={openKind} open={notesPath} />
+            <NoteExplorer currentId={currentId} openKind={openKind} />
+          </ScrollView>
+          <Resizer w={w} label="Note tree width" />
+          <View style={styles.main}>{children}</View>
+        </View>
+      </Framed.Provider>
+    </InNotes.Provider>
+  );
+}
+
+/** The tree's width: the reader's to change, never more than half the window. */
+const useTreeWidth = () => useWidth("memr.pageTreeWidth", 240, 160, Math.max(160, Math.min(560, useWindowDimensions().width / 2)));
+
+/**
+ * An entry's page with the explorer beside it: a resizable column on wide screens (none in the Notes tab, whose frame has
+ * it already); on a phone, behind a button that `children` is given to place (null on wide screens).
  */
 export function WithExplorer({ currentId, children }: { currentId?: string; children: (toggle: ReactNode) => ReactNode }) {
   const t = useTheme();
   const wide = useWide();
+  const framed = useContext(Framed);
   const [shown, setShown] = useState(false);
-  // the tree's width: the reader's to change, never more than half the window
-  const w = useWidth("memr.pageTreeWidth", 240, 160, Math.max(160, Math.min(560, useWindowDimensions().width / 2)));
+  const w = useTreeWidth();
   if (!wide) {
     return children(
       <>
@@ -143,6 +190,7 @@ export function WithExplorer({ currentId, children }: { currentId?: string; chil
       </>,
     );
   }
+  if (framed) return children(null);
   return (
     <View style={styles.row}>
       <ScrollView style={[styles.side, { width: w.width, backgroundColor: t.surface }]} contentContainerStyle={styles.sideIn}>
