@@ -122,8 +122,8 @@ test("the tab title follows the screen in view, with the namespace and the host'
   };
   const page = await h.open("/todos", { init });
   await page.waitForFunction(() => document.title === "To-dos · Home · memr.io", null, { timeout: 15_000 });
-  await page.getByRole("tab", { name: "Pages" }).or(page.getByRole("link", { name: "Pages", exact: true })).first().click();
-  await page.waitForFunction(() => document.title === "Pages · Home · memr.io", null, { timeout: 15_000 });
+  await page.getByRole("tab", { name: "Notes" }).or(page.getByRole("link", { name: "Notes", exact: true })).first().click();
+  await page.waitForFunction(() => document.title === "Notes · Home · memr.io", null, { timeout: 15_000 });
   assert.deepEqual(page.errors, []);
   await page.close();
 });

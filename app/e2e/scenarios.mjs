@@ -49,7 +49,7 @@ export const scenarios = [
   {
     name: "a project opens as a page with the to-do nested under it",
     async run(d, { tag }) {
-      const page = await d.open(DESKTOP, "/pages");
+      const page = await d.open(DESKTOP, "/notes");
       await page.getByRole("link", { name: `${tag} Garden` }).first().click(T);
       await page.getByRole("heading", { name: `${tag} Garden`, level: 2 }).waitFor(T);
       await page.getByRole("link", { name: `${tag} Dig the bed` }).first().waitFor();
@@ -217,10 +217,24 @@ export const scenarios = [
       await pick.selectOption(found);
       page.once("dialog", (dlg) => dlg.accept());
       await page.getByRole("button", { name: "Merge", exact: true }).click();
-      await page.waitForFunction(() => /\/people(\?|\/|$)/.test(location.pathname + location.search), null, T);
+      await page.waitForFunction(() => /\/notes(\?|\/|$)/.test(location.pathname), null, T);
       const ev = await d.api("GET", `events/${encodeURIComponent(show)}`);
       assert.deepEqual(ev.links.map((l) => l.entity_id), [found]);
       assert.ok(!(await d.api("GET", "entities")).some((e) => e.id === old), "the old place is deleted");
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
+    name: "a to-do is added on a place's own page, inside it",
+    async run(d, { tag }) {
+      const place = (await d.api("POST", "entities", { kind: "place", name: `${tag} Hall` })).id;
+      const page = await d.open(DESKTOP, at("entry", place));
+      const add = page.getByRole("form", { name: "Add" });
+      await add.getByRole("textbox", { name: "Name" }).fill(`${tag} Book the hall`);
+      await add.getByRole("button", { name: "Add" }).click();
+      await page.getByRole("link", { name: `${tag} Book the hall` }).first().waitFor(T);
+      const kids = (await d.api("GET", `tree/${encodeURIComponent(place)}`)).children;
+      assert.deepEqual(kids.map((k) => [k.kind, k.name]), [["todo", `${tag} Book the hall`]]);
       assert.deepEqual(page.errors, []);
     },
   },
@@ -234,7 +248,7 @@ export const scenarios = [
       await page.getByText("1 entry sits inside it.").waitFor(T);
       page.once("dialog", (dlg) => dlg.accept());
       await page.getByRole("button", { name: "Delete this page…" }).click();
-      await page.waitForFunction(() => /\/pages(\?|\/|$)/.test(location.pathname), null, T);
+      await page.waitForFunction(() => /\/notes(\?|\/|$)/.test(location.pathname), null, T);
       assert.equal((await d.api("GET", `entities/${encodeURIComponent(todo)}`)).project ?? null, null, "the to-do moved to the top level");
       assert.deepEqual(page.errors, []);
     },

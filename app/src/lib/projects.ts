@@ -87,3 +87,20 @@ export function pickRoles<T extends { subkind?: string | null }>(children: T[]):
 export function withoutRoles<T extends { subkind?: string | null; children: T[] }>(nodes: T[]): T[] {
   return nodes.filter((n) => !isRole(n.subkind)).map((n) => ({ ...n, children: withoutRoles(n.children) }));
 }
+
+/** The Notes view's type chips: all, the page types, then people, places and orgs. */
+export const NOTE_TYPES: [string, string][] = [
+  ["", "All"], ["project", "Projects"], ["topic", "Topics"], ["goal", "Goals"], ["note", "Notes"],
+  ["person", "People"], ["place", "Places"], ["org", "Orgs"],
+];
+
+/** The type an address asks for (?type=), or "" (all) for none or one the view doesn't have. */
+export const noteType = (param: string | undefined): string => NOTE_TYPES.find(([k]) => k && k === param)?.[0] ?? "";
+
+/** Every note of one type in an outline, at any depth, as a flat list by name. */
+export function notesOfType(nodes: ProjectNode[], type: string): ProjectNode[] {
+  const out: ProjectNode[] = [];
+  const walk = (n: ProjectNode) => { if (n.kind === type) out.push({ ...n, children: [] }); n.children.forEach(walk); };
+  nodes.forEach(walk);
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+}

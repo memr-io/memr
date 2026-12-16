@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { errorText, useTodoActions } from "../../../core/notes";
 import { entryPath } from "../../../core/markdown";
 import { ApiError, ago, analyseTodos, api, cap, isPageKind, localStamps, plain, withoutRoles, type EntityDetail, type TodoRef, type TreeNode } from "../../../core/shared";
+import { AddForm } from "../../../ui/AddForm";
 import { Btn, Group, Meta, Tag } from "../../../ui/bits";
 import { confirm } from "../../../ui/confirm";
 import { Backlinks, EventRows, Notice, Trail } from "../../../ui/entry-bits";
@@ -32,11 +33,10 @@ export default function Entry() {
     queryKey: ["entity", id],
     queryFn: async () => {
       const en = await api.entity(id);
-      const isNote = !PEOPLE.includes(en.kind);
       // Where it sits and what is nested in it, and the to-do chain: best effort, the page shows without them.
       const [graph, tree] = await Promise.all([
         en.kind === "todo" ? api.todoGraph().catch(() => null) : null,
-        isNote ? api.tree(en.id).catch(() => null) : null,
+        api.tree(en.id).catch(() => null),
       ]);
       return { en, chain: graph ? analyseTodos(graph) : null, tree };
     },
@@ -94,6 +94,8 @@ export default function Entry() {
       {en.detail ? <Markdown text={en.subkind === "log" || en.subkind === "decisions" ? localStamps(en.detail) : en.detail} mentions={en.mentions} /> : null}
       {ownLog ? <View><Group title="Log" /><TicketLog id={ownLog.id} /></View> : null}
       {inside.length ? <View><Group title="Inside this" /><Compact nodes={inside} depth={0} /></View> : null}
+      <AddForm key={en.id} placeholder={en.kind === "todo" ? "Add a step (a to-do inside this one)…" : "Add a to-do here…"} kinds={["todo"]}
+        onAdd={(e) => act.add({ kind: "todo", name: e.name, parent_id: en.id, meta: { status: "open" } })} />
       {!isNote ? <View><Group title="On the timeline" />{en.events.length ? <EventRows events={en.events} /> : <Meta>Nothing yet.</Meta>}</View> : null}
       <Backlinks items={en.backlinks} />
       <Meta>Confidence: {en.confidence}{en.source ? ` · Source: ${en.source}` : ""}</Meta>

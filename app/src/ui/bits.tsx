@@ -76,7 +76,7 @@ export const ROW = Platform.OS === "web" ? ({ dataSet: { row: "1" } } as object)
 /** An entry's title as a link: pages open as pages, everything else as an entry. `row`: it is the title of a list row. */
 export function EntryLink({ id, kind, children, strong, row }: { id: string; kind?: string; children: ReactNode; strong?: boolean; row?: boolean }) {
   const t = useTheme();
-  const href = kind === "event" ? `/event/${encodeURIComponent(id)}` : kind && isPageKind(kind) ? `/pages/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
+  const href = kind === "event" ? `/event/${encodeURIComponent(id)}` : kind && isPageKind(kind) ? `/notes/${encodeURIComponent(id)}` : `/entry/${encodeURIComponent(id)}`;
   return <Link href={href} {...(row ? ROW : {})} style={{ color: t.ink, fontSize: size.body, fontWeight: strong ? "600" : "400" }}>{children}</Link>;
 }
 

@@ -78,7 +78,7 @@ export function PageTree({ currentId }: { currentId: string }) {
       <View key={n.id} role="listitem">
         <View style={[styles.treeLine, { paddingLeft: depth * 14 }, here && { backgroundColor: t.page, borderLeftColor: t.accent }]}>
           <Fold id={n.id} name={n.name} kids={n.children.length} folded={!open.has(n.id)} toggle={toggle} />
-          <Link href={`/pages/${encodeURIComponent(n.id)}`} aria-current={here ? "page" : undefined} numberOfLines={2}
+          <Link href={`/notes/${encodeURIComponent(n.id)}`} aria-current={here ? "page" : undefined} numberOfLines={2}
             style={{ flex: 1, color: here ? t.accent : t.ink, fontSize: size.small + 1, fontWeight: here ? "600" : "400" }}>{plain(n.name)}</Link>
         </View>
         {n.children.length && open.has(n.id) ? <View role="list">{n.children.map((c) => item(c, depth + 1))}</View> : null}
@@ -86,7 +86,7 @@ export function PageTree({ currentId }: { currentId: string }) {
     );
   };
   return (
-    <View role="navigation" aria-label="Page tree" style={styles.pageTree}>
+    <View role="navigation" aria-label="Note tree" style={styles.pageTree}>
       {q.isPending ? <Busy /> : null}
       {nodes.length ? <View role="list">{nodes.map((n) => item(n, 0))}</View> : null}
     </View>

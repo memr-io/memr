@@ -75,7 +75,7 @@ function DeleteOrMerge({ en, onProblems }: { en: EntityDetail; onProblems: (p: s
       say(await f());
       // Everything else is re-read; what was about the deleted entry is not (it would only answer "not found").
       await qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(en.id) });
-      const home = isLifeEntity(en.kind) ? `/people?kind=${en.kind}` : en.kind === "todo" ? "/todos" : "/pages";
+      const home = isLifeEntity(en.kind) ? `/notes?type=${en.kind}` : en.kind === "todo" ? "/todos" : "/notes";
       router.replace((t?.parent ? entryPath(t.parent.kind, t.parent.id) : home) as never);
     } catch (err) {
       onProblems(err instanceof ApiError ? err.problems : [errorText(err)]);

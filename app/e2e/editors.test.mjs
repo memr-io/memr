@@ -163,11 +163,11 @@ test("a to-do marked done takes a done date, which backdates it; open again drop
 });
 
 test("a page opens its editor from Edit, and Cancel goes back untouched", async () => {
-  const page = await h.open("/pages/project%3Alaunch");
+  const page = await h.open("/notes/project%3Alaunch");
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
   await page.getByRole("heading", { name: "Edit project: Launch", level: 2 }).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.waitForURL(/\/pages\/project(%3A|:)launch$/);
+  await page.waitForURL(/\/notes\/project(%3A|:)launch$/);
   const edits = await page.evaluate(() => window.__mock.calls.filter(([n]) => n === "editEntity").length);
   assert.equal(edits, 0);
   assert.deepEqual(page.errors, []);
@@ -175,7 +175,7 @@ test("a page opens its editor from Edit, and Cancel goes back untouched", async 
 });
 
 test("a renamed page has a new address, and the old one still opens it", async () => {
-  const page = await h.open("/pages/project%3Aacme");
+  const page = await h.open("/notes/project%3Aacme");
   await page.getByRole("button", { name: "Edit" }).first().click({ timeout: 15_000 });
   const name = page.getByLabel("Name", { exact: true }).filter({ visible: true });
   // any of them: the page's own add box (also "Name") stays mounted, hidden, under the editor
@@ -183,11 +183,11 @@ test("a renamed page has a new address, and the old one still opens it", async (
   await name.fill("Acme Docs");
   assert.equal(await name.inputValue(), "Acme Docs");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/pages/project:acme-docs"), null, { timeout: 8_000 }).catch(async () => { throw new Error(`after Save, at ${page.url()}: ${(await page.innerText("body")).slice(0, 600)}`); });
+  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/notes/project:acme-docs"), null, { timeout: 8_000 }).catch(async () => { throw new Error(`after Save, at ${page.url()}: ${(await page.innerText("body")).slice(0, 600)}`); });
   await page.getByRole("heading", { name: "Acme Docs" }).waitFor();
   // Back is the old address (an in-app navigation, so the mock keeps the rename): it shows the page and the new address.
   await page.goBack();
-  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/pages/project:acme-docs"), null, { timeout: 8_000 }).catch(async (e) => { throw new Error(`after Back, at ${page.url()}: ${(await page.innerText("body")).slice(0, 400)}`); });
+  await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith("/notes/project:acme-docs"), null, { timeout: 8_000 }).catch(async (e) => { throw new Error(`after Back, at ${page.url()}: ${(await page.innerText("body")).slice(0, 400)}`); });
   await page.getByRole("heading", { name: "Acme Docs" }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
