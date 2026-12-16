@@ -46,11 +46,16 @@ fn instructions_are_hosted_words() {
 }
 
 /// Clients cut the instructions off after 2,048 characters, so what an assistant must know to work on a
-/// project has to sit in that first part, not in the detail after it.
+/// project has to sit in that first part (kept under 1,800, for room), not in the detail after it.
 #[test]
 fn project_work_guidance_fits_in_the_part_clients_keep() {
-    let seen: String = INSTRUCTIONS.chars().take(2048).collect();
+    let seen: String = INSTRUCTIONS.chars().take(1800).collect();
     for word in [
+        "kind todo",
+        "kind event",
+        "kind note",
+        "only inside an event",
+        "only inside a note",
         "open_project",
         "whats_next",
         "claim_task",
@@ -69,7 +74,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
     }
     assert!(
         seen.contains("More detail:"),
-        "the core grew past the cut: shorten it"
+        "the core grew past 1,800 characters: shorten it"
     );
 }
 
