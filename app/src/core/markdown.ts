@@ -32,3 +32,16 @@ export function linkTarget(href: string): Target {
 }
 
 const safeDecode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** Widths for a table's columns, in points, from the plain text of each cell. Every row takes the same widths, so the columns
+ *  line up however narrow the screen. A column is as wide as its longest cell up to `max` (then the text wraps), never narrower
+ *  than its longest word, so a date or an amount never breaks. Wider tables scroll sideways. */
+export function columnWidths(rows: string[][], { char = 7.5, pad = 14, min = 48, max = 220 } = {}): number[] {
+  const n = Math.max(0, ...rows.map((r) => r.length));
+  return Array.from({ length: n }, (_, k) => {
+    const cells = rows.map((r) => (r[k] ?? "").trim());
+    const full = Math.max(0, ...cells.map((s) => s.length));
+    const word = Math.max(0, ...cells.flatMap((s) => s.split(/\s+/).map((w) => w.length)));
+    return Math.round(Math.max(min, Math.min(full * char, max), word * char) + pad);
+  });
+}
