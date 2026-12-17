@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { entryPath } from "../core/markdown";
 import { api, describeDates, plain, type FindHit } from "../core/shared";
+import { Marked } from "./Marked";
 import { radius, size, useTheme } from "./theme";
 
 export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function SearchBox(_props, ref) {
@@ -59,6 +60,7 @@ export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function Sea
               style={[styles.item, i === pick && { backgroundColor: t.page }]}>
               <Text numberOfLines={1} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Text>
               <Text style={{ color: t.muted, fontSize: 12 }}>{h.kind === "event" ? describeDates(h as never) : h.kind}</Text>
+              {h.snippet ? <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12 }}><Marked text={plain(h.snippet)} query={typed} color={t.ink} /></Text> : null}
             </Pressable>
           ))}
         </View>

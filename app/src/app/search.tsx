@@ -10,6 +10,7 @@ import { Btn, Meta, Tag, ROW } from "../ui/bits";
 import { Screen } from "../ui/Screen";
 import { size, useTheme } from "../ui/theme";
 import { Busy } from "../ui/Busy";
+import { Marked } from "../ui/Marked";
 
 export default function Search() {
   const { q = "" } = useLocalSearchParams<{ q?: string }>();
@@ -22,17 +23,19 @@ export default function Search() {
       {r.isFetching && !r.data ? <Busy label="Searching…" /> : null}
       {r.data && !r.data.length ? <Meta>Nothing found.</Meta> : null}
       {r.data?.length ? <Meta>{r.data.length === 30 ? "The 30 best matches" : `${r.data.length} ${r.data.length === 1 ? "match" : "matches"}`}</Meta> : null}
-      <View role="list">{(r.data ?? []).map((h) => <Hit key={h.id} h={h} />)}</View>
+      <View role="list">{(r.data ?? []).map((h) => <Hit key={h.id} h={h} query={query} />)}</View>
     </Screen>
   );
 }
 
-function Hit({ h }: { h: FindHit }) {
+function Hit({ h, query }: { h: FindHit; query: string }) {
   const t = useTheme();
   const lanes = useLanes();
   const ev = h.kind === "event";
   const look = ev ? laneLook(lanes, h.lane ?? "other", t) : null;
   const summary = plain(h.summary ?? "").trim();
+  // the text around what matched, so it shows why the hit was found; otherwise its summary
+  const sample = plain(h.snippet ?? "").trim();
   return (
     <View role="listitem" style={{ gap: 2, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.grid }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -41,7 +44,8 @@ function Hit({ h }: { h: FindHit }) {
         {ev ? <Meta>{describeDates(h as never)}</Meta> : null}
       </View>
       {/* a line of what it says, so two hits with the same name can be told apart without opening them */}
-      {summary ? <Text numberOfLines={2} style={{ color: t.muted, fontSize: size.small }}>{summary}</Text> : null}
+      {sample ? <Text numberOfLines={2} style={{ color: t.muted, fontSize: size.small }}><Marked text={sample} query={query} color={t.ink} /></Text>
+        : summary ? <Text numberOfLines={2} style={{ color: t.muted, fontSize: size.small }}>{summary}</Text> : null}
     </View>
   );
 }

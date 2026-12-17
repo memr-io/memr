@@ -505,7 +505,7 @@ async fn the_viewer_api_reads_what_the_tools_wrote() {
     let org = tool(
         &app,
         "add",
-        json!({"kind":"org","name":format!("Acme {tag}")}),
+        json!({"kind":"org","name":format!("Acme {tag}"),"detail":format!("Founded by sailors.\n\n- builds the **{tag}** hull")}),
     )
     .await;
     let todo = tool(
@@ -632,6 +632,13 @@ async fn the_viewer_api_reads_what_the_tools_wrote() {
             .unwrap()
             .iter()
             .any(|h| h["id"] == org["id"] && h["match"] == "keyword"),
+        "{f}"
+    );
+    // a few words of the text around what matched, on one line
+    let hit = find(&f, &org["id"]).expect("the org is found");
+    assert_eq!(
+        hit["snippet"],
+        format!("Founded by sailors. builds the **{tag}** hull"),
         "{f}"
     );
     let (_, g) = get(&app, "/api/gaps").await;

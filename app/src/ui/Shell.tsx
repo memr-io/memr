@@ -13,12 +13,14 @@ import { Updating } from "./Busy";
 import { StatusLine, StatusProvider } from "./status";
 import { NamespaceSwitcher } from "./Namespaces";
 import { SearchBox } from "./SearchBox";
+import { useRecordTrail } from "./nav-trail";
 import { size, useTheme } from "./theme";
 
 export function Shell() {
   const t = useTheme();
   const wide = useWide();
   const insets = useSafeAreaInsets();
+  useRecordTrail();
   return (
     <StatusProvider>
     <View style={[styles.root, { backgroundColor: t.page, paddingTop: insets.top }]}>
