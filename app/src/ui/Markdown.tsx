@@ -4,9 +4,9 @@
 import { Link } from "expo-router";
 import { Lexer, type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
-import { Linking, Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
+import { Linking, Platform, ScrollView, StyleSheet, Text, View, type TextStyle } from "react-native";
 import { isDiagram } from "../core/diagram";
-import { linkTarget, linkWikis, type Mentions } from "../core/markdown";
+import { columnWidths, linkTarget, linkWikis, type Mentions } from "../core/markdown";
 import { Diagram } from "./Diagram";
 import { radius, size, useTheme, type Theme } from "./theme";
 
@@ -57,15 +57,20 @@ function block(tok: Token, c: Ctx): ReactNode {
     }
     case "hr": return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.grid, marginVertical: 4 }} />;
     case "table": {
+      // Each column gets one width for every row (from its longest cell), so the columns line up on a narrow phone; a table
+      // wider than the screen scrolls sideways. Cells grow in proportion to fill a wide screen.
       const tb = tok as Tokens.Table;
+      const widths = columnWidths([tb.header, ...tb.rows].map((r) => r.map((x) => plain(x.tokens))));
       const cell = (x: Tokens.TableCell, head: boolean, k: number) => (
-        <Text key={k} style={[styles.cell, { color: t.ink, borderColor: t.grid, fontWeight: head ? "600" : "400" }]}>{inline(x.tokens, c)}</Text>
+        <Text key={k} style={[styles.cell, { flexBasis: widths[k], flexGrow: widths[k], color: t.ink, borderColor: t.grid, fontWeight: head ? "600" : "400" }]}>{inline(x.tokens, c)}</Text>
       );
       return (
-        <View role="table" style={[styles.table, { borderColor: t.grid }]}>
-          <View role="row" style={styles.row}>{tb.header.map((x, k) => cell(x, true, k))}</View>
-          {tb.rows.map((r, i) => <View role="row" key={i} style={styles.row}>{r.map((x, k) => cell(x, false, k))}</View>)}
-        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+          <View role="table" style={[styles.table, { borderColor: t.grid }]}>
+            <View role="row" style={styles.row}>{tb.header.map((x, k) => cell(x, true, k))}</View>
+            {tb.rows.map((r, i) => <View role="row" key={i} style={styles.row}>{r.map((x, k) => cell(x, false, k))}</View>)}
+          </View>
+        </ScrollView>
       );
     }
     case "html": return <Text style={[styles.p, { color: t.ink }]}>{(tok as Tokens.HTML).text}</Text>;
@@ -106,6 +111,10 @@ function inline(tokens: Token[] | undefined, c: Ctx, style?: TextStyle): ReactNo
   });
 }
 
+/** The text a cell shows, without its markup: what the column width is measured from. */
+const plain = (tokens: Token[] | undefined): string =>
+  (tokens ?? []).map((x) => ("tokens" in x && x.tokens ? plain(x.tokens) : decode("text" in x ? x.text : x.raw))).join("");
+
 /** marked escapes &, <, >, " and ' in text tokens for HTML output; we draw text, so turn them back. */
 const decode = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_m, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]!);
 
@@ -116,7 +125,7 @@ const styles = StyleSheet.create({
   code: { fontFamily: "monospace", fontSize: 13, padding: 8, borderWidth: 1, borderRadius: radius },
   codespan: { fontFamily: "monospace", fontSize: 13 },
   quote: { borderLeftWidth: 3, paddingLeft: 10, gap: 6 },
-  table: { borderWidth: 1, borderRadius: radius },
+  table: { flexGrow: 1, borderWidth: 1, borderRadius: radius },
   row: { flexDirection: "row" },
-  cell: { flex: 1, padding: 6, borderWidth: StyleSheet.hairlineWidth, fontSize: size.small },
+  cell: { flexShrink: 0, padding: 6, borderWidth: StyleSheet.hairlineWidth, fontSize: size.small },
 });
