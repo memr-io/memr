@@ -1,8 +1,9 @@
-import { useCanGoBack, usePathname, useRouter } from "expo-router";
+import { usePathname } from "expo-router";
 import { createContext, useCallback, useRef, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { TABS } from "../core/routes";
 import { useDocTitle } from "./doc-title";
+import { useBack } from "./nav-trail";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
@@ -16,13 +17,13 @@ export const ScreenScroller = createContext<() => HTMLElement | null>(() => null
 export function Screen({ title, children }: { title: string; children?: ReactNode }) {
   const t = useTheme();
   useDocTitle(title);
-  const router = useRouter();
   const path = usePathname();
   // A screen opened from a view (a note, an event, a page) gets a Back to where it was opened from: in the phone app because
   // the tab navigator has no header and iOS no back gesture between its screens, and in a browser too, where the browser's own
-  // Back is easy to miss (an installed app has none). The view it returns to is still mounted, so it is as it was left.
-  const canGoBack = useCanGoBack();
-  const back = !VIEWS.has(path) && canGoBack;
+  // Back is easy to miss (an installed app has none). It goes to the screen shown before, whichever view that was (a search,
+  // another note), not just one step back inside this view. The view it returns to is still mounted, so it is as it was left.
+  const goBack = useBack();
+  const back = !VIEWS.has(path) && goBack;
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const scroller = useCallback(() => {
     if (Platform.OS !== "web") return null;
@@ -36,7 +37,7 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
     <ScreenScroller.Provider value={scroller}>
       <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
         {back ? (
-          <Pressable accessibilityRole="button" onPress={() => router.back()} hitSlop={12} style={styles.back}>
+          <Pressable accessibilityRole="button" onPress={back} hitSlop={12} style={styles.back}>
             <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>
           </Pressable>
         ) : null}
