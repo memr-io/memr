@@ -45,6 +45,16 @@ export function suggest(all: EntitySummary[], typed: string, links: DraftLink[])
   return [...hits.map((h): Suggestion => ({ ent: h.ent })), { create: typed.trim() }];
 }
 
+/** The to-do picker ("Waiting on"): up to `limit` of `all` whose name matches what was typed, best first, leaving out
+ * the ones already chosen and `self`. Nothing until something is typed. */
+export function pickTodos<T extends { id: string; name: string }>(all: T[], typed: string, chosen: string[], self: string, limit = 8): T[] {
+  const q = typed.trim().toLowerCase();
+  if (!q) return [];
+  const skip = new Set([...chosen, self]);
+  return all.map((o) => ({ o, s: matchScore(o.name, q) })).filter((h) => h.s >= 0 && !skip.has(h.o.id))
+    .sort((a, b) => a.s - b.s || a.o.name.localeCompare(b.o.name)).slice(0, limit).map((h) => h.o);
+}
+
 /** The link picker's lines with what the deployment suggests for a new `kind` added (`got`), after the person's own
  * matches and before "Create new": a suggestion that is one of their entries (by id, or a `kind` entry of the same
  * name) links that entry and is left out when it is already listed or linked; the rest offer to add a new entry. */
