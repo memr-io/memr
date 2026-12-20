@@ -48,6 +48,7 @@ export function NotesBody({ v, act, showDone, onShowDone }: { v: NotesView; act:
         <>
           {b.taken.length ? <><Group title="In progress" count={b.taken.length} /><Rows rows={b.taken} v={v} act={act} /></> : null}
           {b.ready.length ? <><Group title="Ready to start" count={b.ready.length} /><Rows rows={b.ready} v={v} act={act} /></> : null}
+          {b.later.length ? <><Group title="Starts later" count={b.later.length} /><Rows rows={b.later} v={v} act={act} /></> : null}
           {b.waiting.length ? <><Group title="Waiting on others" count={b.waiting.length} /><Rows rows={b.waiting} v={v} act={act} /></> : null}
         </>
       )}

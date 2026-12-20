@@ -2525,3 +2525,172 @@ fn a_session_id_carries_the_clients_name() {
     assert_eq!(session_client(Some("Evil-Name.x")), None);
     assert_eq!(session_client(Some("cursor.")), None);
 }
+
+#[tokio::test]
+async fn a_todo_that_starts_later_is_not_ready_until_then() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let (_, proj) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "project", "name": format!("Starts {tag}")}),
+    )
+    .await;
+    let todo = |name: &str, start: Option<&str>| {
+        let mut t = json!({"kind": "todo", "name": name, "parent_id": proj["id"]});
+        if let Some(s) = start {
+            t["start"] = json!(s);
+        }
+        t
+    };
+    let (_, later) = call_tool(&mut cx, "add", todo("Later", Some("2999-01-01"))).await;
+    let (_, month) = call_tool(&mut cx, "add", todo("Later month", Some("2999-02"))).await;
+    let (_, past) = call_tool(&mut cx, "add", todo("Past", Some("2000-01-01"))).await;
+    let (_, this_month) =
+        call_tool(&mut cx, "add", todo("This month", Some(&today_utc()[..7]))).await;
+    let (_, today) = call_tool(&mut cx, "add", todo("Today", Some(&today_utc()))).await;
+    let (_, none) = call_tool(&mut cx, "add", todo("None", None)).await;
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| a.iter().map(|t| t_str(&t["id"]).to_string()).collect())
+            .unwrap_or_default()
+    };
+    let not_yet = [later["id"].clone(), month["id"].clone()];
+    let now = [
+        past["id"].clone(),
+        this_month["id"].clone(),
+        today["id"].clone(),
+        none["id"].clone(),
+    ];
+
+    // get shows the start
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": later["id"]})).await;
+    assert_eq!(g["meta"]["start"], "2999-01-01", "{g}");
+
+    // search ready: only what can start today; the plain list still has all six, with the start shown
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "ready": true, "parent": proj["id"]}),
+    )
+    .await;
+    let got = ids(&v["notes"]);
+    assert!(
+        now.iter().all(|i| got.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    assert!(
+        not_yet.iter().all(|i| !got.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "parent": proj["id"]}),
+    )
+    .await;
+    assert_eq!(ids(&v["notes"]).len(), 6, "{v}");
+
+    // open_project: ready leaves them out and starts_later lists them
+    let (_, v) = call_tool(&mut cx, "open_project", json!({"project": proj["id"]})).await;
+    let got = ids(&v["ready"]);
+    assert_eq!(got.len(), 4, "{v}");
+    assert_eq!(
+        ids(&v["starts_later"]),
+        vec![
+            t_str(&later["id"]).to_string(),
+            t_str(&month["id"]).to_string()
+        ],
+        "{v}"
+    );
+    assert_eq!(v["starts_later"][0]["start"], "2999-01-01", "{v}");
+
+    // whats_next: the same, soonest start first
+    let (_, v) = call_tool(&mut cx, "whats_next", json!({"limit": 50})).await;
+    let ready = ids(&v["ready_now"]);
+    assert!(
+        not_yet
+            .iter()
+            .all(|i| !ready.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    let later_ids = ids(&v["starts_later"]);
+    assert!(
+        not_yet
+            .iter()
+            .all(|i| later_ids.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+
+    // update moves the start to today (ready), then clears it; a start on a plain note is refused
+    let (e, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": later["id"], "changes": {"start": today_utc()}}),
+    )
+    .await;
+    assert!(!e);
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "ready": true, "parent": proj["id"]}),
+    )
+    .await;
+    assert!(
+        ids(&v["notes"]).contains(&t_str(&later["id"]).to_string()),
+        "{v}"
+    );
+    let (e, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": month["id"], "changes": {"start": null}}),
+    )
+    .await;
+    assert!(!e);
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": month["id"]})).await;
+    assert!(g["meta"]["start"].is_null(), "{g}");
+    let (e, v) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": proj["id"], "changes": {"start": "2999-01-01"}}),
+    )
+    .await;
+    assert!(e, "{v}");
+}
+
+fn t_str(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// Today in UTC, as the tools count days.
+fn today_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    // civil from days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}

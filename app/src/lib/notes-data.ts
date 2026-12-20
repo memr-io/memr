@@ -169,7 +169,7 @@ export type NotesBody =
   | { type: "tree"; nodes: TreeNode[] }
   | { type: "empty"; text: string }
   | { type: "plan"; steps: { n: number; rows: NoteRow[] }[] }
-  | { type: "open"; taken: NoteRow[]; ready: NoteRow[]; waiting: NoteRow[] }
+  | { type: "open"; taken: NoteRow[]; ready: NoteRow[]; later: NoteRow[]; waiting: NoteRow[] }
   | { type: "pages"; nodes: ProjectNode[] }
   | { type: "list"; rows: NoteRow[] };
 
@@ -208,6 +208,9 @@ export function allowedPageKinds(limits: Limits | null): string[] {
 export const outlineOf = (pages: NoteRow[], openTodos: NoteRow[]): ProjectNode[] =>
   nestProjects(pages.map((r) => ({ id: r.id, name: r.name, snippet: r.snippet, kind: r.kind, subkind: r.subkind ?? null, project: r.project })), openTodos.map((t) => t.project?.id));
 
+/** A to-do's start date (the day it can be started), when it has one. */
+export const startOf = (r: NoteRow): string | null => (typeof r.meta?.start === "string" && r.meta.start ? r.meta.start : null);
+
 export function deriveNotes(data: NotesData, spec: NotesSpec, today: string): NotesView {
   const { todoView, todoWho } = spec;
   const isOutline = spec.place === "pages" && !spec.pageId;
@@ -223,6 +226,8 @@ export function deriveNotes(data: NotesData, spec: NotesSpec, today: string): No
   const unlocks = new Map(rows.map((r) => [r.id, unlocksOf(r)]));
   const byDue = (a: NoteRow, b: NoteRow) => (a.due ?? "9999").localeCompare(b.due ?? "9999");
   const byName = (a: NoteRow, b: NoteRow) => a.name.localeCompare(b.name);
+  // A start date after today keeps a to-do out of the ready list until then (a year or month counts from its first day).
+  const startsLater = (r: NoteRow) => { const s = startOf(r); return s != null && s > today; };
   const todoRows = isOutline ? [] : rows;
   const byWho = todoWho ? todoRows.filter((r) => (todoWho === "none" ? !whoOf(r) : whoOf(r) === todoWho)) : todoRows;
   // Tasks of events that have passed need a decision, so they sit apart from the list that can be worked.
@@ -240,12 +245,15 @@ export function deriveNotes(data: NotesData, spec: NotesSpec, today: string): No
     for (const r of visible) steps.set(stepOf(r), [...(steps.get(stepOf(r)) ?? []), r]);
     body = { type: "plan", steps: [...steps.keys()].sort((a, b) => a - b).map((n) => ({ n, rows: steps.get(n)!.sort((a, b) => unlocksOf(b) - unlocksOf(a) || byDue(a, b) || byName(a, b)) })) };
   } else if (todoView === "open") {
-    // Ready work first (most unlocking first, then due date); waiting work follows in dependency order.
+    // Ready work first (most unlocking first, then due date), then what starts later (soonest first); waiting work follows in
+    // dependency order.
+    const free = visible.filter((r) => r.status !== "in_progress" && !r.blocked_by?.length);
     body = {
       type: "open",
       // Taken work comes first: someone is on it, nobody else should start it.
       taken: visible.filter((r) => r.status === "in_progress").sort((a, b) => byName(a, b)),
-      ready: visible.filter((r) => r.status !== "in_progress" && !r.blocked_by?.length).sort((a, b) => byDue(a, b) || unlocksOf(b) - unlocksOf(a) || byName(a, b)),
+      ready: free.filter((r) => !startsLater(r)).sort((a, b) => byDue(a, b) || unlocksOf(b) - unlocksOf(a) || byName(a, b)),
+      later: free.filter(startsLater).sort((a, b) => (startOf(a) ?? "").localeCompare(startOf(b) ?? "") || byName(a, b)),
       waiting: visible.filter((r) => r.status !== "in_progress" && r.blocked_by?.length).sort((a, b) => stepOf(a) - stepOf(b) || byDue(a, b) || byName(a, b)),
     };
   } else body = { type: "list", rows: visible };
