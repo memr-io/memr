@@ -1,11 +1,11 @@
 // Form pieces for the editors: a labelled field, a text input, a choice list, a check box with words, a date field and a
 // problems list. On the web the choice list and the day picker are the browser's own controls.
-import { createElement, useId, type ReactNode } from "react";
+import { createElement, useId, useRef, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
 import { formatDigits } from "../core/shared";
 import { Check } from "./Check";
 import { pickerDay } from "./pick-day";
-import { Disclosure } from "./icons";
+import { CalendarIcon, Disclosure } from "./icons";
 import { NativeMenu } from "./NativeMenu";
 import { radius, size, useTheme } from "./theme";
 import { webSelectStyle } from "./web-select";
@@ -72,15 +72,29 @@ export function DateField({ label, value, onChange, disabled }: { label: string;
   // Only reformat while typing at the end (a longer value than before), so deleting a dash isn't fought.
   // A date that arrives all at once as digits (pasted, autofilled) is laid out too.
   const typed = (next: string) => onChange((next.length > value.length && next.startsWith(value)) || /^\d{5,8}$/.test(next) ? formatDigits(next) : next);
+  // The browser's own date input draws its calendar icon only in some browsers (Firefox and Safari show an empty box at
+  // this width), so a button with our icon opens it instead; the input itself stays out of sight under the button.
+  const picker = useRef<HTMLInputElement | null>(null);
+  const open = () => {
+    const el = picker.current;
+    if (!el || disabled) return;
+    try { el.showPicker(); } catch { el.focus(); el.click(); }
+  };
   return (
     <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
       <Input label={label} value={disabled ? "" : value} onChangeText={typed} editable={!disabled} inputMode="numeric" placeholder="YYYY-MM-DD"
         style={{ width: 140, opacity: disabled ? 0.5 : 1 }} />
-      {Platform.OS === "web" ? createElement("input", {
-        type: "date", id, "aria-label": `Pick a day for ${label}`, tabIndex: -1, disabled, value: pickerDay(value),
-        onChange: (e: { target: { value: string } }) => { if (e.target.value) onChange(e.target.value); },
-        style: { width: 36, border: `1px solid ${t.grid}`, borderRadius: radius, background: t.surface, color: t.ink, padding: 4, colorScheme: "light dark" },
-      }) : null}
+      {Platform.OS === "web" ? (
+        <Pressable role="button" aria-label={`Pick a day for ${label}`} onPress={open} disabled={disabled}
+          style={[styles.calendar, { borderColor: t.grid, backgroundColor: t.surface, opacity: disabled ? 0.5 : 1 }]}>
+          <CalendarIcon color={t.ink2} size={18} />
+          {createElement("input", {
+            type: "date", id, ref: picker, "aria-hidden": true, tabIndex: -1, disabled, value: pickerDay(value),
+            onChange: (e: { target: { value: string } }) => { if (e.target.value) onChange(e.target.value); },
+            style: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0, border: 0, padding: 0, pointerEvents: "none", colorScheme: "light dark" },
+          })}
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -114,4 +128,5 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
   menuButton: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   problems: { borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
+  calendar: { width: 36, height: 34, borderWidth: 1, borderRadius: radius, alignItems: "center", justifyContent: "center" },
 });
