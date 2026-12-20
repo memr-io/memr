@@ -152,6 +152,9 @@ fn task_row(r: &Value) -> Value {
     for k in ["snippet", "tags", "updated", "importance"] {
         o.remove(k);
     }
+    if o.get("start").is_some_and(|v| !truthy(v)) {
+        o.remove("start");
+    }
     if let Some(c) = claimed.filter(truthy) {
         o.insert("claimed".into(), c);
     }
@@ -1553,6 +1556,7 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
         )
         .await?;
     let log_chars = n(a, "log_chars").unwrap_or(2500) as usize;
+    let today = cx.today().await?;
     let todos = cx
         .notes_of(
             "todo",
@@ -1568,12 +1572,21 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     let mut out = json!({
         "project": project_card(&proj, &chain),
         "rules": if rules.is_empty() { json!("none yet") } else { json!(rules.iter().map(|r| json!({"id": r["id"], "from": r["from"], "rules": r["detail"]})).collect::<Vec<_>>()) },
-        "ready": open_todo_rows(&todos, false),
-        "blocked": open_todo_rows(&todos, true),
+        "ready": open_todo_rows(&todos, false, &today),
+        "blocked": open_todo_rows(&todos, true, &today),
         "log": tail_notes(&with_role(&kids, "log"), log_chars),
         "decisions": tail_notes(&with_role(&kids, "decisions"), log_chars),
     });
     add_project_extras(&mut out, &proj, &kids, &todos, log_chars);
+    let mut later: Vec<Value> = todos
+        .iter()
+        .filter(|t| t["status"] == "open" && !is_blocked(t) && starts_after(t, &today))
+        .map(task_row)
+        .collect();
+    later.sort_by(|x, y| txt(&x["start"]).cmp(txt(&y["start"])));
+    if !later.is_empty() {
+        out["starts_later"] = json!(later);
+    }
     Ok(out)
 }
 
@@ -1614,10 +1627,12 @@ fn tail_notes(rows: &[&Value], log_chars: usize) -> Vec<Value> {
 }
 
 /// The open to-dos that are ready (`blocked` false) or wait on others (`blocked` true).
-fn open_todo_rows(todos: &[Value], blocked: bool) -> Vec<Value> {
+/// Open to-dos that wait on another (blocked), or that can be started today (not blocked, no start date after today).
+fn open_todo_rows(todos: &[Value], blocked: bool, today: &str) -> Vec<Value> {
     todos
         .iter()
         .filter(|t| t["status"] == "open" && is_blocked(t) == blocked)
+        .filter(|t| blocked || !starts_after(t, today))
         .map(task_row)
         .collect()
 }
@@ -1725,10 +1740,13 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         .iter()
         .filter(|r| due_of(r).is_some_and(|d| bounds(&d).1 >= today && bounds(&d).0 <= horizon))
         .collect();
-    let ready: Vec<&Value> = open
+    let free: Vec<&Value> = open
         .iter()
         .filter(|r| r["blocked_by"].as_array().is_none_or(|x| x.is_empty()))
         .collect();
+    let (mut later, ready): (Vec<&Value>, Vec<&Value>) =
+        free.into_iter().partition(|r| starts_after(r, &today));
+    later.sort_by(|x, y| txt(&x["start"]).cmp(txt(&y["start"])));
     let mut out = json!({"today": today});
     if !overdue.is_empty() {
         out["overdue"] = json!(first_tasks(&overdue, limit));
@@ -1738,6 +1756,9 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     out["due_soon"] = json!(first_tasks(&soon, limit));
     out["ready_now"] = json!(first_tasks(&ready, limit));
+    if !later.is_empty() {
+        out["starts_later"] = json!(first_tasks(&later, limit));
+    }
     out["coming_up"] = json!(coming_up(&open, limit));
     out["needs_cleanup"] = needs_cleanup(&expired);
     out["totals"] = json!({"open": open.len(), "in_progress": taken.len(), "ready": ready.len(), "expired": expired.len()});
@@ -1777,6 +1798,13 @@ impl Ctx<'_> {
             .await?[0])
         .to_string())
     }
+}
+
+/// True when a to-do has a start date after `today` (a start of only a year or a month counts from its first day).
+fn starts_after(r: &Value, today: &str) -> bool {
+    r["start"]
+        .as_str()
+        .is_some_and(|st| !st.is_empty() && st > today)
 }
 
 /// A to-do's due date, when it has one.
@@ -2306,6 +2334,10 @@ fn new_note_data(a: &Value, kind: &str) -> Map<String, Value> {
     if let Some(v) = s(a, "due").filter(|v| !v.is_empty()) {
         data.insert("due".into(), json!(v));
     }
+    // a to-do's start: the day it can be started (not ready before then)
+    if let Some(v) = s(a, "start").filter(|v| !v.is_empty() && kind == "todo") {
+        data.insert("start".into(), json!(v));
+    }
     if let Some(v) = s(a, "assignee").filter(|v| !v.is_empty()) {
         data.insert("assignee".into(), json!(v.trim().to_lowercase()));
     }
@@ -2535,9 +2567,9 @@ fn check_update_fits(
     blocked_by: Option<&[String]>,
 ) -> Result<(), String> {
     let is_note = cur["kind"] == "note";
-    // a to-do takes a lane (it is then drawn on the timeline); no other note does
+    // a to-do takes a lane (it is then drawn on the timeline) and a start (the day it can be started); no other note does
     let c_fit = if cur["type"] == "todo" {
-        without(c.clone(), &["lane"])
+        without(c.clone(), &["lane", "start"])
     } else {
         c.clone()
     };
@@ -2872,7 +2904,7 @@ async fn edit_note(
     Ok(())
 }
 
-/// The note data fields an update changes: subkind, status (which ends a claim), due, assignee, tags and embed.
+/// The note data fields an update changes: subkind, status (which ends a claim), due, start, assignee, tags and embed.
 fn edit_note_data(c: &Value, data: &mut Map<String, Value>) {
     if let Some(sk) = c.get("subkind") {
         if truthy(sk) {
@@ -2888,11 +2920,13 @@ fn edit_note_data(c: &Value, data: &mut Map<String, Value>) {
         data.shift_remove("claimed_at");
         data.shift_remove("claimed_seen");
     }
-    if let Some(d) = c.get("due") {
-        if d.is_null() {
-            data.remove("due");
-        } else {
-            data.insert("due".into(), d.clone());
+    for k in ["due", "start"] {
+        if let Some(d) = c.get(k) {
+            if d.is_null() || d == "" {
+                data.remove(k);
+            } else {
+                data.insert(k.into(), d.clone());
+            }
         }
     }
     edit_note_tail(c, data);

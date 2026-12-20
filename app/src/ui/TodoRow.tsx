@@ -1,6 +1,6 @@
 // One to-do in a list: done box, title, who, due, what it unlocks, where it sits; its claim, its blockers, a decision if its event passed.
 import { StyleSheet, Text, View } from "react-native";
-import { ago, plain, type NoteRow, type NotesView } from "../core/shared";
+import { ago, plain, startOf, type NoteRow, type NotesView } from "../core/shared";
 import type { useTodoActions } from "../core/notes";
 import { Btn, EntryLink, Meta, Tag, WhoTag } from "./bits";
 import { Check } from "./Check";
@@ -12,6 +12,8 @@ export function TodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions 
   const t = useTheme();
   const done = r.status === "done" || r.status === "archived";
   const late = !done && r.status !== "expired" && r.due != null && r.due < v.today;
+  const start = startOf(r);
+  const later = !done && start != null && start > v.today;
   const unlocks = done ? 0 : v.unlocks.get(r.id) ?? 0;
   const blockers = r.blocked_by ?? [];
   const where = r.project && r.project.id !== v.scope?.id ? r.project : null;
@@ -23,6 +25,7 @@ export function TodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions 
           <Text style={[{ color: done ? t.muted : t.ink }, done && styles.struck]}><EntryLink id={r.id} kind="todo" row>{plain(r.name)}</EntryLink></Text>
           {r.status === "expired" && <Tag text="expired" tone="danger" />}
           {r.assignee ? <WhoTag name={r.assignee} /> : null}
+          {later ? <Tag text={`starts ${start}`} tone="muted" /> : null}
           {r.due ? <Tag text={`${late ? "overdue" : "due"} ${r.due}`} tone={late ? "danger" : "muted"} /> : null}
           {unlocks ? <Tag text={`unlocks ${unlocks}`} tone="accent" /> : null}
           {where ? <EntryLink id={where.id} kind={where.kind === "event" ? "event" : "project"}><Text style={{ color: t.muted, fontSize: 13 }}>{plain(where.name)}</Text></EntryLink> : null}

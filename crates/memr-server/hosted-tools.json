@@ -55,7 +55,7 @@
      ]
     },
     "ready": {
-     "description": "With kind=todo: only to-dos that can be started now (open, with nothing unfinished in the way)",
+     "description": "With kind=todo: only to-dos that can be started now (open, with nothing unfinished in the way and no start date after today)",
      "type": "boolean"
     },
     "blocked": {
@@ -234,7 +234,8 @@
     },
     "start": {
      "type": "string",
-     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+     "description": "An event's start. For a to-do: the day it can start; until then it is not ready"
     },
     "end": {
      "type": "string",
@@ -436,7 +437,8 @@
         {
          "type": "null"
         }
-       ]
+       ],
+       "description": "An event's start. For a to-do: the day it can start; until then it is not ready (null clears it)"
       },
       "end": {
        "anyOf": [
@@ -893,7 +895,7 @@
  {
   "name": "whats_next",
   "title": "What's next",
-  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is in_progress (claimed by an assistant; stale: true when nobody renewed the claim for 6 hours, so it most likely died: claim_task takes a stale one over, and not before), what is ready to start (open, not taken, nothing in the way), events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
+  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is in_progress (claimed by an assistant; stale: true when nobody renewed the claim for 6 hours, so it most likely died: claim_task takes a stale one over, and not before), what is ready to start (open, not taken, nothing in the way, start date not after today), what starts later, events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
   "inputSchema": {
    "type": "object",
    "properties": {
