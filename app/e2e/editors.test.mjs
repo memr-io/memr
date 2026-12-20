@@ -194,6 +194,26 @@ test("Waiting on is a search: nothing listed until typed, a match is picked by k
   await page.close();
 });
 
+test("a date field has a calendar button with an icon, and a day picked there fills the field", async () => {
+  const page = await h.open("/entry/todo%3Apaint");
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: /Edit todo: Paint/ }).waitFor();
+  const button = page.getByRole("button", { name: "Pick a day for Due" });
+  await button.waitFor();
+  assert.equal(await button.locator("svg").count(), 1, "the button draws a calendar icon");
+  await button.click(); // opens the browser's picker (nothing to see headless), without an error
+  // what the picker sends back lands in the field
+  await page.locator('input[type="date"]').first().evaluate((el) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(el, "2027-03-04");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  assert.equal(await page.getByLabel("Due", { exact: true }).inputValue(), "2027-03-04");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a page opens its editor from Edit, and Cancel goes back untouched", async () => {
   const page = await h.open("/notes/project%3Alaunch");
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
