@@ -162,6 +162,38 @@ test("a to-do marked done takes a done date, which backdates it; open again drop
   await page.close();
 });
 
+test("Waiting on is a search: nothing listed until typed, a match is picked by keyboard, a chip takes it out again", async () => {
+  const page = await h.open("/entry/todo%3Apaint");
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: /Edit todo: Paint/ }).waitFor();
+  // what it waits on shows as a chip; no other to-do is listed
+  const group = page.getByRole("group", { name: "Waiting on" });
+  await group.getByRole("button", { name: /Hang drywall/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /Line up 10 beta testers/ }).count(), 0);
+  // typing offers matches; arrows and Enter pick one, which joins the chips and clears the box
+  const box = page.getByRole("combobox", { name: "Search Waiting on" });
+  await box.fill("beta");
+  await page.getByRole("option", { name: "Line up 10 beta testers" }).waitFor();
+  await box.press("ArrowDown");
+  await box.press("Enter");
+  await group.getByRole("button", { name: /Line up 10 beta testers/ }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  // a chosen one is not offered again, nor the to-do itself
+  await box.fill("beta");
+  assert.equal(await page.getByRole("option", { name: "Line up 10 beta testers" }).count(), 0);
+  await box.fill("paint");
+  assert.equal(await page.getByRole("option", { name: "Paint" }).count(), 0);
+  await box.fill("");
+  // pressing a chip takes it out
+  await group.getByRole("button", { name: /Hang drywall/ }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(/\/entry\/todo(%3A|:)paint$/);
+  const sent = await page.evaluate(() => window.__mock.lastEdit.blocked_by);
+  assert.deepEqual(sent, ["todo:beta-list"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a page opens its editor from Edit, and Cancel goes back untouched", async () => {
   const page = await h.open("/notes/project%3Alaunch");
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });

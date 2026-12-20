@@ -12,6 +12,7 @@ import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isL
 import { Btn, Chip, Meta } from "./bits";
 import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
 import { MdEditor } from "./MdEditor";
+import { PickField } from "./PickField";
 import { useSay } from "./status";
 import { confirm } from "./confirm";
 import { deleteEntry, describeTies, mergeEntry, tiesOf } from "../lib/merge";
@@ -227,14 +228,9 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
           <Field label="Project">
             <Choice label="Project" value={f.project} options={[["", "None"], ...(c?.projects ?? []).map((p): [string, string] => [p.id, p.name])]} onChange={set("project")} />
           </Field>
-          <Field label="Waiting on" hint="to-dos that must be done first">
-            <View role="group" aria-label="Waiting on" style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              {(c?.blockers ?? []).map((o) => {
-                const on = f.blocked_by.includes(o.id);
-                return <Chip key={o.id} text={o.name} on={on} onPress={() => set("blocked_by")(on ? f.blocked_by.filter((x) => x !== o.id) : [...f.blocked_by, o.id])} />;
-              })}
-              {c && !c.blockers.length ? <Meta>No open to-dos to wait on.</Meta> : null}
-            </View>
+          <Field label="Waiting on" hint="to-dos that must be done first: type to find one">
+            <PickField label="Waiting on" options={c?.blockers ?? []} chosen={f.blocked_by} self={en.id} onChange={set("blocked_by")}
+              placeholder="Search open to-dos" empty={c && !c.blockers.length ? "No open to-dos to wait on." : undefined} />
           </Field>
         </>
       ) : null}
