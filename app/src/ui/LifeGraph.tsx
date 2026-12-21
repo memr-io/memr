@@ -74,6 +74,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     [overlays, band, box.W, H, w0, w1]);
   const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
 
+  const host = useRef<ComponentRef<typeof View>>(null);
   // Pan and zoom work on the latest window, held in a ref so the gesture handlers (made once) see it.
   const win = useRef({ w0, w1, W: box.W, onWindow });
   win.current = { w0, w1, W: box.W, onWindow };
@@ -87,30 +88,34 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     const d = (px / (W || 1)) * (b - a);
     win.current.onWindow(a + d, b + d);
   };
-  const gesture = useRef({ x: 0, pinch: 0 });
+  // `left`: the graph's left edge on the page, so the point between two fingers is found whatever child they touch
+  // (a touch's locationX is relative to the dot or card under it, not the graph).
+  const gesture = useRef({ x: 0, pinch: 0, left: 0 });
+  const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX) => { if (Number.isFinite(pageX)) gesture.current.left = pageX; });
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     // Capture: a drag that starts on a dot or card still pans (a tap still opens it).
     onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4 || g.numberActiveTouches === 2,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { gesture.current = { x: 0, pinch: 0 }; },
+    onPanResponderGrant: () => { gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); },
     onPanResponderMove: (e, g) => {
-      const touches = e.nativeEvent.touches;
-      if (touches && touches.length === 2) {
-        const [p, q] = touches;
-        const d = Math.hypot(p.pageX - q.pageX, p.pageY - q.pageY);
-        const mid = (p.locationX + q.locationX) / 2;
-        if (gesture.current.pinch && d > 0) zoomAt(mid, gesture.current.pinch / d);
-        gesture.current.pinch = d;
-        return;
-      }
+      // Two fingers move the window with the point between them and zoom about it. `x` follows along, so lifting one
+      // finger carries on as a drag from where the pinch left off, with no jump.
       panBy(-(g.dx - gesture.current.x));
       gesture.current.x = g.dx;
+      const touches = e.nativeEvent.touches;
+      if (touches && touches.length >= 2) {
+        const [p, q] = touches;
+        const d = Math.hypot(p.pageX - q.pageX, p.pageY - q.pageY);
+        const mid = (p.pageX + q.pageX) / 2 - gesture.current.left;
+        if (gesture.current.pinch && d > 0) zoomAt(mid, gesture.current.pinch / d);
+        gesture.current.pinch = d;
+      } else gesture.current.pinch = 0;
     },
+    onPanResponderRelease: () => { gesture.current.pinch = 0; },
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The web's wheel (and trackpad pinch, which arrives as a wheel with ctrl) and keys.
-  const host = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const el = host.current as unknown as HTMLElement | null;
@@ -132,6 +137,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       else return;
       ev.preventDefault();
     };
+    // Touches belong to the graph: without this a phone's browser zooms or scrolls the whole page on a pinch or drag.
+    el.style.touchAction = "none";
     el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("keydown", key);
     return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key); };
@@ -140,6 +147,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   const onLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     setBox({ W: Math.round(width), H: Math.round(height) });
+    findLeft();
   };
   const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
   // On the web, pointing at a dot or branch shows what it is (a card already says it all).
