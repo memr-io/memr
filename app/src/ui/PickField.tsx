@@ -47,7 +47,7 @@ export function PickField({ label, options, chosen, self, onChange, placeholder,
           onChangeText={(v) => { setTyped(v); reopen(); }}
           onSubmitEditing={() => { const o = list[pick] ?? (list.length === 1 ? list[0] : undefined); if (o) choose(o); }}
           blurOnSubmit={false}
-          autoCorrect={false} spellCheck={false}
+          autoCorrect={false} spellCheck={false} autoComplete="off" textContentType="none" {...({ name: "memr-search", "data-1p-ignore": true } as object)}
           onFocus={reopen}
           onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
           onKeyPress={(e) => {
@@ -86,8 +86,10 @@ export function PickField({ label, options, chosen, self, onChange, placeholder,
 
 const styles = StyleSheet.create({
   chips: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
-  wrap: { maxWidth: 420, zIndex: 10 },
+  wrap: { maxWidth: 420 },
   box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
-  list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
+  // in the page's flow, pushing what is below down: floated over the page, the next field (its own layer on the web)
+  // painted over it
+  list: { marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 8 },
 });
