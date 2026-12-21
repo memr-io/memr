@@ -139,9 +139,27 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     };
     // Touches belong to the graph: without this a phone's browser zooms or scrolls the whole page on a pinch or drag.
     el.style.touchAction = "none";
+    // touch-action alone is not enough on an iPhone: Safari may still zoom the page, above all when a finger lands just off
+    // the graph. So while any finger is on the graph, two-finger moves and Safari's own gesture events are cancelled for
+    // the whole document (one finger is left alone, so taps still open a dot or card).
+    let held = false;
+    const touchStart = (ev: TouchEvent) => {
+      const onGraph = Array.from(ev.touches).some((x) => x.target instanceof Node && el.contains(x.target));
+      held = ev.touches.length === 1 ? onGraph : held || onGraph; // a first finger starts a new gesture
+      if (held && ev.touches.length >= 2) ev.preventDefault();
+    };
+    const touchMove = (ev: TouchEvent) => { if (held && ev.touches.length >= 2) ev.preventDefault(); };
+    const touchEnd = (ev: TouchEvent) => { if (ev.touches.length === 0) held = false; };
+    const safariGesture = (ev: Event) => { if (held) ev.preventDefault(); };
+    const doc: [string, EventListener][] = [["touchstart", touchStart as EventListener], ["touchmove", touchMove as EventListener],
+      ["touchend", touchEnd as EventListener], ["touchcancel", touchEnd as EventListener], ["gesturestart", safariGesture], ["gesturechange", safariGesture]];
+    for (const [type, fn] of doc) document.addEventListener(type, fn, { passive: false });
     el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("keydown", key);
-    return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key); };
+    return () => {
+      el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key);
+      for (const [type, fn] of doc) document.removeEventListener(type, fn);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onLayout = (e: LayoutChangeEvent) => {
