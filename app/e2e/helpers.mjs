@@ -39,8 +39,9 @@ export async function start(dir, api = {}) {
   const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   /** Open a page; errors land on page.errors. `mock` seeds the mock client (window.__mockInit). */
   /** `init`: a script run before the app (for example one that sets globalThis.__memrHost). */
-  const open = async (path, { viewport = DESKTOP, mock, init } = {}) => {
-    const page = await browser.newPage({ viewport });
+  /** `touch`: a phone with a touch screen (hasTouch, isMobile), for gestures sent through CDP. */
+  const open = async (path, { viewport = DESKTOP, mock, init, touch = false } = {}) => {
+    const page = await browser.newPage({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     if (mock) await page.addInitScript((m) => { window.__mockInit = m; }, mock);

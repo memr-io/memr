@@ -64,3 +64,52 @@ test("the wheel zooms on the web, and a phone gets the graph too", async () => {
   assert.deepEqual(phone.errors, []);
   await phone.close();
 });
+
+// Two fingers on the graph, through CDP: they start `gap` apart either side of (x, y) and end `to` apart.
+// `dy`: the second finger's height above the first (so it can start off the graph).
+async function pinch(page, x, y, gap, to, steps = 8, dy = 0) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (d) => [{ x: x - d / 2, y, id: 1 }, { x: x + d / 2, y: y - dy, id: 2 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(gap) });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(gap + ((to - gap) * i) / steps) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
+
+test("on a phone, pinching zooms the graph, not the page", async () => {
+  const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true });
+  await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
+  const before = await ticks(page);
+  const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height - 60;
+  await pinch(page, x, y, 60, 300);
+  await page.waitForTimeout(200);
+  const zoomed = await ticks(page);
+  assert.notDeepEqual(zoomed, before, `spreading two fingers zooms in: ${before} → ${zoomed}`);
+  assert.ok(zoomed.length === 0 || Number(zoomed[0]) > Number(before[0]), `zoomed in, so the first year shown is later: ${before} → ${zoomed}`);
+  assert.equal(await page.evaluate(() => window.visualViewport?.scale ?? 1), 1, "the page itself did not zoom");
+  // Pinching back out goes the other way.
+  await pinch(page, x, y, 300, 60);
+  await page.waitForTimeout(200);
+  const out = await ticks(page);
+  assert.ok(Number(out[0]) < Number(zoomed[0] ?? 9999), `pinching in zooms out: ${zoomed} → ${out}`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a pinch with one finger off the graph still zooms the graph, not the page", async () => {
+  const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true });
+  await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
+  const before = await ticks(page);
+  const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
+  // The first finger just above the graph, on the page around it; the second on the graph's top edge.
+  await pinch(page, box.x + box.width / 2, box.y - 20, 60, 300, 8, -50);
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.visualViewport?.scale ?? 1), 1, "the page itself did not zoom");
+  assert.notDeepEqual(await ticks(page), before, "the graph zoomed");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
