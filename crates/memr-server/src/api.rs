@@ -1172,7 +1172,8 @@ async fn tree(St(s): St<State>, h: HeaderMap, Path(root): Path<String>) -> Res {
             break;
         }
         seen.push(id.clone());
-        let p = rows(&mut pg, u, "select to_jsonb(e) from (select id, title, type, parent_id from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &id]).await?;
+        // an event's type is its lane, so its kind is "event" (the trail links it to the event page, not an entry page)
+        let p = rows(&mut pg, u, "select to_jsonb(e) from (select id, title, case when kind = 'event' then 'event' else type end as type, parent_id from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &id]).await?;
         let Some(p) = p.into_iter().next() else { break };
         ancestors.insert(
             0,
