@@ -87,7 +87,7 @@ export function PickField({ label, options, chosen, self, onChange, placeholder,
 const styles = StyleSheet.create({
   chips: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
   wrap: { maxWidth: 420, zIndex: 10 },
-  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
+  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
   list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 8 },
 });

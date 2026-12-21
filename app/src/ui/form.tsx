@@ -41,7 +41,7 @@ export function Choice<T extends string | number>({ label, value, options, onCha
     return createElement("select", {
       "aria-label": label, value: String(value),
       onChange: (e: { target: { value: string } }) => onChange(options.find(([v]) => String(v) === e.target.value)![0]),
-      style: webSelectStyle(look as never, size.body),
+      style: webSelectStyle(look as never, size.input),
     }, options.map(([v, text]) => createElement("option", { key: String(v), value: String(v) }, text)));
   }
   return (
@@ -81,9 +81,9 @@ export function DateField({ label, value, onChange, disabled }: { label: string;
     try { el.showPicker(); } catch { el.focus(); el.click(); }
   };
   return (
-    <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+    <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
       <Input label={label} value={disabled ? "" : value} onChangeText={typed} editable={!disabled} inputMode="numeric" placeholder="YYYY-MM-DD"
-        style={{ width: 140, opacity: disabled ? 0.5 : 1 }} />
+        style={{ flex: 1, minWidth: 112, maxWidth: 150, paddingHorizontal: 6, opacity: disabled ? 0.5 : 1 }} />
       {Platform.OS === "web" ? (
         <Pressable role="button" aria-label={`Pick a day for ${label}`} onPress={open} disabled={disabled}
           style={[styles.calendar, { borderColor: t.grid, backgroundColor: t.surface, opacity: disabled ? 0.5 : 1 }]}>
@@ -91,7 +91,7 @@ export function DateField({ label, value, onChange, disabled }: { label: string;
           {createElement("input", {
             type: "date", id, ref: picker, "aria-hidden": true, tabIndex: -1, disabled, value: pickerDay(value),
             onChange: (e: { target: { value: string } }) => { if (e.target.value) onChange(e.target.value); },
-            style: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0, border: 0, padding: 0, pointerEvents: "none", colorScheme: "light dark" },
+            style: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0, border: 0, padding: 0, fontSize: 16, pointerEvents: "none", colorScheme: "light dark" },
           })}
         </Pressable>
       ) : null}
@@ -125,8 +125,8 @@ export function More({ title, hint, open, onToggle, children }: { title: string;
 
 const styles = StyleSheet.create({
   field: { gap: 4 },
-  input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
+  input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
   menuButton: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   problems: { borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
-  calendar: { width: 36, height: 34, borderWidth: 1, borderRadius: radius, alignItems: "center", justifyContent: "center" },
+  calendar: { width: 32, height: 34, borderWidth: 1, borderRadius: radius, alignItems: "center", justifyContent: "center" },
 });

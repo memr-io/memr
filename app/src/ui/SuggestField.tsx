@@ -109,7 +109,7 @@ export function SuggestField({ field, value, onChange, onPick, onSubmit, placeho
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minWidth: 160, maxWidth: 360, zIndex: 10 },
-  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
+  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
   list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 6 },
 });

@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { errorText } from "../core/notes";
 import { entryPath } from "../core/markdown";
 import { useFormOpen } from "../core/live";
@@ -204,15 +204,20 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
         <>
           <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
             <Field label="Status"><Choice label="Status" value={f.status} options={statuses} onChange={set("status")} /></Field>
-            <Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field>
-            <Field label="Starts" hint="not ready to start before this day">
-              <DateField label="Starts" value={f.start} onChange={set("start")} />
-            </Field>
             {f.status === "done" ? (
               <Field label="Done on" hint="leave empty for the day it was marked done; an earlier day backdates it">
                 <DateField label="Done on" value={f.done_at} onChange={set("done_at")} />
               </Field>
             ) : null}
+          </View>
+          {/* Due and Starts share a row that stretches, so the two fit side by side on a phone; Status (and Done on) sit above them. */}
+          <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+            <View style={styles.dateCol}><Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field></View>
+            <View style={styles.dateCol}>
+              <Field label="Starts" hint="not ready before">
+                <DateField label="Starts" value={f.start} onChange={set("start")} />
+              </Field>
+            </View>
           </View>
           <Field label="Assignee" hint="who does it: a name, or an assistant such as claude">
             <Input label="Assignee" value={f.assignee} onChangeText={set("assignee")} autoCapitalize="none" />
@@ -257,3 +262,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  dateCol: { flexGrow: 1, flexBasis: 150, maxWidth: 210 },
+});
