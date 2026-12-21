@@ -158,6 +158,16 @@ test("on a phone the to-do editor's fields are 16px or more (no iPhone zoom), an
   const starts = await page.getByLabel("Starts", { exact: true }).boundingBox();
   assert.ok(Math.abs(due.y - starts.y) < 2 && starts.x > due.x, `Due ${JSON.stringify(due)}, Starts ${JSON.stringify(starts)}`);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing wider than the screen");
+  // Waiting on's matches are on top: what is under the middle of each is the match itself, not the Detail field below
+  await page.getByLabel("Search Waiting on").fill("a");
+  const options = page.getByRole("listbox", { name: "Matches for Waiting on" }).getByRole("option");
+  assert.ok(await options.count() > 0);
+  for (const o of await options.all()) {
+    await o.scrollIntoViewIfNeeded();
+    assert.ok(await o.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }),
+      `covered: ${await o.textContent()}`);
+  }
+  assert.equal(await page.getByLabel("Search Waiting on").getAttribute("autocomplete"), "off");
   assert.deepEqual(page.errors, []);
   await page.close();
 });

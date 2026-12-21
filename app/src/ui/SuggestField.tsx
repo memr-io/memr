@@ -70,7 +70,7 @@ export function SuggestField({ field, value, onChange, onPick, onSubmit, placeho
         value={value}
         onChangeText={(v) => { onChange(v); reopen(); }}
         onSubmitEditing={submit}
-        autoCorrect={false} spellCheck={false}
+        autoCorrect={false} spellCheck={false} autoComplete="off" textContentType="none" {...({ name: "memr-search", "data-1p-ignore": true } as object)}
         onFocus={reopen}
         onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
         onKeyPress={(e) => {
@@ -108,8 +108,10 @@ export function SuggestField({ field, value, onChange, onPick, onSubmit, placeho
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, minWidth: 160, maxWidth: 360, zIndex: 10 },
+  wrap: { flex: 1, minWidth: 160, maxWidth: 360 },
   box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
-  list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
+  // in the page's flow, pushing what is below down: floated over the page, the next field (its own layer on the web)
+  // painted over it
+  list: { marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 6 },
 });
