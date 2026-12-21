@@ -21,9 +21,10 @@ test("an event is added from the timeline, with a date typed as digits and a new
   await page.getByLabel("Start", { exact: true }).fill("20190704");
   assert.equal(await page.getByLabel("Start", { exact: true }).inputValue(), "2019-07-04");
   await page.getByLabel("Lane", { exact: true }).selectOption("home");
-  // the browser's own <select>, in the app's font and size rather than the default serif
+  // the browser's own <select>, in the app's font rather than the default serif, at the size of every field (16px, so an
+  // iPhone does not zoom the page in when it is tapped)
   const font = await page.getByLabel("Lane", { exact: true }).evaluate((s) => [getComputedStyle(s).fontFamily, getComputedStyle(s).fontSize]);
-  assert.ok(!/Times/.test(font[0]) && font[1] === "15px", `the lane list's font: ${font}`);
+  assert.ok(!/Times/.test(font[0]) && font[1] === "16px", `the lane list's font: ${font}`);
   await page.getByLabel("Search people, places, orgs").fill("Durham");
   await page.getByRole("menuitem", { name: /Create new place “Durham”/ }).click();
   await page.getByRole("listitem").filter({ hasText: "Durham" }).getByText("new").waitFor();
@@ -142,6 +143,21 @@ test("a to-do is edited: name, status, assignee and tags, on a phone", async () 
   await page.getByRole("heading", { name: "Line up 12 beta testers", level: 2 }).waitFor();
   await page.getByText("Done · for Kim · due 2026-12-01").waitFor();
   assert.ok(await page.getByText("launch", { exact: true }).isVisible());
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone the to-do editor's fields are 16px or more (no iPhone zoom), and Due and Starts share a row", async () => {
+  const page = await h.open("/entry/todo%3Apaint", { viewport: { width: 360, height: 800 } });
+  await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
+  await page.getByRole("heading", { name: /Edit todo: Paint/ }).waitFor();
+  const small = await page.evaluate(() => [...document.querySelectorAll("input, textarea, select")]
+    .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.getAttribute("aria-label") ?? el.outerHTML.slice(0, 60)));
+  assert.deepEqual(small, []);
+  const due = await page.getByLabel("Due", { exact: true }).boundingBox();
+  const starts = await page.getByLabel("Starts", { exact: true }).boundingBox();
+  assert.ok(Math.abs(due.y - starts.y) < 2 && starts.x > due.x, `Due ${JSON.stringify(due)}, Starts ${JSON.stringify(starts)}`);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing wider than the screen");
   assert.deepEqual(page.errors, []);
   await page.close();
 });

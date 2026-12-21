@@ -66,6 +66,6 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
 const styles = StyleSheet.create({
   scrim: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.35)" },
   sheet: { gap: 12, padding: 16, borderWidth: 1, borderRadius: 14, width: "100%", maxWidth: 480 },
-  input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 8, fontSize: size.body },
+  input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 8, fontSize: size.input },
   buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
 });

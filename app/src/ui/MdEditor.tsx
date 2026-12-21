@@ -1,7 +1,7 @@
 // The markdown editor: a text box with a toolbar, list continuation on Enter, Write / Preview (and Split when wide), and a
 // word count. The edits themselves are lib/mdedit-ops.ts.
 import { useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { mdops } from "../core/shared";
 import { Seg } from "./bits";
 import { useInputStyle } from "./form";
@@ -83,13 +83,19 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
   );
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
-        {shown !== "preview" ? TOOLS.map((x) => (
-          <Pressable key={x.id} role="button" aria-label={x.label} onPress={() => run(x)} style={[styles.tool, { borderColor: t.grid }]}>
-            <Text style={{ color: t.ink2, fontSize: size.small, fontWeight: x.id === "bold" ? "700" : "400", fontStyle: x.id === "italic" ? "italic" : "normal" }}>{x.glyph}</Text>
-          </Pressable>
-        )) : null}
-        <View style={{ flex: 1 }} />
+      <View style={{ flexDirection: "row", flexWrap: wide ? "wrap" : "nowrap", gap: 4, alignItems: "center" }}>
+        {shown !== "preview" ? (
+          // On a narrow screen the tools stay on one line and scroll sideways, beside Write/Preview.
+          <ScrollView horizontal={!wide} scrollEnabled={!wide} showsHorizontalScrollIndicator={false} style={wide ? undefined : { flex: 1 }}
+            contentContainerStyle={{ flexDirection: "row", flexWrap: wide ? "wrap" : "nowrap", gap: 4, alignItems: "center" }}>
+            {TOOLS.map((x) => (
+              <Pressable key={x.id} role="button" aria-label={x.label} onPress={() => run(x)} style={[styles.tool, { borderColor: t.grid }]}>
+                <Text style={{ color: t.ink2, fontSize: size.small, fontWeight: x.id === "bold" ? "700" : "400", fontStyle: x.id === "italic" ? "italic" : "normal" }}>{x.glyph}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        {wide || shown === "preview" ? <View style={{ flex: 1 }} /> : null}
         <Seg label={`${label} view`} value={shown} onChange={setMode}
           options={wide ? [["write", "Write"], ["preview", "Preview"], ["split", "Split"]] : [["write", "Write"], ["preview", "Preview"]]} />
       </View>

@@ -25,7 +25,8 @@ const dark: Theme = {
 };
 
 export const radius = 4;
-export const size = { body: 15, small: 13, title: 20 };
+// input: text the person types into a field. 16 or more, or iPhone Safari zooms the page in when a field is tapped (and stays zoomed).
+export const size = { body: 15, small: 13, title: 20, input: 16 };
 
 export function useTheme(): Theme { return useColorScheme() === "dark" ? dark : light; }
 
