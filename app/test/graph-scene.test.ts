@@ -61,3 +61,19 @@ test("Fit shows the whole life, or its recent end when an old event makes it lon
     assert.ok(s.cards.some((c) => c.e.id === "born"), `${old}: a recent milestone has its card`);
   }
 });
+
+test("with today out of view, the life line still runs solid across the window", () => {
+  const s = scene([], 1000, 600, new Date("2000-01-01").getTime(), new Date("2005-01-01").getTime());
+  assert.equal(s.nowX, null);
+  assert.ok(s.fadeFrom > 1000 && s.fadeTo > s.fadeFrom, `fades from ${s.fadeFrom} to ${s.fadeTo}, past the right edge`);
+});
+
+test("many lines take the room of the second row of cards, so none runs over the years", () => {
+  const jobs = Array.from({ length: 16 }, (_, i) => ev(`job${i}`, "2005-01-01", { end: "2020-01-01", end_precision: "day", org: { id: `o${i}`, name: `Org ${i}` } }));
+  const points = ["1990", "1991", "1992", "1993"].map((y) => ev(`p${y}`, `${y}-06-01`, { lane: "life", importance: 9 }));
+  const s = scene([...jobs, ...points], 400, 480);
+  const tops = s.branches.map((b) => Number(b.body.match(/^M\S+ (\S+)H/)![1]));
+  assert.equal(tops.length, 16);
+  assert.ok(Math.min(...tops) >= 45, `the top line is at ${Math.min(...tops)}`);
+  assert.equal(new Set(s.cards.map((c) => c.top)).size, 1);
+});

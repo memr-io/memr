@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { nearestDot, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { buildScene, estimate } from "../src/core/graph-scene.ts";
+
+const W = 400;
+/** Where a moment is on screen: placed in the drawing, then moved with it. */
+const seen = (t: number, drawn: Win, live: Win) => {
+  const s = slideTo(drawn, live, W);
+  const x = ((t - drawn[0]) / (drawn[1] - drawn[0])) * W;
+  return W / 2 + s.scale * (x - W / 2) + s.shift;
+};
+
+test("a slid drawing shows each moment where a fresh one would", () => {
+  for (const live of [[0, 100], [20, 120], [-30, 70], [25, 75], [-20, 160]] as Win[])
+    for (const t of [0, 37, 100]) assert.ok(Math.abs(seen(t, [0, 100], live) - ((t - live[0]) / (live[1] - live[0])) * W) < 1e-6, `${live} ${t}`);
+});
+
+test("it is drawn again near its edge or when stretched, and not before", () => {
+  const at = (live: Win) => needsDrawing(slideTo([0, 100], live, W), W, 200);
+  assert.equal(at([0, 100]), false);
+  assert.equal(at([30, 130]), false);
+  assert.equal(at([45, 145]), true);
+  assert.equal(at([-45, 55]), true);
+  assert.equal(at([30, 70]), true, "2.5 times as wide");
+  assert.equal(at([-40, 140]), true, "zoomed out past the edges");
+});
+
+test("room past the edges adds what lies there and leaves what is on screen alone", () => {
+  const ev = (id: string, start: string) => ({ id, parent_id: null, lane: "life", level: 2, importance: 8, title: id, summary: "", start, start_precision: "day", end: null, end_precision: null, ongoing: false });
+  const t = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
+  const o = { events: [ev("in", "2015-06-01"), ev("edge", "2019-12-01"), ev("out", "2023-01-01"), ev("far", "2040-01-01")] as never, birth: t("1987-08-21"),
+    w0: t("2010-01-01"), w1: t("2020-01-01"), W: 800, H: 600, now: t("2026-12-12"), laneOrder: ["life"], measure: estimate };
+  const plain = buildScene(o), wide = buildScene({ ...o, pad: 400 });
+  const cards = (s: typeof plain, ids: string[]) => s.cards.filter((c) => ids.includes(c.e.id));
+  assert.deepEqual(cards(wide, ["in", "edge"]), plain.cards);
+  assert.deepEqual(wide.dots.map((d) => d.e.id).sort(), ["edge", "in", "out"]);
+  assert.equal(wide.trunkY, plain.trunkY);
+  assert.ok(wide.ticks.length > plain.ticks.length);
+});
+
+test("a tap opens the nearest dot within reach", () => {
+  const dots = [{ cx: 10, y: 50 }, { cx: 24, y: 50 }, { cx: 200, y: 50 }];
+  assert.equal(nearestDot(dots, 19, 54), dots[1]);
+  assert.equal(nearestDot(dots, 100, 50), null);
+});
+
+test("lines past the edges never crowd those on screen", () => {
+  const job = (i: number, start: string, end: string) => ({ id: `j${i}`, parent_id: null, lane: "career", org: { id: `o${i}`, name: `Org ${i}` }, level: 2, importance: 7, title: `Job ${i}`, summary: "", start, start_precision: "day", end, end_precision: "day", ongoing: false });
+  const t = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
+  const events = [job(0, "2012-01-01", "2016-01-01"), ...Array.from({ length: 30 }, (_, i) => job(i + 1, "2022-01-01", "2024-01-01"))];
+  const o = { events: events as never, birth: t("1987-08-21"), w0: t("2010-01-01"), w1: t("2020-01-01"), W: 800, H: 600, now: t("2026-12-12"), laneOrder: ["career"], measure: estimate };
+  assert.deepEqual(buildScene({ ...o, pad: 400 }).branches, buildScene(o).branches);
+  const roomy = buildScene({ ...o, events: events.slice(0, 3) as never, pad: 400 });
+  assert.equal(roomy.branches.length, 3, "a few of them are drawn, ready to slide in");
+});

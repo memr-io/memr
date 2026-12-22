@@ -1,11 +1,13 @@
-// The timeline graph, drawn with react-native-svg from core/graph-scene.ts. Drag to pan; pinch (two fingers) or the mouse wheel
+// The timeline graph, drawn with react-native-svg from core/graph-scene.ts. It is drawn a little past its edges, and a drag or pinch
+// slides that drawing (core/graph-slide.ts); it is drawn again when the finger lifts or the drawing runs out. Drag to pan; pinch (two fingers) or the mouse wheel
 // to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { ActivityIndicator, PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from "react-native-svg";
 import { laneLook } from "../core/lanes";
-import { AXIS_H, VARIANTS, buildScene, estimate, type Measure } from "../core/graph-scene";
-import { MAX_OVERLAY_ROWS, OVERLAY_PAD, OVERLAY_ROW, overlayScene } from "../core/overlay-scene";
+import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene, type SceneDot } from "../core/graph-scene";
+import { nearestDot, needsDrawing, slideTo, type Win } from "../core/graph-slide";
+import { MAX_OVERLAY_ROWS, OVERLAY_PAD, centerOf, nearestMark, overlayRowHeight, overlayScene, type OverlayMark, type OverlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
 import { useReducedMotion } from "./motion";
 import { radius, size, useTheme, type Theme } from "./theme";
@@ -47,12 +49,18 @@ export interface GraphProps {
   w0: number;
   w1: number;
   loading: boolean;
-  /** Pan or zoom: the window moved to [a, b] (the screen clamps it). */
+  /** Pan or zoom: the window is now [a, b], kept near the life (clampWindow). Called when a move settles, not at every step of it. */
   onWindow(a: number, b: number): void;
   onSelect(id: string): void;
   /** Lanes laid over the graph from elsewhere (ext().overlays): drawn read-only in their own rows under it. */
   overlays?: { lanes: OverlayLane[]; events: OverlayEvent[] };
 }
+
+type Tipped = Pick<EventSummary, "title" | "summary" | "start" | "start_precision" | "end" | "end_precision" | "ongoing">;
+type Tip = { e: Tipped; x: number; y: number; note?: string; mark?: OverlayMark };
+const dates = (e: Tipped) => describeDates(e as EventSummary);
+const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
+const keyOf = (w: Win) => `${w[0]}|${w[1]}`;
 
 export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
   const t = useTheme();
@@ -63,41 +71,78 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   const laneOrder = useMemo(() => lanes.filter((l) => !l.hidden).map((l) => l.key), [lanes]);
   // The overlay rows take the bottom of the box; the person's own graph keeps the rest.
   const overlayRows = Math.min(MAX_OVERLAY_ROWS, (overlays?.lanes ?? []).filter((l) => l.added && l.shown).length);
-  const band = overlayRows ? OVERLAY_PAD + overlayRows * OVERLAY_ROW : 0;
+  const band = overlayRows ? OVERLAY_PAD + overlayRows * overlayRowHeight(overlayRows) : 0;
   const H = Math.max(0, box.H - band);
-  const scene = useMemo(() => (box.W && H ? buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure }) : null),
+  const pad = Math.round(box.W / 2);
+  const scene = useMemo(() => (box.W && H ? buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure, pad }) : null),
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [events, birth, w0, w1, box.W, H, laneOrder, measure]);
-  const over = useMemo(() => (overlays && band && box.W ? overlayScene({ lanes: overlays.lanes, events: overlays.events, w0, w1, W: box.W, top: H, now }) : null),
+  const over = useMemo(() => (overlays && band && box.W ? overlayScene({ lanes: overlays.lanes, events: overlays.events, w0, w1, W: box.W, top: H, now, measure, pad }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [overlays, band, box.W, H, w0, w1]);
-  const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
+    [overlays, band, box.W, H, w0, w1, measure]);
 
   const host = useRef<ComponentRef<typeof View>>(null);
-  // Pan and zoom work on the latest window, held in a ref so the gesture handlers (made once) see it.
-  const win = useRef({ w0, w1, W: box.W, onWindow });
-  win.current = { w0, w1, W: box.W, onWindow };
+  const [tip, setTip] = useState<Tip | null>(null);
+  useEffect(() => setTip(null), [w0, w1]); // what it points at has moved
+
+  // `live` is the window under the finger. The drawing on screen was made for [w0, w1] and is slid to show `live`.
+  const live = useRef<Win>([w0, w1]);
+  const mine = useRef(new Set<string>()); // windows asked for from here and not yet drawn; any other new one came from outside
+  const asked = useRef(keyOf([w0, w1]));
+  const slide = useMemo(() => {
+    if (!mine.current.has(keyOf([w0, w1]))) live.current = [w0, w1];
+    const s = slideTo([w0, w1], live.current, box.W);
+    return { shift: new Animated.Value(s.shift), scale: new Animated.Value(s.scale) };
+  }, [w0, w1, box.W]);
+  const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow });
+  useLayoutEffect(() => {
+    shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
+    const key = keyOf([w0, w1]);
+    if (!mine.current.has(key) || key === asked.current) { mine.current.clear(); asked.current = key; }
+    follow(); // the finger may have moved on while this was being drawn
+  });
+  const place = () => {
+    const { w0: a, w1: b, W, slide: v } = shown.current;
+    const s = slideTo([a, b], live.current, W);
+    v.shift.setValue(s.shift);
+    v.scale.setValue(s.scale);
+    return s;
+  };
+  const settle = () => {
+    const [a, b] = live.current, key = keyOf([a, b]);
+    if (key === asked.current) return;
+    asked.current = key;
+    mine.current.add(key);
+    shown.current.onWindow(a, b);
+  };
+  /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
+  function follow() {
+    const { W, pad: room } = shown.current;
+    if (!W) return;
+    if (needsDrawing(place(), W, room) && !mine.current.size) startTransition(settle);
+  }
+  const go = (a: number, b: number) => { live.current = clampWindow(a, b, shown.current.birth, Date.now()); };
   const zoomAt = (px: number, factor: number) => {
-    const { w0: a, w1: b, W } = win.current;
-    const at = a + (px / (W || 1)) * (b - a);
-    win.current.onWindow(at - (at - a) * factor, at + (b - at) * factor);
+    const [a, b] = live.current;
+    const at = a + (px / (shown.current.W || 1)) * (b - a);
+    go(at - (at - a) * factor, at + (b - at) * factor);
   };
   const panBy = (px: number) => {
-    const { w0: a, w1: b, W } = win.current;
-    const d = (px / (W || 1)) * (b - a);
-    win.current.onWindow(a + d, b + d);
+    const [a, b] = live.current;
+    const d = (px / (shown.current.W || 1)) * (b - a);
+    go(a + d, b + d);
   };
-  // `left`: the graph's left edge on the page, so the point between two fingers is found whatever child they touch
+  // `left`, `top`: the graph's corner on the page, so the point between two fingers is found whatever child they touch
   // (a touch's locationX is relative to the dot or card under it, not the graph).
-  const gesture = useRef({ x: 0, pinch: 0, left: 0 });
-  const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX) => { if (Number.isFinite(pageX)) gesture.current.left = pageX; });
+  const gesture = useRef({ x: 0, pinch: 0, left: 0, top: 0 });
+  const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX, pageY) => { if (Number.isFinite(pageX)) Object.assign(gesture.current, { left: pageX, top: pageY }); });
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     // Capture: a drag that starts on a dot or card still pans (a tap still opens it).
     onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4 || g.numberActiveTouches === 2,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); },
+    onPanResponderGrant: () => { gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); setTip(null); },
     onPanResponderMove: (e, g) => {
       // Two fingers move the window with the point between them and zoom about it. `x` follows along, so lifting one
       // finger carries on as a drag from where the pinch left off, with no jump.
@@ -111,8 +156,10 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
         if (gesture.current.pinch && d > 0) zoomAt(mid, gesture.current.pinch / d);
         gesture.current.pinch = d;
       } else gesture.current.pinch = 0;
+      follow();
     },
-    onPanResponderRelease: () => { gesture.current.pinch = 0; },
+    onPanResponderRelease: () => { gesture.current.pinch = 0; settle(); },
+    onPanResponderTerminate: () => { gesture.current.pinch = 0; settle(); },
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The web's wheel (and trackpad pinch, which arrives as a wheel with ctrl) and keys.
@@ -120,6 +167,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     if (Platform.OS !== "web") return;
     const el = host.current as unknown as HTMLElement | null;
     if (!el) return;
+    let still: ReturnType<typeof setTimeout> | undefined;
     const wheel = (ev: WheelEvent) => {
       ev.preventDefault();
       const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1;
@@ -127,6 +175,10 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       const px = ev.clientX - el.getBoundingClientRect().left;
       if (Math.abs(dx) > Math.abs(dy) && !ev.ctrlKey) panBy(dx);
       else zoomAt(px, Math.exp(dy * (ev.ctrlKey ? 0.01 : 0.0015)));
+      setTip(null);
+      follow();
+      clearTimeout(still);
+      still = setTimeout(settle, 100); // the wheel has no "lifted": it is over when it has been still a moment
     };
     const key = (ev: KeyboardEvent) => {
       const W = el.clientWidth;
@@ -136,6 +188,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       else if (ev.key === "-" || ev.key === "_") zoomAt(W / 2, 1.5);
       else return;
       ev.preventDefault();
+      setTip(null);
+      settle();
     };
     // Touches belong to the graph: without this a phone's browser zooms or scrolls the whole page on a pinch or drag.
     el.style.touchAction = "none";
@@ -157,6 +211,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("keydown", key);
     return () => {
+      clearTimeout(still);
       el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key);
       for (const [type, fn] of doc) document.removeEventListener(type, fn);
     };
@@ -167,28 +222,109 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     setBox({ W: Math.round(width), H: Math.round(height) });
     findLeft();
   };
-  const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
+  // Stable, so the drawing is not made again when only these change.
+  const select = useRef(onSelect);
+  select.current = onSelect;
+  const open = useCallback((id: string) => select.current(id), []);
+  const touched = useCallback((ev: GestureResponderEvent) => ({ x: ev.nativeEvent.pageX - gesture.current.left, y: ev.nativeEvent.pageY - gesture.current.top }), []);
+  const clear = useCallback(() => setTip(null), []);
   // On the web, pointing at a dot or branch shows what it is (a card already says it all).
-  type Tipped = Pick<EventSummary, "title" | "summary" | "start" | "start_precision" | "end" | "end_precision" | "ongoing">;
-  const [tip, setTip] = useState<{ e: Tipped; x: number; y: number; note?: string } | null>(null);
-  const hover = (e: Tipped, note?: string) => (Platform.OS !== "web" ? {} : {
-    onMouseEnter: (ev: { clientX: number; clientY: number }) => {
+  const point = useCallback((e: Tipped, ev: { clientX: number; clientY: number }) => {
+    const r = (host.current as unknown as HTMLElement | null)?.getBoundingClientRect();
+    if (r) setTip({ e, x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, []);
+  // An overlay row answers anywhere along it with the event nearest the finger or pointer.
+  const markAt = (row: OverlayScene["rows"][number], x: number): Tip | null => {
+    const m = over && nearestMark(over.marks, row.id, x);
+    return m ? { e: m.e, x: Math.min(Math.max(centerOf(m), 0), box.W), y: row.top, note: m.e.label ?? undefined, mark: m } : null;
+  };
+  const pointRow = (row: OverlayScene["rows"][number]) => (Platform.OS !== "web" ? {} : {
+    onMouseMove: (ev: { clientX: number }) => {
       const r = (host.current as unknown as HTMLElement | null)?.getBoundingClientRect();
-      if (r) setTip({ e, x: ev.clientX - r.left, y: ev.clientY - r.top, note });
+      const next = r ? markAt(row, ev.clientX - r.left) : null;
+      setTip((was) => (was?.mark && was.mark === next?.mark ? was : next));
     },
     onMouseLeave: () => setTip(null),
   });
-  const dates = (e: Tipped) => describeDates(e as EventSummary);
-  const lanesShown = useMemo(() => [...new Set(events.map((e) => e.lane))], [events]);
 
   return (
     <View ref={host} onLayout={onLayout} {...responder.panHandlers} focusable aria-label="Timeline graph. Drag to pan; pinch, the wheel, or plus and minus to zoom; arrow keys pan."
       style={[styles.host, { backgroundColor: t.page }]}>
-      {scene ? (
-        <Svg width={box.W} height={box.H} style={StyleSheet.absoluteFill}>
+      {over ? <View style={[styles.band, { height: over.height, backgroundColor: t.surface, borderTopColor: t.grid }]} /> : null}
+      <Animated.View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: slide.shift }, { scaleX: slide.scale }] }]}>
+        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
+        {tip?.mark ? <View style={[styles.picked, { left: centerOf(tip.mark) - 6, top: tip.mark.y - 6, borderColor: t.page, backgroundColor: t.accent }]} /> : null}
+      </Animated.View>
+      {over?.rows.map((r) => (
+        <Pressable key={r.id} role="button" aria-label={`${r.label}: tap an event to see what it was`} style={[styles.row, { top: r.top, height: over.rowH }]}
+          onPress={(ev) => { const next = markAt(r, touched(ev).x); setTip((was) => (Platform.OS !== "web" && was?.mark && was.mark === next?.mark ? null : next)); }}
+          {...(pointRow(r) as object)}>
+          <Text numberOfLines={1} style={[styles.rowLabel, { color: t.ink2, backgroundColor: t.surface }]}><Text style={{ color: r.color ?? t.muted }}>● </Text>{r.label}</Text>
+        </Pressable>
+      ))}
+      {tip ? (
+        <Pressable role="tooltip" onPress={clear} style={[styles.tip, { pointerEvents: Platform.OS === "web" ? "none" : "auto", left: clampTip(tip.x - 130, box.W - 266), backgroundColor: t.raised, borderColor: t.grid },
+          tip.mark ? { bottom: box.H - tip.y + 4 } : { top: tip.y > 120 ? tip.y - 96 : tip.y + 16 }]}>
+          <Text style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(tip.e.title)}</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>{dates(tip.e)}{tip.note ? ` · ${tip.note}` : ""}</Text>
+          {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
+        </Pressable>
+      ) : null}
+      {scene && !events.length ? (
+        <View role="status" style={styles.empty} pointerEvents="none">
+          {loading ? (
+            <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>
+          ) : (
+            <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>Zoom out, pan, or show everything.</Text></>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+interface DrawingProps {
+  scene: Scene; over: OverlayScene | null; W: number; H: number; pad: number; lanes: LaneDef[]; t: Theme;
+  /** Where a touch is in the box. */
+  place(ev: GestureResponderEvent): { x: number; y: number };
+  onOpen(id: string): void;
+  onPoint(e: Tipped, ev: { clientX: number; clientY: number }): void;
+  onBare(): void;
+}
+
+/** The graph itself, reaching `pad` past the box on both sides. Made again only when what it shows changes, never for a move. */
+const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
+  const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
+  const hover = (e: Tipped) => (Platform.OS !== "web" ? {} : { onMouseEnter: (ev: { clientX: number; clientY: number }) => onPoint(e, ev), onMouseLeave: onBare });
+  // only a line still going on fades out at today
+  const fades = new Map([["trunk", t.trunk], ...scene.branches.filter((b) => b.ongoing).map((b): [string, string] => [`${b.e.lane}-${b.variant}`, color(b.e.lane, b.variant)])]);
+  const from = -pad, to = W + pad;
+  // On a phone the small dots of a lane are one path, not hundreds of views each to lay out and touch-test: a tap near one opens
+  // it. The web keeps them apart, as each says what it is under the pointer.
+  const quiet = [...scene.dots.filter(batched).reduce((m, d) => {
+    const key = `${d.e.lane}-${d.fuzzy}`;
+    const q = m.get(key) ?? { d: "", color: color(d.e.lane), fuzzy: d.fuzzy };
+    const r = d.r - 1;
+    q.d += d.fuzzy ? `M${d.cx - r} ${d.y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0` : `M${d.cx} ${d.y}h0.01`;
+    return m.set(key, q);
+  }, new Map<string, { d: string; color: string; fuzzy: boolean }>())];
+  const Ground = Platform.OS === "web" ? View : Pressable;
+  const ground = Platform.OS === "web" ? {} : {
+    accessible: false,
+    onPress: (ev: GestureResponderEvent) => {
+      const { x, y } = place(ev);
+      const hit = nearestDot(scene.dots, x, y);
+      if (hit) onOpen(hit.e.id);
+      else onBare();
+    },
+  };
+  return (
+    <>
+        <Ground {...ground} style={{ position: "absolute", left: from, top: 0, width: W + 2 * pad, height: H }}>
+        <Svg width={W + 2 * pad} height={H} viewBox={`${from} 0 ${W + 2 * pad} ${H}`}>
           <Defs>
-            {[["trunk", t.trunk] as [string, string], ...lanesShown.flatMap((l) => Array.from({ length: VARIANTS }, (_, v): [string, string] => [`${l}-${v}`, color(l, v)]))].map(([id, c]) => (
-              <LinearGradient key={id} id={`fade-${id}`} gradientUnits="userSpaceOnUse" x1={scene.fadeFrom} y1={0} x2={scene.nowX ?? box.W} y2={0}>
+            {[...fades].map(([id, c]) => (
+              <LinearGradient key={id} id={`fade-${id}`} gradientUnits="userSpaceOnUse" x1={scene.fadeFrom} y1={0} x2={scene.fadeTo} y2={0}>
                 <Stop offset="0" stopColor={c} stopOpacity={1} />
                 <Stop offset="1" stopColor={c} stopOpacity={0} />
               </LinearGradient>
@@ -197,15 +333,15 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
           <G>
             {scene.ticks.map((k) => (
               <G key={`${k.x}-${k.label}`}>
-                {k.major ? <SvgLine x1={k.x} x2={k.x} y1={AXIS_H - 6} y2={box.H} stroke={t.grid} strokeWidth={1} /> : null}
+                {k.major ? <SvgLine x1={k.x} x2={k.x} y1={AXIS_H - 6} y2={H} stroke={t.grid} strokeWidth={1} /> : null}
                 <SvgText fontFamily={FONT} x={k.x + 4} y={AXIS_H - 12} fill={k.major ? t.ink2 : t.muted} fontSize={11} fontWeight={k.major ? "600" : "400"}>{k.label}</SvgText>
               </G>
             ))}
           </G>
           {scene.nowX !== null ? (
             <G>
-              <SvgLine x1={scene.nowX} x2={scene.nowX} y1={AXIS_H} y2={box.H} stroke={t.accent} strokeWidth={1} strokeDasharray="3 3" />
-              <SvgText fontFamily={FONT} x={scene.nowX - 4} y={AXIS_H + 12} fill={t.accent} fontSize={11} textAnchor="end">today</SvgText>
+              <SvgLine x1={scene.nowX} x2={scene.nowX} y1={AXIS_H} y2={H} stroke={t.accent} strokeWidth={1} strokeDasharray="3 3" />
+              <SvgText fontFamily={FONT} x={scene.nowX - 4} y={(over ? over.top : H) - 5} fill={t.accent} fontSize={11} textAnchor="end">today</SvgText>
             </G>
           ) : null}
           <Path d={`M${scene.trunk.x0} ${scene.trunkY}H${scene.trunk.x1}`} stroke="url(#fade-trunk)" strokeWidth={3} strokeLinecap="round" fill="none" />
@@ -217,7 +353,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
             const op = minor ? 0.6 : 1;
             const dash = b.planned ? "5 4" : undefined;
             return (
-              <G key={b.e.id} onPress={() => onSelect(b.e.id)} aria-label={label(b.e)} {...(hover(b.e) as object)}>
+              <G key={b.e.id} onPress={() => onOpen(b.e.id)} aria-label={label(b.e)} {...(hover(b.e) as object)}>
                 {b.curves.map((d, i) => <Path key={i} d={d} stroke={c} strokeWidth={w} opacity={op} fill="none" strokeDasharray={dash} />)}
                 <Path d={b.body} stroke={b.ongoing ? `url(#fade-${b.e.lane}-${b.variant})` : c} strokeWidth={w} opacity={op} fill="none" strokeLinecap="round" strokeDasharray={dash} />
                 {b.gaps ? <Path d={b.gaps} stroke={c} strokeWidth={w} opacity={op * 0.8} fill="none" strokeDasharray="1 4" strokeLinecap="round" /> : null}
@@ -237,10 +373,11 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
             );
           })}
           {scene.cards.map((k) => <SvgLine key={`l-${k.e.id}`} x1={k.leader.x} x2={k.leader.x} y1={k.leader.y1} y2={k.leader.y2} stroke={t.axis} strokeWidth={1} />)}
-          {scene.dots.map((d) => {
+          {quiet.map(([key, q]) => <Path key={key} d={q.d} stroke={q.color} strokeWidth={q.fuzzy ? 2 : 7} strokeLinecap="round" fill={q.fuzzy ? t.page : "none"} opacity={0.55} />)}
+          {scene.dots.filter((d) => !batched(d)).map((d) => {
             const c = color(d.e.lane);
             return (
-              <G key={`d-${d.e.id}`} onPress={() => onSelect(d.e.id)} aria-label={label(d.e)} {...(hover(d.e) as object)}>
+              <G key={`d-${d.e.id}`} onPress={() => onOpen(d.e.id)} aria-label={label(d.e)} {...(hover(d.e) as object)}>
                 {d.band ? <Rect x={d.band.x} y={d.y - 5} width={d.band.w} height={10} rx={5} fill={c} opacity={0.18} /> : null}
                 <Circle cx={d.cx} cy={d.y} r={d.r + 6} fill="transparent" />
                 <Circle cx={d.cx} cy={d.y} r={d.fuzzy ? d.r - 1 : d.r} fill={d.fuzzy ? t.page : c} stroke={c} strokeWidth={d.fuzzy ? 2 : 0}
@@ -250,70 +387,56 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
           })}
           {over ? (
             <G aria-label="Overlay lanes (read-only)">
-              <Rect x={0} y={over.top} width={box.W} height={over.height} fill={t.surface} opacity={0.7} />
-              <SvgLine x1={0} x2={box.W} y1={over.top + 1} y2={over.top + 1} stroke={t.grid} strokeWidth={1} strokeDasharray="4 3" />
-              {over.rows.map((r) => (
-                <SvgLine key={`row-${r.id}`} x1={0} x2={box.W} y1={r.y} y2={r.y} stroke={r.color ?? t.muted} strokeWidth={1} opacity={0.25} />
-              ))}
-              {over.marks.map((m) => {
-                const c = m.e.color ?? over.rows.find((r) => r.id === m.row)?.color ?? t.muted;
-                const name = `${plain(m.e.title)}, ${dates(m.e)}${m.e.label ? ` (${m.e.label})` : ""}`;
-                const show = () => setTip({ e: m.e, x: Math.max(m.x0, 0), y: m.y, note: m.e.label ?? undefined });
+              {over.rows.map((r) => {
+                const c = r.color ?? t.muted;
+                const marks = over.marks.filter((m) => m.row === r.id);
+                // One path for all the bars and one for all the ticks: a row can hold hundreds.
+                const bars = marks.filter((m) => !m.dot).map((m) => `M${px(Math.max(m.x0, from))} ${m.y}H${px(Math.min(m.x1, to))}`).join("");
+                const ticks = marks.filter((m) => m.dot && !m.name).map((m) => `M${px(centerOf(m))} ${m.y - 4}v8`).join("");
                 return (
-                  <G key={`o-${m.row}-${m.e.id}`} aria-label={name} onPress={show} {...(hover(m.e, m.e.label ?? undefined) as object)}>
-                    {m.dot ? (
-                      <>
-                        <Circle cx={(m.x0 + m.x1) / 2} cy={m.y} r={8} fill="transparent" />
-                        <Circle cx={(m.x0 + m.x1) / 2} cy={m.y} r={3.5} fill={t.page} stroke={c} strokeWidth={2} />
-                      </>
-                    ) : (
-                      <Rect x={m.x0} y={m.y - 3} width={Math.max(m.x1 - m.x0, 2)} height={6} rx={3} fill={c} opacity={0.4} stroke={c} strokeWidth={1} />
-                    )}
+                  <G key={r.id}>
+                    <SvgLine x1={from} x2={to} y1={r.y} y2={r.y} stroke={c} strokeWidth={1} opacity={0.3} />
+                    {bars ? <Path d={bars} stroke={c} strokeWidth={6} opacity={0.35} fill="none" /> : null}
+                    {ticks ? <Path d={ticks} stroke={c} strokeWidth={1.5} opacity={0.4} fill="none" /> : null}
+                    {marks.filter((m) => m.name).map((m) => (
+                      <G key={m.e.id} aria-label={`${plain(m.e.title)}, ${dates(m.e)}${m.e.label ? ` (${m.e.label})` : ""}`}>
+                        {m.dot ? <Circle cx={centerOf(m)} cy={m.y} r={4} fill={m.e.color ?? c} /> : null}
+                        <SvgText fontFamily={FONT} x={m.name!.x} y={m.y - 10} fontSize={11} fontWeight="500" fill={t.ink}>{m.name!.text}</SvgText>
+                      </G>
+                    ))}
                   </G>
                 );
               })}
-              {over.rows.map((r) => (
-                <SvgText key={`text-${r.id}`} fontFamily={FONT} x={6} y={r.y - 5} fontSize={10} fill={t.muted}>{r.label}</SvgText>
-              ))}
             </G>
           ) : null}
         </Svg>
-      ) : null}
+        </Ground>
       {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
-      {scene ? [...scene.cards].sort((a, b) => a.left - b.left).map((k) => {
+      {[...scene.cards].sort((a, b) => a.left - b.left).map((k) => {
         const summary = plain(k.e.summary ?? "");
         return (
-          <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onSelect(k.e.id)}
+          <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onOpen(k.e.id)} focusable={k.leader.x >= 0 && k.leader.x <= W}
             style={[styles.card, { left: k.left, top: k.top, width: scene.card.w, height: scene.card.h, borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
             <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(k.e.title)}</Text>
             <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{k.date}</Text>
             {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
           </Pressable>
         );
-      }) : null}
-      {tip ? (
-        <View role="tooltip" pointerEvents="none" style={[styles.tip, { left: clampTip(tip.x - 130, box.W - 266), top: tip.y > 120 ? tip.y - 96 : tip.y + 16, backgroundColor: t.raised, borderColor: t.grid }]}>
-          <Text style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(tip.e.title)}</Text>
-          <Text style={{ color: t.muted, fontSize: 12 }}>{dates(tip.e)}{tip.note ? ` · ${tip.note}` : ""}</Text>
-          {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
-        </View>
-      ) : null}
-      {scene && !events.length ? (
-        <View role="status" style={styles.empty} pointerEvents="none">
-          {loading ? (
-            <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>
-          ) : (
-            <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>Zoom out, pan, or show everything.</Text></>
-          )}
-        </View>
-      ) : null}
-    </View>
+      })}
+    </>
   );
-}
+});
 
+const batched = (d: SceneDot) => Platform.OS !== "web" && !d.prominent && !d.planned;
+const px = (v: number) => Math.round(v * 10) / 10;
 const clampTip = (x: number, max: number) => Math.max(6, Math.min(x, max));
 
 const styles = StyleSheet.create({
+  // the overlays' ground and the names of their rows stay put while the drawing slides between them
+  band: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopWidth: 1, borderStyle: "dashed" },
+  row: { position: "absolute", left: 0, right: 0 },
+  rowLabel: { position: "absolute", left: 0, top: 4, paddingLeft: 4, paddingRight: 6, fontSize: 11, lineHeight: 17, fontWeight: "600" },
+  picked: { position: "absolute", width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   tip: { position: "absolute", width: 260, borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
   host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
   card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 7, gap: 2, overflow: "hidden" },
