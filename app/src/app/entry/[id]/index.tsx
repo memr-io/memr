@@ -10,7 +10,7 @@ import { ApiError, ago, analyseTodos, api, cap, isPageKind, localStamps, plain, 
 import { AddForm } from "../../../ui/AddForm";
 import { Btn, Group, Meta, Tag } from "../../../ui/bits";
 import { confirm } from "../../../ui/confirm";
-import { Backlinks, EventRows, Notice, Trail } from "../../../ui/entry-bits";
+import { Backlinks, EventList, Notice, Trail } from "../../../ui/entry-bits";
 import { EntryExtraInfo } from "../../../ui/extra";
 import { Markdown } from "../../../ui/Markdown";
 import { Picture } from "../../../ui/Picture";
@@ -101,7 +101,7 @@ export default function Entry() {
       {inside.length ? <View><Group title="Inside this" /><Compact nodes={inside} depth={0} /></View> : null}
       <AddForm key={en.id} placeholder={en.kind === "todo" ? "Add a step (a to-do inside this one)…" : "Add a to-do here…"} kinds={["todo"]}
         onAdd={(e) => act.add({ kind: "todo", name: e.name, parent_id: en.id, meta: { status: "open" } })} />
-      {!isNote ? <View><Group title="On the timeline" />{en.events.length ? <EventRows events={en.events} /> : <Meta>Nothing yet.</Meta>}</View> : null}
+      {!isNote ? <EventList title="On the timeline" list="on-timeline" events={en.events} /> : null}
       <Backlinks items={en.backlinks} />
       <Meta>Confidence: {en.confidence}{en.source ? ` · Source: ${en.source}` : ""}</Meta>
     </Screen>
