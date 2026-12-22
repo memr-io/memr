@@ -6,11 +6,12 @@ import { revealBy } from "../core/reveal";
 
 type Measured = { measureInWindow(cb: (x: number, y: number, w: number, h: number) => void): void };
 
-export function useKeyboardRoom(scroll: RefObject<ComponentRef<typeof ScrollView> | null>): { bottom: number; props: object } {
+/** `on`: this page is the one in front; one under a sheet stays where it is when the sheet's field brings the keyboard up. */
+export function useKeyboardRoom(scroll: RefObject<ComponentRef<typeof ScrollView> | null>, on = true): { bottom: number; props: object } {
   const [bottom, setBottom] = useState(0);
   const y = useRef(0);
   useEffect(() => {
-    if (Platform.OS !== "android") return;
+    if (Platform.OS !== "android" || !on) return;
     let wait: ReturnType<typeof setTimeout> | undefined;
     const shown = Keyboard.addListener("keyboardDidShow", (e) => {
       const field = TextInput.State.currentlyFocusedInput() as unknown as Measured | null;
@@ -29,10 +30,10 @@ export function useKeyboardRoom(scroll: RefObject<ComponentRef<typeof ScrollView
     });
     const hidden = Keyboard.addListener("keyboardDidHide", () => { clearTimeout(wait); setBottom(0); });
     return () => { clearTimeout(wait); shown.remove(); hidden.remove(); };
-  }, [scroll]);
+  }, [scroll, on]);
   return {
     bottom,
-    props: Platform.OS === "ios" ? { automaticallyAdjustKeyboardInsets: true }
+    props: Platform.OS === "ios" ? { automaticallyAdjustKeyboardInsets: on }
       : { onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => { y.current = e.nativeEvent.contentOffset.y; }, scrollEventThrottle: 32 },
   };
 }

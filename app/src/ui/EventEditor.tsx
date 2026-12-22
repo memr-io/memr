@@ -12,8 +12,10 @@ import {
   withOffers, type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
 } from "../core/shared";
 import { Btn, Credits, Meta } from "./bits";
+import { usePhone } from "./phone";
+import { EditorChrome } from "./PhoneScreen";
 import { confirm } from "./confirm";
-import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
+import { CheckField, Choice, DateField, Field, Input, More, Problems, TitleInput } from "./form";
 import { MdEditor } from "./MdEditor";
 import { useFilePicker } from "./Picture";
 import { useSay } from "./status";
@@ -42,6 +44,12 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<File | null>(null);
+  const phone = usePhone();
+  const now = JSON.stringify([f, spans, ongoing, links]);
+  const [first] = useState(now);
+  // the phone app: where to go now that it is saved (EditorChrome goes, without asking about unsaved changes)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const leave = (go: () => void) => setLeaving(() => go);
   const picker = useFilePicker(setPicked);
 
   const setSpan = (i: number, k: keyof SpanRow) => (v: string) => setSpans((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
@@ -75,7 +83,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
       let id: string;
       if (event) {
         const changes = eventChanges(event, { ...draft, links: finalLinks });
-        if (!Object.keys(changes).length) { say("No changes"); return back(event.id); }
+        if (!Object.keys(changes).length) { if (phone) return leave(() => back(event.id)); say("No changes"); return back(event.id); }
         await api.editEvent(event.id, changes);
         id = event.id;
         say(unfilled.length ? `Saved, but ${unfilled.join(", ")} could not be filled in: see its page` : "Saved");
@@ -90,8 +98,10 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
         }
         say(note);
       }
+      const page = `/event/${encodeURIComponent(id)}` as never;
+      if (phone) { void qc.invalidateQueries(); return leave(() => (event ? back(id) : router.replace(page))); }
       await qc.invalidateQueries();
-      router.replace(`/event/${encodeURIComponent(id)}` as never);
+      router.replace(page);
     } catch (err) {
       setProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
     } finally {
@@ -104,6 +114,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
     try {
       await api.removeEvent(event.id);
       say("Removed. Undo it from Recent changes.");
+      if (phone) { void qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(event.id) }); return leave(() => router.dismissTo("/timeline")); }
       await qc.invalidateQueries();
       router.replace("/timeline");
     } catch (err) {
@@ -112,15 +123,17 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   }
 
   return (
-    <View role="form" aria-label={event ? "Edit event" : "New event"} style={{ gap: 12 }}>
-      {event ? null : <Meta>Added straight to the timeline, with you as the source.{defaults.parent_id ? " It goes inside the event you came from." : ""}</Meta>}
-      <Field label="Title"><Input label="Title" value={f.title} onChangeText={set("title")} /></Field>
+    <View role="form" aria-label={event ? "Edit event" : "New event"} style={{ gap: phone ? 18 : 12 }}>
+      {/* the phone's Save is in the header, so what stopped it is said right under it */}
+      {phone ? <Problems list={problems} /> : null}
+      {event || phone ? null : <Meta>Added straight to the timeline, with you as the source.{defaults.parent_id ? " It goes inside the event you came from." : ""}</Meta>}
+      <Field label="Title"><TitleInput label="Title" value={f.title} onChangeText={set("title")} /></Field>
       <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
         <Field label="Lane"><Choice label="Lane" value={f.lane} options={lanes} onChange={set("lane")} /></Field>
         <Field label="Importance"><Choice label="Importance" value={f.importance} options={IMPORTANCE} onChange={set("importance")} /></Field>
       </View>
       {spans.map((r, i) => (
-        <View key={i} style={{ flexDirection: "row", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <View key={i} style={phone ? { gap: 14 } : { flexDirection: "row", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
           <Field label={spans.length > 1 ? `Span ${i + 1} start` : "Start"}><DateField label={spans.length > 1 ? `Span ${i + 1} start` : "Start"} value={r.start} onChange={setSpan(i, "start")} /></Field>
           <Field label={spans.length > 1 ? `Span ${i + 1} end` : "End"}>
             <DateField label={spans.length > 1 ? `Span ${i + 1} end` : "End"} value={r.end} onChange={setSpan(i, "end")} disabled={ongoing && i === spans.length - 1} />
@@ -157,11 +170,15 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
         {event ? <Meta>Leave it as it is and you're added to the sources.</Meta> : null}
         {event ? <View style={{ alignSelf: "flex-start" }}><Btn text="Remove this event…" tone="danger" onPress={() => void remove()} /></View> : null}
       </More>
-      <Problems list={problems} />
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Btn text={event ? "Save" : "Add to timeline"} tone="primary" disabled={busy} onPress={() => void save()} />
-        <Btn text="Cancel" onPress={() => back(event?.id ?? null)} />
-      </View>
+      {phone ? <EditorChrome title={event ? "Edit event" : defaults.parent_id ? "New event inside" : "New event"} save={event ? "Save" : "Add"} busy={busy} dirty={now !== first} leaving={leaving} onSave={() => void save()} onCancel={() => back(event?.id ?? null)} /> : (
+        <>
+          <Problems list={problems} />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Btn text={event ? "Save" : "Add to timeline"} tone="primary" disabled={busy} onPress={() => void save()} />
+            <Btn text="Cancel" onPress={() => back(event?.id ?? null)} />
+          </View>
+        </>
+      )}
     </View>
   );
 }

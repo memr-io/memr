@@ -5,6 +5,8 @@ import { TABS } from "../core/routes";
 import { useDocTitle } from "./doc-title";
 import { useKeyboardRoom } from "./keyboard-room";
 import { useBack } from "./nav-trail";
+import { usePhone, type ScreenChrome } from "./phone";
+import { PhoneScreen } from "./PhoneScreen";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
@@ -14,8 +16,13 @@ const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/t
  *  its right edge from it, to grow past the text column, and a middle-button drag on a diagram scrolls it. */
 export const ScreenScroller = createContext<() => HTMLElement | null>(() => null);
 
-/** A screen's scrolling body with its title. */
-export function Screen({ title, children }: { title: string; children?: ReactNode }) {
+/** A screen's scrolling body with its title. The rest is for the phone app's header (PhoneScreen): a browser's screens draw their own
+ *  buttons in the page and leave it unused. */
+export function Screen(props: ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode }) {
+  return usePhone() ? <PhoneScreen {...props} /> : <PageScreen title={props.title}>{props.children}</PageScreen>;
+}
+
+function PageScreen({ title, children }: { title: string; children?: ReactNode }) {
   const t = useTheme();
   useDocTitle(title);
   const path = usePathname();

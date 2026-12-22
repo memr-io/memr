@@ -5,8 +5,13 @@ import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { errorText } from "../../../core/notes";
 import { entryPath } from "../../../core/markdown";
-import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail, type TaskRow } from "../../../core/shared";
-import { Btn, Group, Meta, Tag, WhoTag } from "../../../ui/bits";
+import { ApiError, ago, api, cap, describeDates, plain, whoColor, withStatus, type EventDetail, type TaskRow } from "../../../core/shared";
+import { Btn, Group, Meta, PressRow, Tag, WhoTag } from "../../../ui/bits";
+import { NotLoaded } from "../../../ui/NotLoaded";
+import { addSheet, usePhone } from "../../../ui/phone";
+import { PhoneTodo } from "../../../ui/TodoRow";
+import { dueWords, niceDates } from "../../../core/nice-dates";
+import { today } from "../../../core/today";
 import { Check } from "../../../ui/Check";
 import { EventExtraInfo } from "../../../ui/extra";
 import { Backlinks, EventList, LaneChip, Notice } from "../../../ui/entry-bits";
@@ -14,7 +19,7 @@ import { Markdown } from "../../../ui/Markdown";
 import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
-import { radius, useTheme } from "../../../ui/theme";
+import { radius, size, useTheme } from "../../../ui/theme";
 import { Busy } from "../../../ui/Busy";
 
 export default function EventPage() {
@@ -23,38 +28,58 @@ export default function EventPage() {
   const router = useRouter();
   const q = useQuery({ queryKey: ["event", id], queryFn: () => api.event(id) });
   const act = useEventActions(id);
+  const phone = usePhone();
   const e = q.data;
-  if (q.error) {
-    const gone = q.error instanceof ApiError && q.error.status === 404;
+  const gone = q.error instanceof ApiError && q.error.status === 404;
+  // in the phone app a page that was read before stays when it can't be read again: a connection comes and goes
+  if (q.error && (gone || !phone || !e)) {
+    if (phone && !gone) return <Screen title=""><NotLoaded error={q.error} onRetry={() => void q.refetch()} /></Screen>;
     return <Screen title={gone ? "Not found" : "Couldn't load the event"}><Meta>{gone ? "This event no longer exists." : errorText(q.error)}</Meta>{gone ? null : <Btn text="Retry" onPress={() => void q.refetch()} />}</Screen>;
   }
   if (!e) return <Screen title="…"><Busy /></Screen>;
   const flag = e.meta?.needs_detail as { question?: string } | undefined;
+  const edit = () => router.push(`/event/${encodeURIComponent(e.id)}/edit` as never);
+  const addInside = () => router.push(`/event/new?parent=${encodeURIComponent(e.id)}&lane=${encodeURIComponent(e.lane)}` as never);
   return (
-    <Screen title={plain(e.title)}>
+    <Screen title={plain(e.title)} actions={[{ label: "Edit", icon: "edit", onPress: edit }]} menu={[
+      { id: "task", title: "Add a task", run: () => router.push(taskSheet(e) as never) },
+      { id: "event", title: "Add an event inside", run: addInside },
+      ...(e.date_status === "good_enough" ? [{ id: "flag", title: "Flag its dates again", run: () => act.markDate("needs_date") }] : []),
+    ]}>
       <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
         <LaneChip lane={e.lane} />
         {e.sensitive ? <Tag text="sensitive" /> : null}
         {(e as { private?: boolean }).private ? <Tag text="private" /> : null}
       </View>
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-        <Btn text="Edit" onPress={() => router.push(`/event/${encodeURIComponent(e.id)}/edit` as never)} />
-        <Btn text="Add inside" onPress={() => router.push(`/event/new?parent=${encodeURIComponent(e.id)}&lane=${encodeURIComponent(e.lane)}` as never)} />
-      </View>
-      <Text style={{ color: t.ink2 }}>{describeDates(e.spans ? e : e.effective ?? e)}</Text>
+      {phone ? null : (
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          <Btn text="Edit" onPress={edit} />
+          <Btn text="Add inside" onPress={addInside} />
+        </View>
+      )}
+      <Text style={{ color: t.ink2, fontSize: phone ? size.body : undefined }}>{(phone ? niceDates : describeDates)(e.spans ? e : e.effective ?? e)}</Text>
       <EventExtraInfo id={e.id} />
       {e.date_status === "needs_date" ? <Notice><Text style={{ color: t.ink }}>Dates are approximate.</Text><Btn text="Good enough" onPress={() => act.markDate("good_enough")} /></Notice> : null}
       {/* settled, so a quiet line rather than a highlighted box that asks for attention */}
       {e.date_status === "good_enough" ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <Meta>Approximate dates, marked good enough.</Meta><Btn text="Flag again" onPress={() => act.markDate("needs_date")} />
+          <Meta>Approximate dates, marked good enough.</Meta>{phone ? null : <Btn text="Flag again" onPress={() => act.markDate("needs_date")} />}
         </View>
       ) : null}
       {flag ? <Notice><Text style={{ color: t.ink }}>Needs more detail: {flag.question ?? ""}</Text><Btn text="Detail is in" onPress={act.unflag} /></Notice> : null}
       <Picture id={e.id} meta={e.meta} />
       {e.summary ? <Markdown text={e.summary} mentions={e.mentions} compact /> : null}
       {e.detail ? <Markdown text={e.detail} mentions={e.mentions} /> : null}
-      {e.links.length ? (
+      {phone && e.links.length ? (
+        <View role="list">
+          {e.links.map((l) => (
+            <PressRow key={`${l.role}:${l.entity_id}`} onPress={() => router.push(entryPath("person", l.entity_id) as never)} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Text style={{ flex: 1, color: t.ink, fontSize: size.body }}>{l.name}</Text>
+              <Text style={{ color: t.muted, fontSize: size.small }}>{l.role}</Text>
+            </PressRow>
+          ))}
+        </View>
+      ) : e.links.length ? (
         <View role="list">
           {e.links.map((l) => (
             <View role="listitem" key={`${l.role}:${l.entity_id}`} style={{ flexDirection: "row", gap: 8, paddingVertical: 2 }}>
@@ -98,6 +123,12 @@ function useEventActions(id: string) {
   };
 }
 
+/** The phone app's sheet for a task of this event; an event of several days needs the day it is due. */
+function taskSheet(e: EventDetail): string {
+  const span = e.effective ?? e;
+  return addSheet("todo", undefined, { into: plain(e.title), event: e.id, start: span.start ?? undefined, end: span.end ?? undefined });
+}
+
 function Tasks({ e, act }: { e: EventDetail; act: ReturnType<typeof useEventActions> }) {
   const t = useTheme();
   const [name, setName] = useState("");
@@ -113,6 +144,30 @@ function Tasks({ e, act }: { e: EventDetail; act: ReturnType<typeof useEventActi
     act.addTask(name.trim(), due);
     setName(""); setDue("");
   };
+  const phone = usePhone();
+  const router = useRouter();
+  if (phone) {
+    const now = today();
+    return (
+      <View style={{ gap: 4 }}>
+        <Group title="Tasks" count={tasks.length ? open : undefined} hint={tasks.length ? "open" : undefined} />
+        {expired ? <Notice><Text style={{ color: t.ink }}>{expired === 1 ? "1 task was" : `${expired} tasks were`} never finished and this event has passed. Mark each done, or archive or delete it from To-dos.</Text></Notice> : null}
+        {tasks.length ? (
+          <View role="list">
+            {tasks.map((x) => (
+              <PhoneTodo key={x.id} id={x.id} name={x.name} done={x.status === "done" || x.status === "archived"} onDone={(d) => act.setTask(x, d)} facts={[
+                x.status === "expired" && { text: "Event passed", color: t.danger },
+                x.due && { text: dueWords(x.due, now) },
+                x.assignee && { text: cap(x.assignee), color: t.who[whoColor(x.assignee)] },
+                x.status === "in_progress" && x.claimed && { text: `${x.claimed.by || "someone"} has it, for ${ago(x.claimed.at)}`, color: x.claimed.stale ? t.danger : t.accent },
+              ]} />
+            ))}
+          </View>
+        ) : null}
+        <View style={{ alignSelf: "flex-start", marginTop: 6 }}><Btn text="Add a task" onPress={() => router.push(taskSheet(e) as never)} /></View>
+      </View>
+    );
+  }
   const input = { color: t.ink, borderColor: t.grid, backgroundColor: t.surface, borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6 };
   return (
     <View style={{ gap: 4 }}>

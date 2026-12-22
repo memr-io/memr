@@ -7,10 +7,13 @@ import { Text, View } from "react-native";
 import { addDays, byYear } from "../../core/feed";
 import { shownEvents } from "../../core/lane-filter";
 import { useLanes } from "../../core/lanes";
-import { errorText } from "../../core/notes";
 import { api } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
+import { usePhone } from "../../ui/phone";
+import { PhoneFeed } from "../../ui/PhoneFeed";
+import { useTimelineView } from "../../ui/timeline-view";
 import { EventRow as Item } from "../../ui/EventRow";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
@@ -22,8 +25,10 @@ const PAGE = 120;
 export default function Timeline() {
   const p = useLocalSearchParams<{ all?: string; order?: string }>();
   const router = useRouter();
-  const all = p.all === "1";
-  const oldestFirst = p.order === "oldest";
+  const phone = usePhone();
+  const view = useTimelineView();
+  const all = phone ? view.all : p.all === "1";
+  const oldestFirst = phone ? view.oldestFirst : p.order === "oldest";
   const min = all ? 1 : 3;
   const [shown, setShown] = useState(PAGE);
   const q = useQuery({
@@ -45,12 +50,15 @@ export default function Timeline() {
   const loaded = q.data;
   // the lanes hidden in Settings and those turned off in the picker stay out
   const d = loaded && { ...loaded, past: shownEvents(loaded.past, lanes, off), upcoming: shownEvents(loaded.upcoming, lanes, off) };
+  if (phone) {
+    return <PhoneFeed past={d?.past ?? []} upcoming={d?.upcoming ?? []} counts={d?.counts ?? {}} oldestFirst={oldestFirst} loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />;
+  }
   const list = d ? (oldestFirst ? d.past : [...d.past].reverse()) : [];
   return (
     <Screen title="Timeline">
       <TimelineViews at="list" />
       <LanePicker lanes={lanes} seen={loaded ? [...loaded.past, ...loaded.upcoming].map((e) => e.lane) : []} />
-      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!d} /> : null}
       {!d && q.isPending ? <Busy /> : null}
       {d ? (
         <>

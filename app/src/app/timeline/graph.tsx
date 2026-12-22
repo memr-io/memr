@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { addDays } from "../../core/feed";
 import { YEAR, clampWindow, fitWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
 import { lanesWithOff, shownEvents } from "../../core/lane-filter";
@@ -13,9 +13,13 @@ import { errorText } from "../../core/notes";
 import { api, ext, plain } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { LifeGraph } from "../../ui/LifeGraph";
+import { usePhone } from "../../ui/phone";
 import { TimelineViews } from "../../ui/TimelineViews";
+import { graph, useTimelineView } from "../../ui/timeline-view";
+import { ActionIcon } from "../../ui/icons";
 import { size, useTheme } from "../../ui/theme";
 import { Text } from "react-native";
 
@@ -36,7 +40,9 @@ export default function Graph() {
   const t = useTheme();
   const router = useRouter();
   const p = useLocalSearchParams<{ all?: string }>();
-  const all = p.all === "1";
+  const phone = usePhone();
+  const view = useTimelineView();
+  const all = phone ? view.all : p.all === "1";
   const lanes = useLanes();
   const life = useQuery({ queryKey: ["life-bounds"], queryFn: lifeBounds, staleTime: 5 * 60_000 });
   const birth = life.data?.birth ? startOf(life.data.birth) : Date.now() - 40 * YEAR;
@@ -86,22 +92,52 @@ export default function Graph() {
   const events = useMemo(() => shownEvents(q.data ?? [], lanes, off), [q.data, lanes, off]);
   const graphLanes = useMemo(() => lanesWithOff(lanes, off), [lanes, off]);
   const min = Number(asked.split("|")[2]);
+  const zoom = (factor: number) => { const m = (w0 + w1) / 2, h = ((w1 - w0) / 2) * factor; move(m - h, m + h); };
+  // the phone app's sheet zooms this graph from outside it
+  useEffect(() => {
+    const mine = { zoom, fit: () => setWin(fit()) };
+    graph.now = mine;
+    return () => { if (graph.now === mine) graph.now = null; };
+  });
+
+  const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
+  const drawing = (
+    <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b) => setWin([a, b])} overlays={over}
+      onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
+  );
+  // The phone app gives the graph the whole screen under the header; what it shows is chosen in a sheet, and once it has been moved
+  // a button in its corner fits the whole life again.
+  if (phone) {
+    const [f0, f1] = fit();
+    const moved = Math.abs(w0 - f0) + Math.abs(w1 - f1) > (f1 - f0) * 0.02;
+    return (
+      <View style={{ flex: 1 }}>
+        {failed ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>{failed}</View> : null}
+        {drawing}
+        {win && moved ? (
+          <Pressable role="button" aria-label="Fit the whole life" onPress={() => setWin(fit())} hitSlop={6}
+            style={({ pressed }) => ({ position: "absolute", left: 10, top: 40, width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? t.pageAlt : t.raised, borderWidth: 1, borderColor: t.grid })}>
+            <ActionIcon name="fit" size={20} color={t.accent} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, padding: 12, gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <Text role="heading" aria-level={2} style={{ color: t.ink, fontSize: size.title, fontWeight: "600", marginRight: 8 }}>Timeline</Text>
         <TimelineViews at="graph" />
-        <Btn text="Zoom in" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) / 3; move(m - h, m + h); }} />
-        <Btn text="Zoom out" onPress={() => { const m = (w0 + w1) / 2, h = (w1 - w0) * 0.75; move(m - h, m + h); }} />
+        <Btn text="Zoom in" onPress={() => zoom(2 / 3)} />
+        <Btn text="Zoom out" onPress={() => zoom(1.5)} />
         <Btn text="Fit" onPress={() => setWin(fit())} />
         <Btn text={all ? "Auto detail" : "Show everything"} onPress={() => router.setParams({ all: all ? undefined : "1" })} />
         <Meta>{min <= 1 ? "Showing everything" : `Showing importance ${min} and up (zoom in for more)`}</Meta>
       </View>
       <LanePicker lanes={lanes} seen={(q.data ?? []).map((e) => e.lane)} />
-      {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b) => setWin([a, b])} overlays={over}
-        onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
+      {failed}
+      {drawing}
     </View>
   );
 }

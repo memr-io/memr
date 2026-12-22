@@ -10,7 +10,9 @@ import { useFormOpen } from "../core/live";
 import { privateAllowed, useLaneChoices } from "../core/editing";
 import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isLifeEntity, withStatus, type EntityDetail } from "../core/shared";
 import { Btn, Chip, Meta } from "./bits";
-import { CheckField, Choice, DateField, Field, Input, More, Problems } from "./form";
+import { usePhone } from "./phone";
+import { EditorChrome } from "./PhoneScreen";
+import { CheckField, Choice, DateField, Field, Input, More, Problems, TitleInput } from "./form";
 import { MdEditor } from "./MdEditor";
 import { PickField } from "./PickField";
 import { useSay } from "./status";
@@ -59,10 +61,11 @@ function useMergeChoices(en: EntityDetail, on: boolean) {
 }
 
 /** Delete this entry, or merge it into another of its kind; each says first what links to it. */
-function DeleteOrMerge({ en, onProblems }: { en: EntityDetail; onProblems: (p: string[]) => void }) {
+function DeleteOrMerge({ en, onProblems, leave }: { en: EntityDetail; onProblems: (p: string[]) => void; leave: (go: () => void) => void }) {
   const router = useRouter();
   const qc = useQueryClient();
   const say = useSay();
+  const phone = usePhone();
   const [merging, setMerging] = useState(false);
   const [into, setInto] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +80,8 @@ function DeleteOrMerge({ en, onProblems }: { en: EntityDetail; onProblems: (p: s
       // Everything else is re-read; what was about the deleted entry is not (it would only answer "not found").
       await qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(en.id) });
       const home = isLifeEntity(en.kind) ? `/notes?type=${en.kind}` : en.kind === "todo" ? "/todos" : "/notes";
-      router.replace((t?.parent ? entryPath(t.parent.kind, t.parent.id) : home) as never);
+      const to = (t?.parent ? entryPath(t.parent.kind, t.parent.id) : home) as never;
+      if (phone) leave(() => router.dismissTo(to)); else router.replace(to);
     } catch (err) {
       onProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
     } finally {
@@ -136,6 +140,11 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
   });
   const laneChoices = useLaneChoices(en.lane);
   const set = <K extends keyof typeof f>(k: K) => (v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const phone = usePhone();
+  const [first] = useState(() => JSON.stringify(f));
+  // the phone app: where to go now that it is saved (EditorChrome goes, without asking about unsaved changes)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const leave = (go: () => void) => setLeaving(() => go);
   const [more, setMore] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -176,12 +185,14 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
     }
     draft.meta = next;
     const changes = entityChanges(en, draft);
-    if (!Object.keys(changes).length) { say("No changes"); return back(); }
+    if (!Object.keys(changes).length) { if (phone) return leave(back); say("No changes"); return back(); }
     setProblems([]);
     setBusy(true);
     try {
       const saved = await api.editEntity(en.id, changes); // a new name gives it a new id
       say("Saved");
+      // back to its page, which reads itself again (and follows a new id)
+      if (phone) { void qc.invalidateQueries(); return leave(back); }
       await qc.invalidateQueries();
       router.replace(entryPath(en.kind, saved?.id ?? en.id) as never);
     } catch (err) {
@@ -194,8 +205,10 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
   const c = choices.data;
   const statuses: [string, string][] = [["open", "Open"], ...(meta.status === "in_progress" ? [["in_progress", "In progress"] as [string, string]] : []), ["done", "Done"], ["archived", "Archived"]];
   return (
-    <View role="form" aria-label={`Edit ${en.kind}`} style={{ gap: 12 }}>
-      <Field label="Name"><Input label="Name" value={f.name} onChangeText={set("name")} /></Field>
+    <View role="form" aria-label={`Edit ${en.kind}`} style={{ gap: phone ? 18 : 12 }}>
+      {/* the phone's Save is in the header, so what stopped it is said right under it */}
+      {phone ? <Problems list={problems} /> : null}
+      <Field label="Name"><TitleInput label="Name" value={f.name} onChangeText={set("name")} /></Field>
       {isNote ? null : <Field label="Type" hint={SUBKIND_HINT[en.kind]}><Input label="Type" value={f.subkind} onChangeText={set("subkind")} /></Field>}
       <Field label="Tags" hint={`comma separated; searched like words, so "wife, spouse" or "kids" make a person easy to find`}>
         <Input label="Tags" value={f.tags} onChangeText={set("tags")} />
@@ -212,8 +225,8 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
           </View>
           {/* Due and Starts share a row that stretches, so the two fit side by side on a phone; Status (and Done on) sit above them. */}
           <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
-            <View style={styles.dateCol}><Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field></View>
-            <View style={styles.dateCol}>
+            <View style={phone ? styles.phoneCol : styles.dateCol}><Field label="Due"><DateField label="Due" value={f.due} onChange={set("due")} /></Field></View>
+            <View style={phone ? styles.phoneCol : styles.dateCol}>
               <Field label="Starts" hint="not ready before">
                 <DateField label="Starts" value={f.start} onChange={set("start")} />
               </Field>
@@ -252,17 +265,22 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
         </Field>
         <Field label="Source"><Input label="Source" value={f.source} onChangeText={set("source")} /></Field>
         <Meta>Leave it as it is and you're added to the sources. The kind ({en.kind}) is part of its id and can't change.</Meta>
-        {more ? <DeleteOrMerge en={en} onProblems={setProblems} /> : null}
+        {more ? <DeleteOrMerge en={en} onProblems={setProblems} leave={leave} /> : null}
       </More>
-      <Problems list={problems} />
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Btn text="Save" tone="primary" disabled={busy} onPress={() => void save()} />
-        <Btn text="Cancel" onPress={back} />
-      </View>
+      {phone ? <EditorChrome title={`Edit ${noun(en.kind)}`} save="Save" busy={busy} dirty={JSON.stringify(f) !== first} leaving={leaving} onSave={() => void save()} onCancel={back} /> : (
+        <>
+          <Problems list={problems} />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Btn text="Save" tone="primary" disabled={busy} onPress={() => void save()} />
+            <Btn text="Cancel" onPress={back} />
+          </View>
+        </>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  phoneCol: { width: "100%" },
   dateCol: { flexGrow: 1, flexBasis: 150, maxWidth: 210 },
 });
