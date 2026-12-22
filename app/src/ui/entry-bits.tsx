@@ -1,10 +1,12 @@
 // Pieces the event and entry pages share: the lane chip, event rows, "Mentioned in", the trail, provenance.
 import { Link } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
+import { inOrder } from "../core/event-order";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
 import { describeDates, plain, type Backlink, type EventSummary } from "../core/shared";
-import { Group, Meta, ROW } from "./bits";
+import { Btn, Group, Meta, ROW } from "./bits";
+import { useNewestFirst } from "./event-order";
 import { radius, size, useTheme } from "./theme";
 
 export function LaneChip({ lane }: { lane: string }) {
@@ -13,10 +15,25 @@ export function LaneChip({ lane }: { lane: string }) {
   return <Text style={[styles.chip, { borderColor: look.color, color: t.ink }]}><Text style={{ color: look.color }}>● </Text>{look.label}</Text>;
 }
 
-export function EventRows({ events }: { events: EventSummary[] }) {
+/** A titled list of events with a button for its order (once there are two to order). `list`: which kind of list this is, as
+ *  each remembers its own order. `events` come oldest first. */
+export function EventList({ title, list, events }: { title: string; list: "on-timeline" | "inside"; events: EventSummary[] }) {
+  const [newestFirst, flip] = useNewestFirst(list);
+  return (
+    <View>
+      <View style={styles.head}>
+        <Group title={title} />
+        {events.length > 1 ? <Btn text={newestFirst ? "Newest first ⇅" : "Oldest first ⇅"} onPress={flip} /> : null}
+      </View>
+      {events.length ? <EventRows label={title} events={inOrder(events, newestFirst)} /> : <Meta>Nothing yet.</Meta>}
+    </View>
+  );
+}
+
+function EventRows({ label, events }: { label: string; events: EventSummary[] }) {
   const t = useTheme();
   return (
-    <View role="list">
+    <View role="list" aria-label={label}>
       {events.map((e) => (
         <View role="listitem" key={e.id} style={[styles.row, { borderBottomColor: t.grid }]}>
           <LaneChip lane={e.lane} />
@@ -63,6 +80,7 @@ export function Notice({ children }: { children: React.ReactNode }) {
 
 const styles = StyleSheet.create({
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, fontSize: 12, alignSelf: "flex-start" },
+  head: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 8 },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "transparent" },
   notice: { padding: 10, borderRadius: radius, gap: 6, flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
 });

@@ -9,7 +9,7 @@ import { ApiError, ago, api, describeDates, plain, withStatus, type EventDetail,
 import { Btn, Group, Meta, Tag, WhoTag } from "../../../ui/bits";
 import { Check } from "../../../ui/Check";
 import { EventExtraInfo } from "../../../ui/extra";
-import { Backlinks, EventRows, LaneChip, Notice } from "../../../ui/entry-bits";
+import { Backlinks, EventList, LaneChip, Notice } from "../../../ui/entry-bits";
 import { Markdown } from "../../../ui/Markdown";
 import { Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
@@ -64,7 +64,7 @@ export default function EventPage() {
           ))}
         </View>
       ) : null}
-      {e.children.length ? <View><Group title="Inside this" /><EventRows events={e.children} /></View> : null}
+      {e.children.length ? <EventList title="Inside this" list="inside" events={e.children} /> : null}
       <Tasks e={e} act={act} />
       <Backlinks items={e.backlinks} />
       <Meta>Confidence: {e.confidence}{e.source ? ` · Source: ${e.source}` : ""}</Meta>

@@ -164,3 +164,28 @@ test("a field offers the deployment's suggestions as the person types; picking o
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("the events of a person, place or org, and those inside an event, turn newest first, and each list remembers", async () => {
+  const at = { links: [{ entity_id: "place:lisbon", role: "place" }] };
+  const page = await h.open("/entry/place%3Alisbon", { mock: { notes: [{ id: "place:lisbon", kind: "place", name: "Lisbon" }], events: [
+    { id: "ev:summer", title: "Summer trip", start: "2019-07-01", ...at },
+    { id: "ev:visit", title: "Second visit", start: "2023-03-04", ...at },
+    { id: "ev:someday", title: "Someday", start: null, ...at },
+    { id: "ev:out", title: "Flight out", start: "2019-07-01", parent_id: "ev:summer" },
+    { id: "ev:back", title: "Flight back", start: "2019-07-09", parent_id: "ev:summer" },
+  ] } });
+  const titles = (list) => page.getByRole("list", { name: list }).getByRole("link").allInnerTexts();
+  await page.getByRole("heading", { name: "On the timeline" }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(await titles("On the timeline"), ["Summer trip", "Second visit", "Someday"]);
+  await page.getByRole("button", { name: /Oldest first/ }).click();
+  await page.getByRole("button", { name: /Newest first/ }).waitFor();
+  assert.deepEqual(await titles("On the timeline"), ["Second visit", "Summer trip", "Someday"], "no date stays last");
+  await page.reload();
+  await page.getByRole("button", { name: /Newest first/ }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(await titles("On the timeline"), ["Second visit", "Summer trip", "Someday"], "kept after a reload");
+  await page.getByRole("link", { name: "Summer trip" }).click();
+  await page.getByRole("heading", { name: "Inside this" }).waitFor();
+  assert.deepEqual(await titles("Inside this"), ["Flight out", "Flight back"], "the other kind of list keeps its own order");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
