@@ -215,7 +215,7 @@ export function buildScene(o: SceneInput): Scene {
   const narrow = W < 560;
   const cw = narrow ? 150 : CARD_W;
   const described = events.some((e) => e.summary && !e.end && !e.ongoing);
-  const ch = described ? (narrow ? 92 : CARD_H) : 72;
+  const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
   const rowH = ch + 14;
   const maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
   const callouts: { d: Dot; cx: number; r: number; a: number }[] = [];

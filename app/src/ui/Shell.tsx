@@ -39,7 +39,9 @@ export function Shell() {
             tabBarActiveBackgroundColor: wide ? t.page : undefined,
             // the library sizes a sidebar like a Material drawer (360); six short names need far less, so Bar sets the width
             // the bar draws no edge of its own: Bar does, so a deployment's links (ext.links) sit inside it too
-            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: TABS.length }) },
+            tabBarStyle: { backgroundColor: t.surface, borderTopWidth: 0, borderRightWidth: 0,
+              // Android would draw the library's part raised, its shadow falling on the links beside it
+              elevation: 0, ...(wide ? { minWidth: 0, flexGrow: 0 } : { flex: TABS.length }) },
             // wide screens get a narrow rail (the library's Material variant, the only one that puts a sidebar's labels under
             // the icons), so the pages have the room; phones keep the bottom bar
             tabBarVariant: wide ? "material" : "uikit",
@@ -79,8 +81,8 @@ function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
         {links.map((x) => (
           <Link key={x.href} href={x.href as never} asChild>
             <Pressable accessibilityRole="link" style={wide ? styles.sideLink : StyleSheet.flatten([styles.tabLink, { paddingBottom: insets.bottom }])}>
-              <OutIcon size={20} color={t.muted} />
-              <Text style={{ color: wide ? t.ink : t.muted, fontSize: wide ? 12 : 11 }}>{x.label}</Text>
+              <View style={wide ? undefined : styles.tabIcon}><OutIcon size={20} color={t.muted} /></View>
+              <Text style={{ color: wide ? t.ink : t.muted, fontSize: wide ? 12 : 11, fontWeight: "500" }}>{x.label}</Text>
             </Pressable>
           </Link>
         ))}
@@ -134,7 +136,7 @@ function Header() {
       {caps().version && wide ? <Text style={[styles.version, { color: t.muted }]}>v{caps().version}</Text> : null}
       <NamespaceSwitcher />
       <View style={{ flex: 1 }} />
-      <Updating />
+      <Updating compact={!wide} />
       <SearchBox ref={box} />
     </View>
   );
@@ -153,6 +155,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row" },
   // as the library's rail items: the icon over its label, centred
   sideLink: { alignItems: "center", gap: 2, marginHorizontal: 6, paddingVertical: 8 },
-  // one more column of the bar (flex 1 against the tabs' TABS.length)
-  tabLink: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 },
+  // one more column of the bar (flex 1 against the tabs' TABS.length), laid out as the library lays out a tab: from the top,
+  // 5 of padding, the icon centred in a box 28 tall, then the label
+  tabLink: { flex: 1, alignItems: "center", justifyContent: "flex-start", paddingTop: 5 },
+  tabIcon: { height: 28, justifyContent: "center" },
 });

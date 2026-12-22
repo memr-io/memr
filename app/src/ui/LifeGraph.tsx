@@ -285,9 +285,9 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
         return (
           <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onSelect(k.e.id)}
             style={[styles.card, { left: k.left, top: k.top, width: scene.card.w, height: scene.card.h, borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
-            <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small }}>{plain(k.e.title)}</Text>
-            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12 }}>{k.date}</Text>
-            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12 }}>{summary}</Text> : null}
+            <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(k.e.title)}</Text>
+            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{k.date}</Text>
+            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
           </Pressable>
         );
       }) : null}
@@ -316,6 +316,6 @@ const clampTip = (x: number, max: number) => Math.max(6, Math.min(x, max));
 const styles = StyleSheet.create({
   tip: { position: "absolute", width: 260, borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
   host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
-  card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, padding: 8, gap: 2, overflow: "hidden" },
+  card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 7, gap: 2, overflow: "hidden" },
   empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 8 },
 });
