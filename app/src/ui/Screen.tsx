@@ -18,7 +18,7 @@ export const ScreenScroller = createContext<() => HTMLElement | null>(() => null
 
 /** A screen's scrolling body with its title. The rest is for the phone app's header (PhoneScreen): a browser's screens draw their own
  *  buttons in the page and leave it unused. */
-export function Screen(props: ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; header?: ReactNode; children?: ReactNode }) {
+export function Screen(props: ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode }) {
   return usePhone() ? <PhoneScreen {...props} /> : <PageScreen title={props.title}>{props.children}</PageScreen>;
 }
 

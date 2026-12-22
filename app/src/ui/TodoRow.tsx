@@ -1,6 +1,6 @@
 // One to-do in a list: done box, title, who, due, what it unlocks, where it sits; its claim, its blockers, a decision if its event passed.
 import { useRouter } from "expo-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { entryPath } from "../core/markdown";
 import { dueWords, niceDate } from "../core/nice-dates";
@@ -14,7 +14,7 @@ import { size, useTheme } from "./theme";
 type Actions = ReturnType<typeof useTodoActions>;
 
 export function TodoRow(p: { r: NoteRow; v: NotesView; act: Actions }) {
-  return usePhone() ? <PhoneTodoRow {...p} /> : <PageTodoRow {...p} />;
+  return usePhone() ? <PhoneTodoRow r={p.r} today={p.v.today} unlocks={p.v.unlocks.get(p.r.id) ?? 0} inside={p.v.scope?.id} act={p.act} /> : <PageTodoRow {...p} />;
 }
 
 /** The phone app's box, title and line of facts: the box ticks at once (the list is read again behind it), the rest opens the to-do. */
@@ -46,12 +46,13 @@ export function PhoneTodo({ id, name, done, facts, onDone, children, right, inde
   );
 }
 
-function PhoneTodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions }) {
+/** The phone app's row, drawn again only when something it shows changes: a list of them is long. `inside`: the page whose to-dos these are. */
+export const PhoneTodoRow = memo(function PhoneTodoRow({ r, today, unlocks: waiting, inside, act }: { r: NoteRow; today: string; unlocks: number; inside?: string; act: Actions }) {
   const t = useTheme();
   const done = r.status === "done" || r.status === "archived";
-  const late = !done && r.status !== "expired" && r.due != null && r.due < v.today;
+  const late = !done && r.status !== "expired" && r.due != null && r.due < today;
   const start = startOf(r);
-  const unlocks = done ? 0 : v.unlocks.get(r.id) ?? 0;
+  const unlocks = done ? 0 : waiting;
   const blockers = r.blocked_by ?? [];
   const more = r.status === "expired" ? (
     <>
@@ -70,16 +71,16 @@ function PhoneTodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions })
   return (
     <PhoneTodo id={r.id} name={r.name} done={done} onDone={(d) => act.setDone(r, d)} facts={[
       r.status === "expired" && { text: "Event passed", color: t.danger },
-      r.due && { text: dueWords(r.due, v.today), color: late ? t.danger : r.due === v.today && !done ? t.accent : undefined },
+      r.due && { text: dueWords(r.due, today), color: late ? t.danger : r.due === today && !done ? t.accent : undefined },
       r.assignee && { text: cap(r.assignee), color: t.who[whoColor(r.assignee)] },
-      !done && start && start > v.today && { text: `starts ${niceDate(start, v.today.slice(0, 4))}` },
+      !done && start && start > today && { text: `starts ${niceDate(start, today.slice(0, 4))}` },
       unlocks && { text: `unlocks ${unlocks}` },
       blockers.length && { text: `waiting on ${plain(blockers[0].name)}${blockers.length > 1 ? ` and ${blockers.length - 1} more` : ""}` },
-      r.project && r.project.id !== v.scope?.id && { text: plain(r.project.name) },
+      r.project && r.project.id !== inside && { text: plain(r.project.name) },
       ...(r.tags ?? []).map((x) => ({ text: `#${x}` })),
     ]}>{more}</PhoneTodo>
   );
-}
+});
 
 function PageTodoRow({ r, v, act }: { r: NoteRow; v: NotesView; act: Actions }) {
   const t = useTheme();

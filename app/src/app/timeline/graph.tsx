@@ -16,7 +16,6 @@ import { Btn, Meta } from "../../ui/bits";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { LifeGraph } from "../../ui/LifeGraph";
 import { usePhone } from "../../ui/phone";
-import { TimelineHeader } from "../../ui/PhoneFeed";
 import { TimelineViews } from "../../ui/TimelineViews";
 import { graph, useTimelineView } from "../../ui/timeline-view";
 import { ActionIcon } from "../../ui/icons";
@@ -112,7 +111,6 @@ export default function Graph() {
     const moved = Math.abs(w0 - f0) + Math.abs(w1 - f1) > (f1 - f0) * 0.02;
     return (
       <View style={{ flex: 1 }}>
-        <TimelineHeader at="graph" />
         {failed ? <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>{failed}</View> : null}
         {drawing}
         {win && moved ? (

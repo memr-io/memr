@@ -17,10 +17,10 @@ import { Btn, Group, Meta } from "../../ui/bits";
 import { Chevron } from "../../ui/icons";
 import { MonthSwipe } from "../../ui/MonthSwipe";
 import { touch, usePhone } from "../../ui/phone";
-import { TimelineHeader } from "../../ui/PhoneFeed";
 import { EventRow } from "../../ui/EventRow";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
+import { calendarDay } from "../../ui/timeline-view";
 import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme, type Theme } from "../../ui/theme";
 
@@ -38,7 +38,14 @@ const weekdays = (week: string[], style: "short" | "narrow") => week.map((d) => 
 export default function Calendar() {
   const t = useTheme();
   const router = useRouter();
-  const p = useLocalSearchParams<{ m?: string; d?: string }>();
+  const phone = usePhone();
+  const address = useLocalSearchParams<{ m?: string; d?: string }>();
+  // The month and day are the page's address in a browser. The phone app keeps them here, as there is no address to see, and one written
+  // on every tap would make each wait for the navigation; an address that names them still picks them.
+  const [here, setHere] = useState(address);
+  useEffect(() => { if (phone && (address.m || address.d)) setHere({ m: address.m, d: address.d }); }, [phone, address.m, address.d]);
+  const p = phone ? here : address;
+  const show = phone ? (to: { m?: string; d?: string }) => setHere((was) => ({ ...was, ...to })) : router.setParams;
   const now = today();
   const ym = parseMonth(p.m ?? (p.d && DAY.test(p.d) ? p.d.slice(0, 7) : undefined), now);
   const grid = monthGrid(ym);
@@ -54,9 +61,9 @@ export default function Calendar() {
   // The picked day: the address's, else today in today's month, else the month's first day with something on it.
   const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].length);
   const picked = p.d && DAY.test(p.d) && p.d >= first && p.d <= last ? p.d : now.startsWith(ym) ? now : busy ?? `${ym}-01`;
-  const go = (m: string, d?: string) => router.setParams({ m, d });
-  const pick = (d: string) => router.setParams({ m: d.startsWith(ym) ? ym : d.slice(0, 7), d });
-  const phone = usePhone();
+  const go = (m: string, d?: string) => show({ m, d });
+  const pick = (d: string) => show({ m: d.startsWith(ym) ? ym : d.slice(0, 7), d });
+  useEffect(() => { if (phone) calendarDay.picked = picked; }, [phone, picked]);
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
   const failed = q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null;
@@ -69,10 +76,10 @@ export default function Calendar() {
       <Pressable role="button" aria-label={label} onPress={() => go(shiftMonth(ym, n))} style={({ pressed }) => ({ width: touch.target, height: touch.target, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.4 : 1 })}><Chevron left={n < 0} size={24} color={t.accent} /></Pressable>
     );
     return (
-      <Screen title="Timeline" header={<TimelineHeader at="calendar" start={picked} />}>
+      <Screen title="Timeline" bare>
         <View style={{ flexDirection: "row", alignItems: "center", marginRight: -10 }}>
           <Text role="heading" aria-level={3} aria-live="polite" style={{ flex: 1, color: t.ink, fontSize: 20, fontWeight: "700" }}>{monthName(ym)}</Text>
-          {ym !== now.slice(0, 7) || picked !== now ? <Btn text="Today" onPress={() => router.setParams({ m: now.slice(0, 7), d: now })} /> : null}
+          {ym !== now.slice(0, 7) || picked !== now ? <Btn text="Today" onPress={() => show({ m: now.slice(0, 7), d: now })} /> : null}
           {step("Previous month", -1)}{step("Next month", 1)}
         </View>
         {failed}
@@ -95,7 +102,7 @@ export default function Calendar() {
         <Btn text="‹" label="Previous month" onPress={() => go(shiftMonth(ym, -1))} />
         <Btn text="›" label="Next month" onPress={() => go(shiftMonth(ym, 1))} />
         <Text role="heading" aria-level={3} aria-live="polite" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>{monthName(ym)}</Text>
-        <Btn text="Today" onPress={() => router.setParams({ m: now.slice(0, 7), d: now })} />
+        <Btn text="Today" onPress={() => show({ m: now.slice(0, 7), d: now })} />
         <Btn text="Add event" tone="primary" onPress={() => router.push(`/event/new?start=${picked}` as never)} />
       </View>
       {failed}

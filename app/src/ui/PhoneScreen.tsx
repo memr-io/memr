@@ -2,6 +2,6 @@
 import type { ReactNode } from "react";
 import type { ScreenChrome } from "./phone";
 
-export type PhoneScreenProps = ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; header?: ReactNode; children?: ReactNode };
+export type PhoneScreenProps = ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode };
 export function PhoneScreen({ children }: PhoneScreenProps) { return <>{children}</>; }
 export function EditorChrome(_: { title: string; save: string; busy: boolean; dirty: boolean; leaving: (() => void) | null; onSave: () => void; onCancel: () => void }) { return null; }

@@ -1,7 +1,7 @@
 // Small shared pieces: segmented control, chips, tags, buttons, section headings.
 import Library, { type SegmentedControlProps } from "@react-native-segmented-control/segmented-control";
 import { Link } from "expo-router";
-import type { ComponentType, ReactNode } from "react";
+import { startTransition, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { cap, isPageKind, whoColor, type EventExtra } from "../core/shared";
 import { useReducedMotion } from "./motion";
@@ -17,14 +17,22 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
   const t = useTheme();
   const reduce = useReducedMotion();
   const phone = usePhone();
-  const at = options.findIndex(([v]) => v === value);
+  // On a phone the segment moves with the tap, on its own; what it switches follows in a transition, however long that takes to draw.
+  const [tapped, setTapped] = useState<T | null>(null);
+  useEffect(() => setTapped(null), [value]);
+  const at = options.findIndex(([v]) => v === (tapped ?? value));
+  const pick = (v: T) => {
+    if (!phone) return onChange(v);
+    setTapped(v);
+    startTransition(() => onChange(v));
+  };
   return (
     // as wide as its options want (80 each), never wider than the line it is on: a phone fits five (its app fills the line)
     <View role="group" aria-label={label} style={{ width: "100%", maxWidth: phone ? undefined : options.length * 80 }}>
       {/* Off iOS the library slides its thumb over 300 ms and cannot be told not to; with reduced motion a new key per
           choice draws it afresh, already in place. On iOS it is the system control, which follows the setting itself. */}
       <SegmentedControl key={reduce && Platform.OS !== "ios" ? at : undefined} values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
-        onChange={(e) => onChange(options[e.nativeEvent.selectedSegmentIndex][0])}
+        onChange={(e) => pick(options[e.nativeEvent.selectedSegmentIndex][0])}
         backgroundColor={t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
         style={{ width: "100%", height: phone ? 34 : 30 }} />
     </View>
