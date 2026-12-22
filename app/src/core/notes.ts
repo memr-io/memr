@@ -16,6 +16,17 @@ const query = (spec: ListSpec) => ({
   queryFn: async () => ({ load: JSON.stringify(loadOf(spec)), data: await loadNotesData(api, fullSpec(spec)) }),
 });
 
+/** What a view shows of what was read, worked out once however many parts of the screen ask, and kept for as long as the data is. */
+const known = new WeakMap<object, Map<string, NotesView>>();
+function derived(data: Parameters<typeof deriveNotes>[0], spec: ListSpec, now: string): NotesView {
+  const of = known.get(data) ?? new Map<string, NotesView>();
+  known.set(data, of);
+  const key = JSON.stringify([spec.place, spec.pageId, spec.todoView, spec.todoWho, spec.treeShowDone, now]);
+  let v = of.get(key);
+  if (!v) { v = deriveNotes(data, fullSpec(spec), now); of.set(key, v); }
+  return v;
+}
+
 /** A list view's data, loaded and derived. Everything under the "notes" key is re-read after any write. `waiting`: what `data` shows is
  *  still the view before this one, as this one's rows have not arrived. */
 export function useNotes(spec: ListSpec) {
@@ -24,7 +35,7 @@ export function useNotes(spec: ListSpec) {
   const got = q.data, now = today();
   const waiting = !!got && got.load !== JSON.stringify(loadOf(spec));
   const last = useRef<NotesView | undefined>(undefined);
-  const data = useMemo(() => (!got ? undefined : waiting ? last.current : deriveNotes(got.data, fullSpec({ place, pageId, todoView, todoWho, treeShowDone }), now)),
+  const data = useMemo(() => (!got ? undefined : waiting ? last.current : derived(got.data, { place, pageId, todoView, todoWho, treeShowDone }, now)),
     [got, waiting, place, pageId, todoView, todoWho, treeShowDone, now]);
   useEffect(() => { last.current = data; }, [data]);
   return { data, waiting, error: q.error, isPending: q.isPending, isFetching: q.isFetching, refetch: q.refetch };
