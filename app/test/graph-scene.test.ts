@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { YEAR, buildScene, clampWindow, estimate, minImportanceForSpan, shortDate, startOf } from "../src/core/graph-scene.ts";
+import { YEAR, buildScene, clampWindow, estimate, fitWindow, minImportanceForSpan, shortDate, startOf } from "../src/core/graph-scene.ts";
 
 const ev = (id: string, start: string, more: Record<string, unknown> = {}) => ({
   id, parent_id: null, lane: "career", level: 2, importance: 7, title: id, summary: "", start, start_precision: start.length === 10 ? "day" : "year",
@@ -48,4 +48,16 @@ test("the window stays between two months and 150 years, near the life; detail f
   assert.equal(minImportanceForSpan(40 * YEAR), 5);
   assert.equal(shortDate(ev("x", "2014-03", { end: "2014-06" })), "Mar 2014 – Jun");
   assert.equal(shortDate(ev("x", "2001", { ongoing: true })), "2001 – now");
+});
+
+test("Fit shows the whole life, or its recent end when an old event makes it longer than the widest window", () => {
+  const [a, b] = fitWindow(birth, now, now);
+  assert.ok(a < birth && a > birth - 3 * YEAR && b > now && b < now + 4 * YEAR, "the whole life, with a little room");
+  for (const old of ["1200", "1700", "1850"]) {
+    const [w0, w1] = fitWindow(startOf(old), now, now);
+    assert.ok(w1 - w0 <= 150 * YEAR + 1, `${old}: no wider than the widest window`);
+    assert.ok(w1 > now && w1 < now + 10 * YEAR, `${old}: today is in view, near the right edge`);
+    const s = buildScene({ events: [ev("old", old), ev("born", "1987-08-21", { lane: "life", importance: 9 })] as never, birth: startOf(old), w0, w1, W: 1000, H: 600, now, laneOrder: ["life", "career"], measure: estimate });
+    assert.ok(s.cards.some((c) => c.e.id === "born"), `${old}: a recent milestone has its card`);
+  }
 });

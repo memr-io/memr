@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { addDays } from "../../core/feed";
-import { YEAR, clampWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
+import { YEAR, clampWindow, fitWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
 import { lanesWithOff, shownEvents } from "../../core/lane-filter";
 import { useLanes } from "../../core/lanes";
 import { entryPath } from "../../core/markdown";
@@ -43,8 +43,7 @@ export default function Graph() {
   const fit = (): [number, number] => {
     const now = Date.now();
     const to = life.data?.plannedUntil && life.data.plannedUntil > now ? life.data.plannedUntil : now;
-    const pad = (to - birth) * 0.04;
-    return clampWindow(birth - pad, to + pad * 1.5, birth, now);
+    return fitWindow(birth, to, now);
   };
   const [win, setWin] = useState<[number, number] | null>(null);
   useEffect(() => { if (life.data && !win) setWin(fit()); }, [life.data]); // eslint-disable-line react-hooks/exhaustive-deps
