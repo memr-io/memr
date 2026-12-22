@@ -186,7 +186,7 @@ export function WithExplorer({ currentId, children }: { currentId?: string; chil
     return children(
       <>
         <View style={{ alignSelf: "flex-start" }}><Btn text={shown ? "Hide note tree" : "Note tree"} onPress={() => setShown((x) => !x)} /></View>
-        {shown ? <View style={[styles.box, { borderColor: t.grid, backgroundColor: t.surface }]}><NoteExplorer currentId={currentId} /></View> : null}
+        {shown ? <View style={[styles.box, { width: "100%", borderColor: t.grid, backgroundColor: t.surface }]}><NoteExplorer currentId={currentId} /></View> : null}
       </>,
     );
   }

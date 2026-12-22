@@ -63,6 +63,6 @@ export function Notice({ children }: { children: React.ReactNode }) {
 
 const styles = StyleSheet.create({
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, fontSize: 12, alignSelf: "flex-start" },
-  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "transparent" },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "transparent" },
   notice: { padding: 10, borderRadius: radius, gap: 6, flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
 });

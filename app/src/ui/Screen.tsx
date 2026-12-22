@@ -3,6 +3,7 @@ import { createContext, useCallback, useRef, type ComponentRef, type ReactNode }
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { TABS } from "../core/routes";
 import { useDocTitle } from "./doc-title";
+import { useKeyboardRoom } from "./keyboard-room";
 import { useBack } from "./nav-trail";
 import { size, useTheme } from "./theme";
 
@@ -25,6 +26,7 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   const goBack = useBack();
   const back = !VIEWS.has(path) && goBack;
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const room = useKeyboardRoom(scroll);
   const scroller = useCallback(() => {
     if (Platform.OS !== "web") return null;
     const n = (scroll.current as unknown as { getScrollableNode?: () => unknown } | null)?.getScrollableNode?.();
@@ -35,7 +37,7 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   // scroll, so a field that scrolls into view, or a page that moves while one types, would lose the typing)
   return (
     <ScreenScroller.Provider value={scroller}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
+      <ScrollView ref={scroll} {...room.props} contentContainerStyle={[styles.page, room.bottom ? { paddingBottom: 16 + room.bottom } : null]} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
         {back ? (
           <Pressable accessibilityRole="button" onPress={back} hitSlop={12} style={styles.back}>
             <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>
