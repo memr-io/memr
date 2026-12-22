@@ -113,3 +113,28 @@ test("a pinch with one finger off the graph still zooms the graph, not the page"
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a drag slides the drawing at once and draws again only when it is let go", async () => {
+  const page = await h.open("/timeline/graph");
+  await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const graph = page.locator('[aria-label^="Timeline graph"]');
+  const box = await graph.boundingBox();
+  await page.waitForTimeout(600); // the events of the new window come in, and are drawn
+  // where a year's label is on screen, and how often the drawing's own parts are touched
+  const year = async () => { const l = page.locator("svg text").filter({ hasText: /^2010$/ }); return (await l.boundingBox()).x; };
+  await page.evaluate(() => { window.__drawn = 0; new MutationObserver((ms) => { window.__drawn += ms.length; }).observe(document.querySelector('[aria-label^="Timeline graph"] svg'), { subtree: true, childList: true, attributes: true }); });
+  const x0 = await year();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height - 40, { steps: 10 });
+  const x1 = await year();
+  assert.ok(Math.abs(x1 - x0 - 100) <= 12, `the year follows the pointer: ${x0} → ${x1}`);
+  assert.equal(await page.evaluate(() => window.__drawn), 0, "nothing is drawn again on the way");
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__drawn > 0);
+  assert.ok(Math.abs((await year()) - x1) < 2, "and nothing jumps when it is");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

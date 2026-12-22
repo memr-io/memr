@@ -80,9 +80,10 @@ export default function Graph() {
     },
     placeholderData: keepPreviousData,
   });
-  const over = overlays && oLanes.data && anyShown ? { lanes: oLanes.data, events: oEvents.data ?? [] } : undefined;
+  // the same objects from one render to the next, so the graph is only drawn again when they change
+  const over = useMemo(() => (oLanes.data && anyShown ? { lanes: oLanes.data, events: oEvents.data ?? [] } : undefined), [oLanes.data, oEvents.data, anyShown]);
   const off = useLanesOff();
-  const events = shownEvents(q.data ?? [], lanes, off);
+  const events = useMemo(() => shownEvents(q.data ?? [], lanes, off), [q.data, lanes, off]);
   const graphLanes = useMemo(() => lanesWithOff(lanes, off), [lanes, off]);
   const min = Number(asked.split("|")[2]);
 
@@ -99,7 +100,7 @@ export default function Graph() {
       </View>
       <LanePicker lanes={lanes} seen={(q.data ?? []).map((e) => e.lane)} />
       {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={move} overlays={over}
+      <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b) => setWin([a, b])} overlays={over}
         onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
     </View>
   );

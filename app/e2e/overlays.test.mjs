@@ -17,8 +17,24 @@ test("the graph draws the shown overlay lanes apart, and their events open nowhe
   const final = page.locator('[aria-label^="The final, "]');
   await final.waitFor();
   assert.equal(await page.locator('[aria-label^="A moment, "]').count(), 0, "a lane not added is not drawn");
-  await final.click();
-  await page.waitForTimeout(300);
+  const at = await final.boundingBox();
+  await page.mouse.click(at.x + 6, at.y + at.height - 4);
+  const tip = page.getByRole("tooltip");
+  await tip.getByText("The final").waitFor({ timeout: 5_000 });
+  const [tipBox, rowBox] = [await tip.boundingBox(), await page.getByRole("button", { name: /^Meets · Club/ }).boundingBox()];
+  assert.ok(tipBox.y + tipBox.height <= rowBox.y, "what it says does not cover the row");
+  // moving the graph puts it away
+  await page.mouse.move(at.x, rowBox.y - 60);
+  await page.mouse.wheel(0, -100);
+  await tip.waitFor({ state: "detached", timeout: 5_000 });
+  // and so does a zoom from its button
+  await page.getByRole("button", { name: "Fit" }).click();
+  const again = await final.boundingBox();
+  await page.mouse.click(again.x + 6, again.y + again.height - 4);
+  await tip.getByText("The final").waitFor({ timeout: 5_000 });
+  await page.getByRole("button", { name: "Zoom out" }).focus();
+  await page.keyboard.press("Enter");
+  await tip.waitFor({ state: "detached", timeout: 5_000 });
   assert.ok(new URL(page.url()).pathname.endsWith("/timeline/graph"), `stays on the graph: ${page.url()}`);
   assert.deepEqual(page.errors, []);
   await page.close();

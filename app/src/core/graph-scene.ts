@@ -19,6 +19,7 @@ const CHAIN_GAP = 62 * DAY;
 export const AXIS_H = 30;
 const TRACK_GAP = 24;
 const MIN_TRACK_GAP = 12;
+const ROOMY_GAP = 20;
 const CARD_W = 184;
 const CARD_H = 102;
 const CARD_ROWS = 2;
@@ -52,6 +53,9 @@ export interface SceneInput {
   /** Lane order, nearest the trunk first (the namespace's shown lanes). */
   laneOrder: string[];
   measure: Measure;
+  /** Pixels to lay out past each edge, so the drawing can be slid that far before it has to be made again (default 0). What is
+   *  on screen comes first: cards out there only take room those on screen leave. */
+  pad?: number;
 }
 
 export interface SceneBranch {
@@ -77,6 +81,8 @@ export interface Scene {
   nowX: number | null;
   /** Where today's fade starts: an ongoing line fades out from here to today. */
   fadeFrom: number;
+  /** Today, in view or not: where that fade ends. */
+  fadeTo: number;
   ticks: SceneTick[];
   branches: SceneBranch[];
   dots: SceneDot[];
@@ -152,7 +158,7 @@ export function axisTicks(w0: number, w1: number, W: number, x: (t: number) => n
 }
 
 /** The text, cut with an ellipsis to fit, or "" if not even a few letters fit. */
-function fit(measure: Measure, text: string, max: number, size: number, weight: number): string {
+export function fit(measure: Measure, text: string, max: number, size: number, weight: number): string {
   if (measure(text, size, weight) <= max) return text;
   let lo = 0, hi = text.length;
   while (lo < hi) {
@@ -166,6 +172,7 @@ function fit(measure: Measure, text: string, max: number, size: number, weight: 
 export function buildScene(o: SceneInput): Scene {
   const { W, H, now, w0, w1, birth, measure } = o;
   const events = o.events.filter((e) => e.start);
+  const pad = o.pad ?? 0;
   const span = w1 - w0;
   const x = (t: number) => ((t - w0) / span) * W;
   const xNow = x(now);
@@ -181,10 +188,22 @@ export function buildScene(o: SceneInput): Scene {
   const childSpans = spans.filter((s) => s.e.parent_id && spanIds.has(s.e.parent_id));
   const rank = (l: string) => { const i = o.laneOrder.indexOf(l); return i < 0 ? 99 : i; };
   const splitLane = (l: string) => !MINOR_LANES.has(l) || span < ANY_CARD_SPAN;
-  const layout = layoutLines(spans.filter((s) => !childSpans.includes(s)), {
+  // The size of a card, and how many rows of them there is room for.
+  const narrow = W < 560;
+  const cw = narrow ? 150 : CARD_W;
+  const described = events.some((e) => e.summary && !e.end && !e.ongoing);
+  const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
+  const rowH = ch + 14;
+  let maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
+  const linesWithin = (reach: number) => layoutLines(spans.filter((s) => !childSpans.includes(s)), {
     x, split: splitLane, laneRank: rank, chainGap: CHAIN_GAP, minPx: Math.max(MIN_BRANCH_PX, W * 0.03),
-    visible: (a, b) => b >= w0 - span * 0.05 && a <= w1 + span * 0.05,
+    visible: (a, b) => b >= w0 - reach && a <= w1 + reach,
   });
+  // Lines that are only past the edges join in while there is room for them; they never crowd those on screen.
+  let layout = linesWithin(span * Math.max(0.05, pad / W));
+  if (pad && layout.tracks * ROOMY_GAP > H - AXIS_H - 40 - (28 + maxRows * rowH)) layout = linesWithin(span * 0.05);
+  // Many lines: the second row of cards makes way for them, or the top ones would run over the years.
+  if (maxRows > 1 && layout.tracks * MIN_TRACK_GAP > H - AXIS_H - 22 - (28 + maxRows * rowH)) maxRows = 1;
   const branches: Branch[] = layout.placed.map((p) => ({
     e: p.span.e, lo: p.span.lo, loHi: p.span.loHi, hiLo: p.span.hiLo, hi: p.span.hi, ongoing: p.span.ongoing,
     track: p.track, chainIn: p.chainIn, prev: null, next: null, line: p.line, placed: p,
@@ -212,35 +231,33 @@ export function buildScene(o: SceneInput): Scene {
   }
 
   // Which dots get a card, and in how many rows.
-  const narrow = W < 560;
-  const cw = narrow ? 150 : CARD_W;
-  const described = events.some((e) => e.summary && !e.end && !e.ongoing);
-  const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
-  const rowH = ch + 14;
-  const maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
   const callouts: { d: Dot; cx: number; r: number; a: number }[] = [];
   const rows: { a: number; b: number; cx: number }[][] = Array.from({ length: maxRows }, () => []);
   const priority = (d: Dot) => -d.e.importance * 10 + (LANE_PRIORITY[d.e.lane] ?? 9);
   const anyCard = span < ANY_CARD_SPAN;
   const sorted = [...dots].filter((d) => (!d.branch || d.viaOrg) && (anyCard || d.e.importance >= MILESTONE)).sort((p, q) => priority(p) - priority(q) || p.lo - q.lo);
-  for (const d of sorted) {
-    const cx = x((d.lo + d.hi) / 2);
-    if (cx < 0 || cx > W) continue;
+  const middle = (d: Dot) => x((d.lo + d.hi) / 2);
+  const onScreen = (d: Dot) => { const cx = middle(d); return cx >= 0 && cx <= W; };
+  // Cards on screen first, exactly as with no pad; then those past the edges, in the rows already used.
+  const place = (d: Dot, left: number, right: number, nRows: number) => {
+    const cx = middle(d);
     const offsets = [cw / 2, 16, cw - 16, 8, cw - 8];
-    place: for (let r = 0; r < maxRows; r++) {
-      if (rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))) break;
+    for (let r = 0; r < nRows; r++) {
+      if (rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))) return;
       for (const off of offsets) {
-        const a = clamp(cx - off, 4, W - cw - 4), bnd = a + cw;
+        const a = clamp(cx - off, left + 4, right - cw - 4), bnd = a + cw;
         if (cx < a + 3 || cx > bnd - 3) continue;
         const clash = rows[r].some((c) => a < c.b + 8 && bnd > c.a - 8) || rows.slice(r + 1).some((row) => row.some((c) => c.cx > a - 3 && c.cx < bnd + 3));
         if (clash) continue;
         rows[r].push({ a, b: bnd, cx });
         callouts.push({ d, cx, r, a });
-        break place;
+        return;
       }
     }
-  }
+  };
+  for (const d of sorted) if (onScreen(d)) place(d, 0, W, maxRows);
   const usedRows = callouts.reduce((m, c) => Math.max(m, c.r + 1), 0);
+  if (pad) for (const d of sorted) { const cx = middle(d); if (!onScreen(d) && cx > -pad && cx < W + pad) place(d, -pad, W + pad, usedRows); }
 
   // Vertical layout: branches above the trunk, cards below it.
   const nTracks = layout.tracks;
@@ -278,7 +295,7 @@ export function buildScene(o: SceneInput): Scene {
   for (const b of branches) perTrack.set(b.track, [...(perTrack.get(b.track) ?? []), b]);
   for (const list of perTrack.values()) {
     list.sort((p, q) => p.lo - q.lo);
-    list.forEach((b, i) => room.set(b, i + 1 < list.length ? x(list[i + 1].lo) - 10 : b.ongoing ? xNow - 24 : W - 4));
+    list.forEach((b, i) => room.set(b, i + 1 < list.length ? x(list[i + 1].lo) - 10 : b.ongoing ? xNow - 24 : x(b.lo) < W - 60 ? W - 4 : W + pad - 4));
   }
   const curves = branches.map((b) => {
     const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
@@ -296,11 +313,12 @@ export function buildScene(o: SceneInput): Scene {
     seenLine.add(b.line);
     tagged.add(b);
   }
+  if (pad) for (const b of branches) if (b.line.name && !seenLine.has(b.line)) { seenLine.add(b.line); tagged.add(b); }
 
   const out: SceneBranch[] = [];
   for (const b of [...branches].sort((p, q) => q.track - p.track)) {
     const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
-    if (!((b.ongoing ? xNow : xe) >= -40 && xs <= W + 40)) continue;
+    if (!((b.ongoing ? xNow : xe) >= -40 - pad && xs <= W + 40 + pad)) continue;
     const y = trackY(b.track);
     const { width, forkW, mergeW, bodyEnd } = shape(b, xs, xe);
     const bodyStart = xs + forkW;
@@ -321,7 +339,7 @@ export function buildScene(o: SceneInput): Scene {
       const crossed = curves.filter((c) => c.b.track > b.track).flatMap((c) => c.iv);
       const small = gap < 16;
       const size = small ? 10 : 12, weight = b.e.importance >= 8 ? 600 : 450;
-      const lx0 = Math.max(bodyStart + (b.chainIn ? 7 : 4), 6);
+      const lx0 = Math.max(bodyStart + (b.chainIn ? 7 : 4), bodyEnd < 20 ? 6 - pad : 6);
       let rx = Math.min(room.get(b)!, b.ongoing ? xNow - 24 : Infinity);
       const tag = b.line.name && tagged.has(b) ? `${b.line.name} · ` : "";
       const full = plain(b.e.title);
@@ -366,7 +384,7 @@ export function buildScene(o: SceneInput): Scene {
   for (const d of [...dots].sort((p, q) => Number(labeled.has(p)) - Number(labeled.has(q)))) {
     const y = d.branch ? trackY(d.branch.track) : trunkY;
     const cx = x((d.lo + d.hi) / 2);
-    if (cx < -20 || cx > W + 20) continue;
+    if (cx < -20 - pad || cx > W + 20 + pad) continue;
     const prominent = labeled.has(d);
     const r = !prominent ? 3.5 : d.e.importance >= 8 ? 6.5 : d.e.importance >= 5 ? 5.5 : 4.5;
     const xa = x(d.lo), xb = x(d.hi);
@@ -379,10 +397,11 @@ export function buildScene(o: SceneInput): Scene {
   const xb = x(birth);
   return {
     trunkY: r1(trunkY),
-    trunk: { x0: r1(Math.max(xb, -10)), x1: r1(Math.min(xNow, W + 10)), root: r1(xb) },
-    nowX: xNow > -50 && xNow < W + 50 ? r1(xNow) : null,
+    trunk: { x0: r1(Math.max(xb, -10 - pad)), x1: r1(Math.min(xNow, W + 10 + pad)), root: r1(xb) },
+    nowX: xNow > -50 - pad && xNow < W + 50 + pad ? r1(xNow) : null,
+    fadeTo: r1(xNow),
     fadeFrom: r1(xNow - clamp((xNow - xb) * 0.08, 36, 140)),
-    ticks: axisTicks(w0, w1, W, x),
+    ticks: axisTicks(w0 - (span * pad) / W, w1 + (span * pad) / W, W + 2 * pad, x),
     branches: out,
     dots: sceneDots,
     cards: sceneCards,
