@@ -6,5 +6,5 @@ import { Screen } from "../../ui/Screen";
 
 export default function NewEvent() {
   const { parent, lane, start } = useLocalSearchParams<{ parent?: string; lane?: string; start?: string }>();
-  return <Screen title="New event"><EventEditor event={null} defaults={{ ...(parent ? { parent_id: parent } : {}), ...(lane ? { lane } : {}), ...(start && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(start) ? { start } : {}) }} /></Screen>;
+  return <Screen still title="New event"><EventEditor event={null} defaults={{ ...(parent ? { parent_id: parent } : {}), ...(lane ? { lane } : {}), ...(start && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(start) ? { start } : {}) }} /></Screen>;
 }

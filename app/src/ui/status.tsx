@@ -3,21 +3,24 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { StyleSheet, Text } from "react-native";
 import { useTheme } from "./theme";
 
-type Status = { text: string; error: boolean } | null;
-const Ctx = createContext<{ status: Status; say: (text: string, error?: boolean) => void }>({ status: null, say: () => {} });
+type Status = { text: string; error: boolean; undo?: () => void } | null;
+const Ctx = createContext<{ status: Status; say: (text: string, error?: boolean, undo?: () => void) => void; clear: () => void }>({ status: null, say: () => {}, clear: () => {} });
 
 export function StatusProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>(null);
-  const say = useCallback((text: string, error = false) => setStatus({ text, error }), []);
+  const say = useCallback((text: string, error = false, undo?: () => void) => setStatus({ text, error, undo }), []);
+  const clear = useCallback(() => setStatus(null), []);
   useEffect(() => {
     if (!status || status.error) return;
     const t = setTimeout(() => setStatus(null), 4000);
     return () => clearTimeout(t);
   }, [status]);
-  return <Ctx.Provider value={{ status, say }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ status, say, clear }}>{children}</Ctx.Provider>;
 }
 
 export const useSay = () => useContext(Ctx).say;
+/** What there is to say, for a frame that shows it its own way (the phone app's native/Toast.tsx). */
+export const useStatus = () => useContext(Ctx);
 
 export function StatusLine() {
   const t = useTheme();

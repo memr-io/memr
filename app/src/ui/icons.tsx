@@ -6,11 +6,18 @@ import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import Calendar from "lucide-react-native/icons/calendar";
 import CheckMark from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import History from "lucide-react-native/icons/history";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
 import ListChecks from "lucide-react-native/icons/list-checks";
+import Pencil from "lucide-react-native/icons/pencil";
+import Plus from "lucide-react-native/icons/plus";
 import Rows3 from "lucide-react-native/icons/rows-3";
+import Scan from "lucide-react-native/icons/scan";
+import Search from "lucide-react-native/icons/search";
 import Settings from "lucide-react-native/icons/settings";
+import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import StickyNote from "lucide-react-native/icons/sticky-note";
 import type { Tab } from "../core/routes";
 
@@ -36,3 +43,12 @@ export const CalendarIcon = ({ size = 18, color }: Props) => <Calendar size={siz
 
 /** A link out of the app (a deployment's own pages, Extensions.links). */
 export const OutIcon = ({ size = 18, color }: Props) => <ArrowUpRight size={size} color={color} strokeWidth={2} {...hidden} />;
+
+/** The phone app's header buttons, and the graph's "Fit". */
+const ACTION_ICONS = { add: Plus, search: Search, options: SlidersHorizontal, edit: Pencil, more: Ellipsis, fit: Scan };
+export function ActionIcon({ name, size = 22, color }: Props & { name: keyof typeof ACTION_ICONS }) {
+  const Icon = ACTION_ICONS[name];
+  return <Icon size={size} color={color} strokeWidth={2} {...hidden} />;
+}
+
+export const Chevron = ({ left, size = 20, color }: Props & { left?: boolean }) => left ? <ChevronLeft size={size} color={color} {...hidden} /> : <ChevronRight size={size} color={color} {...hidden} />;

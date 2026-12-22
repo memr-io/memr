@@ -4,8 +4,11 @@ import { StyleSheet, Text, View } from "react-native";
 import { inOrder } from "../core/event-order";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
-import { describeDates, plain, type Backlink, type EventSummary } from "../core/shared";
-import { Btn, Group, Meta, ROW } from "./bits";
+import { cap, describeDates, plain, type Backlink, type EventSummary } from "../core/shared";
+import { useRouter } from "expo-router";
+import { Btn, Group, Meta, PressRow, ROW } from "./bits";
+import { EventRow } from "./EventRow";
+import { usePhone } from "./phone";
 import { useNewestFirst } from "./event-order";
 import { radius, size, useTheme } from "./theme";
 
@@ -32,6 +35,7 @@ export function EventList({ title, list, events }: { title: string; list: "on-ti
 
 function EventRows({ label, events }: { label: string; events: EventSummary[] }) {
   const t = useTheme();
+  if (usePhone()) return <View role="list" aria-label={label}>{events.map((e) => <EventRow key={e.id} e={e} />)}</View>;
   return (
     <View role="list" aria-label={label}>
       {events.map((e) => (
@@ -47,7 +51,22 @@ function EventRows({ label, events }: { label: string; events: EventSummary[] })
 
 export function Backlinks({ items }: { items: Backlink[] }) {
   const t = useTheme();
+  const router = useRouter();
+  const phone = usePhone();
   if (!items?.length) return null;
+  if (phone) {
+    return (
+      <View role="list">
+        <Group title="Mentioned in" />
+        {items.map((b) => (
+          <PressRow key={b.id} onPress={() => router.push(entryPath(b.kind, b.id) as never)} style={{ gap: 1 }}>
+            <Text style={{ color: t.ink, fontSize: size.body }}>{plain(b.title)}</Text>
+            <Text style={{ color: t.muted, fontSize: size.small }}>{b.kind === "todo" ? "To-do" : cap(b.kind)}</Text>
+          </PressRow>
+        ))}
+      </View>
+    );
+  }
   return (
     <View>
       <Group title="Mentioned in" />
@@ -63,11 +82,12 @@ export function Backlinks({ items }: { items: Backlink[] }) {
 
 export function Trail({ items, label }: { items: { id: string; name: string; kind: string }[]; label: string }) {
   const t = useTheme();
+  const phone = usePhone();
   if (!items.length) return null;
   return (
     <View role="navigation" aria-label={label} style={{ flexDirection: "row", flexWrap: "wrap" }}>
       {items.map((a, i) => (
-        <Text key={a.id} style={{ color: t.muted, fontSize: 13 }}>{i ? " › " : ""}<Link href={entryPath(a.kind, a.id) as never} style={{ color: t.accent }}>{plain(a.name)}</Link></Text>
+        <Text key={a.id} style={{ color: t.muted, fontSize: 13, paddingVertical: 4 * Number(phone) }}>{i ? " › " : ""}<Link href={entryPath(a.kind, a.id) as never} style={{ color: t.accent }}>{plain(a.name)}</Link></Text>
       ))}
     </View>
   );

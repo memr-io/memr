@@ -11,7 +11,7 @@ import { Busy } from "../../../ui/Busy";
 export default function EditEvent() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useQuery({ queryKey: ["event", id], queryFn: () => api.event(id) });
-  if (q.error) return <Screen title="Couldn't load the event"><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></Screen>;
-  if (!q.data) return <Screen title="…"><Busy /></Screen>;
-  return <Screen title={`Edit: ${plain(q.data.title)}`}><EventEditor key={q.data.id} event={q.data} /></Screen>;
+  if (q.error) return <Screen still title="Couldn't load the event"><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></Screen>;
+  if (!q.data) return <Screen still title="…"><Busy /></Screen>;
+  return <Screen still title={`Edit: ${plain(q.data.title)}`}><EventEditor key={q.data.id} event={q.data} /></Screen>;
 }

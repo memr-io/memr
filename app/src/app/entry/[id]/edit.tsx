@@ -11,7 +11,7 @@ import { Busy } from "../../../ui/Busy";
 export default function EditEntry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useQuery({ queryKey: ["entity", id, "edit"], queryFn: () => api.entity(id) });
-  if (q.error) return <Screen title="Couldn't load it"><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></Screen>;
-  if (!q.data) return <Screen title="…"><Busy /></Screen>;
-  return <Screen title={`Edit ${q.data.kind}: ${plain(q.data.name)}`}><EntityEditor key={q.data.id} en={q.data} /></Screen>;
+  if (q.error) return <Screen still title="Couldn't load it"><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></Screen>;
+  if (!q.data) return <Screen still title="…"><Busy /></Screen>;
+  return <Screen still title={`Edit ${q.data.kind}: ${plain(q.data.name)}`}><EntityEditor key={q.data.id} en={q.data} /></Screen>;
 }

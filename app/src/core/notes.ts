@@ -21,12 +21,13 @@ export function useNotes(spec: ListSpec) {
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.problems.join("; ") : e instanceof Error ? e.message : String(e));
 
-/** The writes a list row can make. Each re-reads the lists when it lands; `onDone` gets a line for the status bar. */
-export function useTodoActions(onDone: (text: string, isError?: boolean) => void) {
+/** The writes a list row can make. Each re-reads the lists when it lands; `onDone` gets a line for the status bar, and how to take it back
+ *  where that is one step (the phone app offers it). */
+export function useTodoActions(onDone: (text: string, isError?: boolean, undo?: () => void) => void) {
   const qc = useQueryClient();
   const run = useMutation({
-    mutationFn: async (f: () => Promise<string>) => f(),
-    onSuccess: (text) => onDone(text),
+    mutationFn: async (f: () => Promise<string | { text: string; undo: () => void }>) => f(),
+    onSuccess: (r) => (typeof r === "string" ? onDone(r) : onDone(r.text, false, r.undo)),
     onError: (e) => onDone(errorText(e), true),
     onSettled: () => qc.invalidateQueries(),
   });
@@ -34,7 +35,12 @@ export function useTodoActions(onDone: (text: string, isError?: boolean) => void
   return {
     pending: run.isPending,
     setDone: (r: Pick<NoteRow, "id"> & { meta?: Record<string, unknown> }, done: boolean) =>
-      run.mutate(async () => { await api.editEntity(r.id, { meta: withStatus(await metaOf(r), done ? "done" : "open") }); return done ? "Done" : "Reopened"; }),
+      run.mutate(async () => {
+        const was = await metaOf(r);
+        await api.editEntity(r.id, { meta: withStatus(was, done ? "done" : "open") });
+        // a slip of the thumb is easy: what it was before goes back as it was
+        return done ? { text: "Done", undo: () => run.mutate(async () => { await api.editEntity(r.id, { meta: { status: "open", ...was } }); return "Reopened"; }) } : "Reopened";
+      }),
     release: (r: NoteRow) =>
       run.mutate(async () => { await api.editEntity(r.id, { meta: withStatus(r.meta, "open") }); return "Released"; }),
     decide: (r: NoteRow, act: "done" | "archive") =>
