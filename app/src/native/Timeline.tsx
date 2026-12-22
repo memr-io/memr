@@ -27,6 +27,8 @@ export default function Timeline() {
   const asked = VIEWS.find(([v]) => v === view)?.[0];
   const [at, setAt] = useState<At>(asked ?? "list");
   useEffect(() => { if (asked) setAt(asked); }, [asked]);
+  // a view picked by hand ends what an address asked for, so that the same address can ask again
+  const pick = (v: At) => { setAt(v); if (asked) setTimeout(() => router.setParams({ view: undefined, m: undefined, d: undefined } as never), 300); };
   // the ones drawn so far; the others follow, out of sight, once the first has settled
   const [drawn, setDrawn] = useState<At[]>([at]);
   useEffect(() => { const id = setTimeout(() => setDrawn(VIEWS.map(([v]) => v)), 1500); return () => clearTimeout(id); }, []);
@@ -34,7 +36,7 @@ export default function Timeline() {
   return (
     <View style={{ flex: 1, backgroundColor: t.page }}>
       <View style={[styles.bar, { paddingTop: insets.top + 6 }]}>
-        <View style={{ flex: 1, maxWidth: 420 }}><Seg label="Timeline view" value={at} options={VIEWS} onChange={setAt} /></View>
+        <View style={{ flex: 1, maxWidth: 420 }}><Seg label="Timeline view" value={at} options={VIEWS} onChange={pick} /></View>
         <View style={styles.buttons}>
           <HeaderButton action={{ label: "Search", icon: "search", onPress() {} }} onPress={() => router.push("/search")} />
           <HeaderButton action={{ label: "What is shown", icon: "options", onPress() {} }} onPress={() => router.push(`/timeline-options?at=${at}` as never)} />
