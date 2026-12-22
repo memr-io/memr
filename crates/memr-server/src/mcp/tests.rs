@@ -654,8 +654,9 @@ async fn the_ported_tools_run_against_the_real_schema() {
         json!({"kind": "org", "name": format!("Acme {tag}")}),
     )
     .await;
-    // a year no other run is likely to use, so a range search finds exactly this run's event
-    let year = format!("{}", 1000 + u32::from_str_radix(&tag, 16).unwrap() % 8000);
+    // a year no other run is likely to use, so a range search finds exactly this run's event; far in the future, because the
+    // app's browser tests use this database next, and the graph starts at the earliest event (one in 1200 left nothing in view)
+    let year = format!("{}", 3000 + u32::from_str_radix(&tag, 16).unwrap() % 6000);
     let (_, ev) = call_tool(&mut cx, "add", json!({"kind": "event", "title": format!("Joined {tag}"), "lane": "career", "confidence": "confirmed", "source": "from-test", "start": year})).await;
     let (e, v) = call_tool(
         &mut cx,
