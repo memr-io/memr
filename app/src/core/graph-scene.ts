@@ -104,6 +104,14 @@ export function clampWindow(a: number, b: number, birth: number, now: number): [
   return [mid - span / 2, mid + span / 2];
 }
 
+/** The window that shows the whole life, from birth to `to` (today, or the last planned event), with a little room at each end.
+ *  A life longer than the widest window (family history, say) keeps its recent end: today stays in view, and the rest is a drag away. */
+export function fitWindow(birth: number, to: number, now: number): [number, number] {
+  const pad = Math.min(to - birth, MAX_SPAN) * 0.04;
+  const end = to + pad * 1.5;
+  return clampWindow(Math.max(birth - pad, end - MAX_SPAN), end, birth, now);
+}
+
 /** The least important event worth loading at a zoom: everything within about three years, importance 5 and up across a life. */
 export function minImportanceForSpan(spanMs: number): number {
   const t = Math.log(Math.max(spanMs / YEAR, 3) / 3) / Math.log(40 / 3);
