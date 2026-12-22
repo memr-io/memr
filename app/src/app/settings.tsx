@@ -13,7 +13,7 @@ import { UsageTab } from "../ui/settings/Usage";
 import { size, useTheme } from "../ui/theme";
 import { hostTabs } from "@memr/host-tabs";
 
-type Tab = { id: string; label: string; Body: React.ComponentType };
+type Tab = { id: string; label: string; Body: React.ComponentType; Page?: React.ComponentType; Sheet?: React.ComponentType };
 
 /** The deployment's tabs that are shown: those with no `when`, and those whose `when` said yes (asked once, then kept). */
 export function useHostTabs(): Tab[] {

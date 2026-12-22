@@ -53,6 +53,7 @@ function Frame() {
           {["entry/[id]/edit", "event/[id]/edit", "event/new"].map((name) => <Stack.Screen key={name} name={name} options={editor} dangerouslySingular={byId} />)}
           <Stack.Screen name="search" options={{ headerShown: false, animation: "fade" }} dangerouslySingular />
           <Stack.Screen name="add" options={{ ...sheet, sheetAllowedDetents: "fitToContents" }} dangerouslySingular />
+          <Stack.Screen name="section-sheet/[id]" options={{ ...sheet, sheetAllowedDetents: "fitToContents" }} dangerouslySingular />
           <Stack.Screen name="namespaces" options={{ ...sheet, sheetAllowedDetents: "fitToContents" }} dangerouslySingular />
           {/* half the screen, not dimmed: the timeline behind changes as its lanes are switched */}
           <Stack.Screen name="timeline-options" options={{ ...sheet, sheetAllowedDetents: [0.5, 0.95], sheetLargestUndimmedDetentIndex: 0 }} dangerouslySingular />

@@ -10,7 +10,7 @@ export function RowMenu({ name, busy, actions }: { name: string; busy: boolean; 
   const list = actions.filter((x): x is MenuAction => !!x);
   return (
     <NativeMenu title={name} options={list.map(({ id, title, danger }) => ({ id, title, danger }))} onPick={(id) => { if (!busy) list.find((x) => x.id === id)?.run(); }}>
-      <View role="button" aria-label={`More for ${name}`} style={{ width: 40, height: touch.target, alignItems: "center", justifyContent: "center" }}><ActionIcon name="more" color={t.ink2} /></View>
+      <View accessible role="button" aria-label={`More for ${name}`} style={{ width: 40, height: touch.target, alignItems: "center", justifyContent: "center" }}><ActionIcon name="more" color={t.ink2} /></View>
     </NativeMenu>
   );
 }

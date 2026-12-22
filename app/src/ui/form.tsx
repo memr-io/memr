@@ -60,7 +60,7 @@ export function Choice<T extends string | number>({ label, value, options, onCha
   return (
     <NativeMenu title={label} options={options.map(([v, text]) => ({ id: String(v), title: text, on: v === value }))}
       onPick={(id) => onChange(options.find(([v]) => String(v) === id)![0])}>
-      <View aria-label={label} role="button" style={[look, styles.menuButton]}>
+      <View accessible aria-label={`${label}: ${options.find(([v]) => v === value)?.[1] ?? ""}`} role="button" style={[look, styles.menuButton]}>
         <Text numberOfLines={1} style={{ color: t.ink, fontSize: size.body, flexShrink: 1 }}>{options.find(([v]) => v === value)?.[1] ?? ""}</Text>
         <Disclosure open color={t.muted} />
       </View>

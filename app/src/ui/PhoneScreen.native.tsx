@@ -54,7 +54,7 @@ export function PhoneHeader({ title, small, actions = [], menu = [] }: { title: 
           {a.map((x, i) => <HeaderButton key={x.label} action={x} onPress={() => now.current.actions[i]?.onPress()} />)}
           {m.length ? (
             <NativeMenu title="" options={m.map((x) => ({ id: x.id, title: x.title, danger: x.danger, on: x.on }))} onPick={(id) => now.current.menu.find((x) => x.id === id)?.run()}>
-              <View role="button" aria-label="More" style={styles.button}><ActionIcon name="more" color={t.accent} /></View>
+              <View accessible role="button" aria-label="More" style={styles.button}><ActionIcon name="more" color={t.accent} /></View>
             </NativeMenu>
           ) : null}
         </View>
