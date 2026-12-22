@@ -532,6 +532,43 @@ impl Pg {
         Ok(n)
     }
 
+    /// [`save_entry`](Self::save_entry) for many rows in one transaction, in order: every row is saved or none is (the
+    /// first refusal rolls all of them back and names the row). Each row goes through the same function and the same
+    /// row-level security as one saved alone. Gives each row's first change number (None where nothing changed).
+    pub async fn save_entries(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        rows: &[(Value, Value)],
+        roles: &[String],
+        reason: Option<&str>,
+    ) -> Result<Vec<Option<i64>>> {
+        let tx = self.tx_as(user).await?;
+        let roles = roles.to_vec();
+        let mut out = Vec::with_capacity(rows.len());
+        for (row, links) in rows {
+            let id = row["id"].as_str().unwrap_or_default();
+            if let Some(why) = nesting_problem(&tx, ns, row).await? {
+                return Err(PgError::Db(format!("{id}: {why}")));
+            }
+            let links: Option<&Value> = (!links.is_null()).then_some(links);
+            let n: Option<i64> = tx
+                .u_one(
+                    "select public.save_entry($1, $2, $3, $4, $5)",
+                    &[&ns, row, &links, &roles, &reason],
+                )
+                .await
+                .map_err(|e| match e {
+                    PgError::Db(why) => PgError::Db(format!("{id}: {why}")),
+                    e => e,
+                })?
+                .get(0);
+            out.push(n);
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
     /// Keyword (and, once vectors exist, meaning) search, as the hosted `search` tool runs it. Rows come back as the
     /// function returns them (id, kind, title, summary, lane, dates, score, match...).
     #[allow(clippy::too_many_arguments)]
