@@ -17,16 +17,19 @@ export const inExpoGo = isRunningInExpoGo();
 type MenuViewProps = {
   title: string; shouldOpenOnLongPress: boolean; children: ReactNode;
   onPressAction: (e: { nativeEvent: { event: string } }) => void;
-  actions: { id: string; title: string; state: "on" | "off" }[];
+  actions: { id: string; title: string; state?: "on" | "off" }[];
 };
 const MenuView: ComponentType<MenuViewProps> | null = inExpoGo ? null : require("@react-native-menu/menu").MenuView;
 
 export function NativeMenu(props: Props) {
   const { title, options, onPick, children } = props;
   if (!MenuView) return <PlainMenu {...props} />;
+  // Android draws a box to tick beside every row that has a state, "off" too, as if several could be picked: only the chosen
+  // row gets one there.
+  const off = Platform.OS === "android" ? {} : { state: "off" as const };
   return (
     <MenuView title={title} shouldOpenOnLongPress={false} onPressAction={({ nativeEvent }) => onPick(nativeEvent.event)}
-      actions={options.map((o) => ({ id: o.id, title: o.title, state: o.on ? "on" : "off" }))}>
+      actions={options.map((o) => ({ id: o.id, title: o.title, ...(o.on ? { state: "on" as const } : off) }))}>
       {children}
     </MenuView>
   );

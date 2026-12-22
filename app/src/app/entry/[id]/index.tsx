@@ -74,7 +74,6 @@ export default function Entry() {
   const screen = (toggle: ReactNode) => (
     <Screen title={plain(en.name)}>
       <Trail items={trail} label="Where this is" />
-      {toggle}
       <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
         <Tag text={en.subkind ? `${en.kind} · ${en.subkind}` : en.kind} />
         {(en as { private?: boolean }).private ? <Tag text="private" /> : null}
@@ -90,6 +89,7 @@ export default function Entry() {
         }} /> : null}
         <Btn text="Edit" onPress={() => router.push(`/entry/${encodeURIComponent(en.id)}/edit` as never)} />
         {isNote ? <Btn text="Delete" tone="danger" onPress={remove} /> : null}
+        {toggle}
       </View>
       {info ? <Text style={{ color: t.ink2 }}>{info}</Text> : null}
       {en.kind === "todo" && en.expired ? <Notice><Text style={{ color: t.ink }}>This event has passed and the task was never finished. Mark it done, or delete it, or move the event if it is still on.</Text></Notice> : null}
