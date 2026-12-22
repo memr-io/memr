@@ -1,9 +1,9 @@
 // The timeline graph, drawn with react-native-svg from core/graph-scene.ts. It is drawn a little past its edges, and a drag or pinch
 // slides that drawing (core/graph-slide.ts); it is drawn again when the finger lifts or the drawing runs out. Drag to pan; pinch (two fingers) or the mouse wheel
 // to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
-import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
-import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from "react-native-svg";
+import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { laneLook } from "../core/lanes";
 import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene, type SceneDot } from "../core/graph-scene";
 import { nearestDot, needsDrawing, slideTo, type Win } from "../core/graph-slide";
@@ -39,7 +39,6 @@ function useMeasure(): Measure {
   }, []);
 }
 
-const FONT = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
 const MINOR = new Set(["home", "band", "travel"]);
 
 export interface GraphProps {
@@ -93,9 +92,17 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   const slide = useMemo(() => {
     if (!mine.current.has(keyOf([w0, w1]))) live.current = [w0, w1];
     const s = slideTo([w0, w1], live.current, box.W);
-    return { shift: new Animated.Value(s.shift), scale: new Animated.Value(s.scale) };
+    const scale = new Animated.Value(s.scale);
+    return { shift: new Animated.Value(s.shift), scale, unscale: Animated.divide(1, scale), last: s.scale };
   }, [w0, w1, box.W]);
   const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow });
+  // On a phone the system moves the views itself from here on, so a drawing being made never holds up the finger. (There is no
+  // call that only says so; an animation of no length does.)
+  useLayoutEffect(() => {
+    if (Platform.OS === "web") return;
+    for (const [v, to] of [[slide.shift, slideTo([w0, w1], live.current, box.W).shift], [slide.scale, slideTo([w0, w1], live.current, box.W).scale]] as const)
+      Animated.timing(v, { toValue: to, duration: 0, useNativeDriver: true }).start();
+  }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
     const key = keyOf([w0, w1]);
@@ -106,7 +113,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     const { w0: a, w1: b, W, slide: v } = shown.current;
     const s = slideTo([a, b], live.current, W);
     v.shift.setValue(s.shift);
-    v.scale.setValue(s.scale);
+    // words and cards each follow the scale: left alone in a plain drag
+    if (v.last !== s.scale) { v.last = s.scale; v.scale.setValue(s.scale); }
     return s;
   };
   const settle = () => {
@@ -252,7 +260,7 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       style={[styles.host, { backgroundColor: t.page }]}>
       {over ? <View style={[styles.band, { height: over.height, backgroundColor: t.surface, borderTopColor: t.grid }]} /> : null}
       <Animated.View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: slide.shift }, { scaleX: slide.scale }] }]}>
-        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
+        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} unscale={slide.unscale} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
         {tip?.mark ? <View style={[styles.picked, { left: centerOf(tip.mark) - 6, top: tip.mark.y - 6, borderColor: t.page, backgroundColor: t.accent }]} /> : null}
       </Animated.View>
       {over?.rows.map((r) => (
@@ -285,6 +293,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
 
 interface DrawingProps {
   scene: Scene; over: OverlayScene | null; W: number; H: number; pad: number; lanes: LaneDef[]; t: Theme;
+  /** One over how far the drawing is stretched: undoes it for what must keep its shape. */
+  unscale: Animated.AnimatedInterpolation<number>;
   /** Where a touch is in the box. */
   place(ev: GestureResponderEvent): { x: number; y: number };
   onOpen(id: string): void;
@@ -293,7 +303,7 @@ interface DrawingProps {
 }
 
 /** The graph itself, reaching `pad` past the box on both sides. Made again only when what it shows changes, never for a move. */
-const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
+const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
   const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
   const hover = (e: Tipped) => (Platform.OS !== "web" ? {} : { onMouseEnter: (ev: { clientX: number; clientY: number }) => onPoint(e, ev), onMouseLeave: onBare });
   // only a line still going on fades out at today
@@ -308,6 +318,14 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
     q.d += d.fuzzy ? `M${d.cx - r} ${d.y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0` : `M${d.cx} ${d.y}h0.01`;
     return m.set(key, q);
   }, new Map<string, { d: string; color: string; fuzzy: boolean }>())];
+  /** Placed at `left`, `width` wide, and kept from stretching: only its `anchor` moves with the drawing. */
+  const pin: Pin = (anchor, left, width) => {
+    const d = anchor - left - width / 2;
+    return { left, width, transform: [{ translateX: d }, { scaleX: unscale }, { translateX: -d }] };
+  };
+  const dot = (key: string, x: number, y: number, r: number, fill: string, ring = fill, ringW = 0, dashed = false) => (
+    <Animated.View key={key} style={[pin(x, x - r, 2 * r), { position: "absolute", pointerEvents: "none", top: y - r, height: 2 * r, borderRadius: r, backgroundColor: fill, borderColor: ring, borderWidth: ringW, borderStyle: dashed ? "dashed" : "solid" }]} />
+  );
   const Ground = Platform.OS === "web" ? View : Pressable;
   const ground = Platform.OS === "web" ? {} : {
     accessible: false,
@@ -334,18 +352,15 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
             {scene.ticks.map((k) => (
               <G key={`${k.x}-${k.label}`}>
                 {k.major ? <SvgLine x1={k.x} x2={k.x} y1={AXIS_H - 6} y2={H} stroke={t.grid} strokeWidth={1} /> : null}
-                <SvgText fontFamily={FONT} x={k.x + 4} y={AXIS_H - 12} fill={k.major ? t.ink2 : t.muted} fontSize={11} fontWeight={k.major ? "600" : "400"}>{k.label}</SvgText>
               </G>
             ))}
           </G>
           {scene.nowX !== null ? (
             <G>
               <SvgLine x1={scene.nowX} x2={scene.nowX} y1={AXIS_H} y2={H} stroke={t.accent} strokeWidth={1} strokeDasharray="3 3" />
-              <SvgText fontFamily={FONT} x={scene.nowX - 4} y={(over ? over.top : H) - 5} fill={t.accent} fontSize={11} textAnchor="end">today</SvgText>
             </G>
           ) : null}
           <Path d={`M${scene.trunk.x0} ${scene.trunkY}H${scene.trunk.x1}`} stroke="url(#fade-trunk)" strokeWidth={3} strokeLinecap="round" fill="none" />
-          <Circle cx={scene.trunk.root} cy={scene.trunkY} r={4.5} fill={t.trunk} />
           {scene.branches.map((b) => {
             const c = color(b.e.lane, b.variant);
             const minor = MINOR.has(b.e.lane);
@@ -358,17 +373,6 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
                 <Path d={b.body} stroke={b.ongoing ? `url(#fade-${b.e.lane}-${b.variant})` : c} strokeWidth={w} opacity={op} fill="none" strokeLinecap="round" strokeDasharray={dash} />
                 {b.gaps ? <Path d={b.gaps} stroke={c} strokeWidth={w} opacity={op * 0.8} fill="none" strokeDasharray="1 4" strokeLinecap="round" /> : null}
                 <Path d={b.hit} stroke="transparent" strokeWidth={14} fill="none" />
-                {b.joint ? <Circle cx={b.joint.x} cy={b.joint.y} r={3} fill={t.page} stroke={c} strokeWidth={1.5} /> : null}
-                {b.label ? (
-                  <G>
-                    {/* A halo in the page color first, so a label stays readable where it crosses a line. */}
-                    <SvgText fontFamily={FONT} x={b.label.x} y={b.label.y} fontSize={b.label.small ? 10 : 12} fontWeight={String(b.label.weight) as never} fill={t.page}
-                      stroke={t.page} strokeWidth={3} strokeLinejoin="round">{b.label.tag}{b.label.text}</SvgText>
-                    <SvgText fontFamily={FONT} x={b.label.x} y={b.label.y} fontSize={b.label.small ? 10 : 12} fontWeight={String(b.label.weight) as never} fill={t.ink2}>
-                      {b.label.tag ? <TSpan fill={c} fontWeight="700">{b.label.tag}</TSpan> : null}{b.label.text}
-                    </SvgText>
-                  </G>
-                ) : null}
               </G>
             );
           })}
@@ -380,8 +384,8 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
               <G key={`d-${d.e.id}`} onPress={() => onOpen(d.e.id)} aria-label={label(d.e)} {...(hover(d.e) as object)}>
                 {d.band ? <Rect x={d.band.x} y={d.y - 5} width={d.band.w} height={10} rx={5} fill={c} opacity={0.18} /> : null}
                 <Circle cx={d.cx} cy={d.y} r={d.r + 6} fill="transparent" />
-                <Circle cx={d.cx} cy={d.y} r={d.fuzzy ? d.r - 1 : d.r} fill={d.fuzzy ? t.page : c} stroke={c} strokeWidth={d.fuzzy ? 2 : 0}
-                  opacity={d.prominent ? 1 : 0.55} strokeDasharray={d.planned ? "2 2" : undefined} />
+                {d.prominent ? null : <Circle cx={d.cx} cy={d.y} r={d.fuzzy ? d.r - 1 : d.r} fill={d.fuzzy ? t.page : c} stroke={c} strokeWidth={d.fuzzy ? 2 : 0}
+                  opacity={0.55} strokeDasharray={d.planned ? "2 2" : undefined} />}
               </G>
             );
           })}
@@ -400,8 +404,7 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
                     {ticks ? <Path d={ticks} stroke={c} strokeWidth={1.5} opacity={0.4} fill="none" /> : null}
                     {marks.filter((m) => m.name).map((m) => (
                       <G key={m.e.id} aria-label={`${plain(m.e.title)}, ${dates(m.e)}${m.e.label ? ` (${m.e.label})` : ""}`}>
-                        {m.dot ? <Circle cx={centerOf(m)} cy={m.y} r={4} fill={m.e.color ?? c} /> : null}
-                        <SvgText fontFamily={FONT} x={m.name!.x} y={m.y - 10} fontSize={11} fontWeight="500" fill={t.ink}>{m.name!.text}</SvgText>
+                        <Circle cx={centerOf(m)} cy={m.y} r={8} fill="transparent" />
                       </G>
                     ))}
                   </G>
@@ -411,21 +414,61 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, lanes, t, place,
           ) : null}
         </Svg>
         </Ground>
+      {/* Words, round marks and cards lie over the lines and are not stretched with them: a pinch moves them apart, no more. */}
+      {scene.ticks.map((k) => <Words key={`t-${k.x}-${k.label}`} pin={pin} x={k.x + 4} y={AXIS_H - 12} size={11} color={k.major ? t.ink2 : t.muted} weight={k.major ? "600" : "400"}>{k.label}</Words>)}
+      {scene.nowX !== null ? <Words pin={pin} x={scene.nowX - 4} y={(over ? over.top : H) - 5} size={11} color={t.accent} end>today</Words> : null}
+      {dot("root", scene.trunk.root, scene.trunkY, 4.5, t.trunk)}
+      {scene.branches.map((b) => (b.joint ? dot(`j-${b.e.id}`, b.joint.x, b.joint.y, 3.75, t.page, color(b.e.lane, b.variant), 1.5) : null))}
+      {scene.dots.filter((d) => d.prominent).map((d) => dot(`p-${d.e.id}`, d.cx, d.y, d.r, d.fuzzy ? t.page : color(d.e.lane), color(d.e.lane), d.fuzzy ? 2 : 0, d.planned))}
+      {scene.branches.map((b) => (b.label ? (
+        <Words key={`n-${b.e.id}`} pin={pin} x={b.label.x} y={b.label.y} size={b.label.small ? 10 : 12} color={t.ink2} weight={b.label.weight >= 600 ? "600" : "400"} halo={t.page}
+          onPress={() => onOpen(b.e.id)} {...(hover(b.e) as object)}>
+          {b.label.tag ? <Text style={{ color: color(b.e.lane, b.variant), fontWeight: "700" }}>{b.label.tag}</Text> : null}{b.label.text}
+        </Words>
+      ) : null))}
+      {over?.marks.map((m) => {
+        if (!m.name) return null;
+        const key = `${m.row}-${m.e.id}`;
+        return (
+          <Fragment key={key}>
+            {m.dot ? dot(key, centerOf(m), m.y, 4, m.e.color ?? over.rows.find((r) => r.id === m.row)?.color ?? t.muted) : null}
+            <Words pin={pin} x={m.name.x} anchor={centerOf(m)} y={m.y - 10} size={11} color={t.ink} weight="500">{m.name.text}</Words>
+          </Fragment>
+        );
+      })}
       {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
       {[...scene.cards].sort((a, b) => a.left - b.left).map((k) => {
         const summary = plain(k.e.summary ?? "");
         return (
-          <Pressable key={`c-${k.e.id}`} role="button" aria-label={label(k.e)} onPress={() => onOpen(k.e.id)} focusable={k.leader.x >= 0 && k.leader.x <= W}
-            style={[styles.card, { left: k.left, top: k.top, width: scene.card.w, height: scene.card.h, borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
+          <Animated.View key={`c-${k.e.id}`} style={[{ position: "absolute", top: k.top, height: scene.card.h }, pin(k.leader.x, k.left, scene.card.w)]}>
+          <Pressable role="button" aria-label={label(k.e)} onPress={() => onOpen(k.e.id)} focusable={k.leader.x >= 0 && k.leader.x <= W}
+            style={[styles.card, { borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
             <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(k.e.title)}</Text>
             <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{k.date}</Text>
             {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
           </Pressable>
+          </Animated.View>
         );
       })}
     </>
   );
 });
+
+type Pin = (anchor: number, left: number, width: number) => object;
+const WORDS_W = 240;
+
+/** A line of text on the graph, its baseline at `y`, starting at `x` (or ending there). It moves with `anchor` (default `x`). */
+function Words({ pin, x, y, anchor = x, size: px, color, weight = "400", halo, end, onPress, children, ...rest }: {
+  pin: Pin; x: number; y: number; anchor?: number; size: number; color: string; weight?: "400" | "500" | "600"; halo?: string; end?: boolean; onPress?: () => void; children: ReactNode;
+}) {
+  const line = px + 4;
+  return (
+    <Animated.View style={[{ position: "absolute", top: y - Math.round(px * 0.93 + (line - px * 1.17) / 2), pointerEvents: onPress ? "box-none" : "none", alignItems: end ? "flex-end" : "flex-start" }, pin(anchor, end ? x - WORDS_W : x, WORDS_W)]}>
+      <Text numberOfLines={1} onPress={onPress} accessible={false} {...rest}
+        style={[{ color, fontSize: px, lineHeight: line, fontWeight: weight, includeFontPadding: false }, halo ? { textShadowColor: halo, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } } : null]}>{children}</Text>
+    </Animated.View>
+  );
+}
 
 const batched = (d: SceneDot) => Platform.OS !== "web" && !d.prominent && !d.planned;
 const px = (v: number) => Math.round(v * 10) / 10;
@@ -439,6 +482,6 @@ const styles = StyleSheet.create({
   picked: { position: "absolute", width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   tip: { position: "absolute", width: 260, borderWidth: 1, borderRadius: radius, padding: 8, gap: 2 },
   host: { flex: 1, minHeight: 360, overflow: "hidden", position: "relative" },
-  card: { position: "absolute", borderWidth: 1, borderTopWidth: 3, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 7, gap: 2, overflow: "hidden" },
+  card: { flex: 1, borderWidth: 1, borderTopWidth: 3, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 7, gap: 2, overflow: "hidden" },
   empty: { position: "absolute", left: 0, right: 0, top: "40%", alignItems: "center", gap: 8 },
 });

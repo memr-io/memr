@@ -22,7 +22,7 @@ export function slideTo(drawn: Win, live: Win, W: number): Slide {
 /** Whether it is time to draw again: an edge of the drawing (which reaches `pad` pixels past the box) is close, or it is
  *  stretched enough to look wrong. */
 export function needsDrawing(s: Slide, W: number, pad: number): boolean {
-  if (s.scale > 1.6 || s.scale < 0.7) return true;
+  if (s.scale > 1.35 || s.scale < 0.75) return true;
   const half = (W / 2 + pad) * s.scale; // from the drawing's middle to its edge
   const spare = half - W / 2 - Math.abs(s.shift);
   return spare < pad * 0.25;
