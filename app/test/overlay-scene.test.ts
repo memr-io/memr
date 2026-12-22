@@ -42,3 +42,8 @@ test("a year-only date covers its year; an ongoing event runs to now", () => {
   assert.equal(by.y.dot, false, "a whole year is wide enough for a bar");
   assert.ok(by.on.x1 > by.on.x0 + 50);
 });
+
+test("a lane named after its group is not named twice", () => {
+  const s = overlayScene({ ...base, lanes: [lane("a", { label: "US current events", group: "US current events" })], events: [ev("x", "a", "2005-01-01")] });
+  assert.equal(s.rows[0].label, "US current events");
+});

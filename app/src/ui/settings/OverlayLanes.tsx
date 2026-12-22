@@ -7,7 +7,7 @@ import { ext, type OverlayLane } from "../../core/shared";
 import { Btn, Tag } from "../bits";
 import { useTheme } from "../theme";
 import { P, Result, msg } from "./bits";
-import { Swatch } from "./Lanes";
+import { Swatch } from "./Swatch";
 
 const byPosition = (a: OverlayLane, b: OverlayLane) => (a.position ?? 0) - (b.position ?? 0) || a.label.localeCompare(b.label);
 

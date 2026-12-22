@@ -24,7 +24,7 @@ export function overlayScene(o: { lanes: OverlayLane[]; events: OverlayEvent[]; 
     .slice(0, MAX_OVERLAY_ROWS);
   if (!shown.length) return { top: o.top, height: 0, rows: [], marks: [] };
   const x = (t: number) => ((t - o.w0) / (o.w1 - o.w0)) * o.W;
-  const rows: OverlayRow[] = shown.map((l, i) => ({ id: l.id, label: l.group ? `${l.label} · ${l.group}` : l.label, color: l.color ?? null, y: o.top + OVERLAY_PAD + i * OVERLAY_ROW + OVERLAY_ROW / 2 }));
+  const rows: OverlayRow[] = shown.map((l, i) => ({ id: l.id, label: l.group && l.group !== l.label ? `${l.label} · ${l.group}` : l.label, color: l.color ?? null, y: o.top + OVERLAY_PAD + i * OVERLAY_ROW + OVERLAY_ROW / 2 }));
   const rowOf = new Map(rows.map((r) => [r.id, r]));
   const marks: OverlayMark[] = [];
   for (const e of o.events) {

@@ -9,6 +9,7 @@ import { useLiveUpdates } from "../core/live";
 import { installable } from "../core/pwa";
 import { focusRing } from "../ui/focus";
 import { Shell } from "../ui/Shell";
+import { useTheme } from "../ui/theme";
 
 installable();
 focusRing();
@@ -30,9 +31,10 @@ export default function RootLayout() {
 }
 
 function App() {
+  const t = useTheme();
   const [ready, setReady] = useState(false);
   useEffect(() => { void startHost().then(() => setReady(true)); }, []);
-  if (!ready) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><ActivityIndicator /></View>;
+  if (!ready) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.page }}><ActivityIndicator color={t.accent} /></View>;
   return (
     <QueryClientProvider client={queryClient}>
       <Live />

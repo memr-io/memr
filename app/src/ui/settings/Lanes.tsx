@@ -1,27 +1,18 @@
 // Lanes: add a custom lane, rename, recolor, reorder, hide or show, and delete a custom one. Built-in lanes can be renamed,
 // recolored, reordered and hidden, never deleted (unless the host allows it). The service enforces the rules; its message is shown.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createElement, useEffect, useState } from "react";
-import { Platform, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Text, View } from "react-native";
 import { laneLook } from "../../core/lanes";
 import { DEFAULT_LANES, api, caps, ext, type LaneDef } from "../../core/shared";
 import { Btn, Tag } from "../bits";
 import { confirm } from "../confirm";
 import { Input } from "../form";
-import { radius, useTheme } from "../theme";
+import { useWide } from "../layout";
+import { useTheme } from "../theme";
 import { P, Result, msg } from "./bits";
 import { OverlayLanes } from "./OverlayLanes";
-
-/** A color well: the browser's color picker on the web, a swatch elsewhere. */
-export function Swatch({ color, label, onPick }: { color: string; label: string; onPick: (c: string) => void }) {
-  const t = useTheme();
-  if (Platform.OS !== "web") return <View aria-label={label} style={{ width: 24, height: 24, borderRadius: radius, backgroundColor: color }} />;
-  return createElement("input", {
-    type: "color", value: color, "aria-label": label,
-    onChange: (e: { target: { value: string } }) => onPick(e.target.value),
-    style: { width: 32, height: 28, padding: 0, border: `1px solid ${t.grid}`, borderRadius: radius, background: "transparent" },
-  });
-}
+import { Swatch } from "./Swatch";
 
 function LaneName({ lane, onRename }: { lane: LaneDef; onRename: (label: string) => void }) {
   const [v, setV] = useState(lane.label);
@@ -36,6 +27,7 @@ function LaneName({ lane, onRename }: { lane: LaneDef; onRename: (label: string)
 
 export function LanesTab() {
   const t = useTheme();
+  const wide = useWide();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["lanes"], queryFn: () => api.lanes() });
   const scope = useQuery({ queryKey: ["lane-scope"], queryFn: async () => (await ext().laneScope?.().catch(() => null)) ?? null });
@@ -77,8 +69,9 @@ export function LanesTab() {
               <Swatch color={look.color} label={`Color of ${l.label}`} onPick={(c) => void change(() => api.updateLane(l.key, { color: c }))} />
               <LaneName lane={l} onRename={(label) => void change(() => api.updateLane(l.key, { label }))} />
               <Tag text={l.builtin ? "built-in" : "custom"} />
-              {/* the buttons wrap together, so a phone gets the name on one line and the buttons on the next */}
-              <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              {/* the buttons wrap together, so a phone gets the name on one line and the buttons on the next (a custom lane
+                  has more of them: they need the whole line, or the last one drops to a third) */}
+              <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap", width: l.builtin || wide ? undefined : "100%" }}>
               <Btn text="↑" label={`Move ${l.label} up`} onPress={() => move(i, i - 1)} disabled={i === 0 || busy} />
               <Btn text="↓" label={`Move ${l.label} down`} onPress={() => move(i, i + 1)} disabled={i === lanes.length - 1 || busy} />
               <Btn text={l.hidden ? "Show" : "Hide"} onPress={() => void change(() => api.updateLane(l.key, { hidden: !l.hidden }))} />

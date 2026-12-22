@@ -3,6 +3,7 @@ import { useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import { cap } from "../core/shared";
 import { Btn, Seg } from "./bits";
+import { useWide } from "./layout";
 import { radius, size, useTheme } from "./theme";
 
 export function AddForm({ placeholder, kinds, withWho, defaultWho = "", onAdd }: {
@@ -10,6 +11,7 @@ export function AddForm({ placeholder, kinds, withWho, defaultWho = "", onAdd }:
   onAdd: (e: { kind: string; name: string; assignee: string }) => void;
 }) {
   const t = useTheme();
+  const wide = useWide();
   const [name, setName] = useState("");
   const [who, setWho] = useState(defaultWho);
   const [kind, setKind] = useState(kinds[0] ?? "todo");
@@ -23,8 +25,8 @@ export function AddForm({ placeholder, kinds, withWho, defaultWho = "", onAdd }:
   // than who squeezing in beside the name and Add left alone on a third line.
   return (
     <View role="form" aria-label="Add" style={styles.row}>
-      <TextInput value={name} onChangeText={setName} onSubmitEditing={submit} placeholder={placeholder} placeholderTextColor={t.muted} aria-label="Name" style={[input, { flexGrow: 1, flexBasis: 240, minWidth: 180 }]} />
-      {withWho ? <TextInput value={who} onChangeText={setWho} onSubmitEditing={submit} placeholder="Unassigned" placeholderTextColor={t.muted} aria-label="Who does it" style={[input, { flexGrow: 1, flexBasis: 100, maxWidth: 200 }]} /> : null}
+      <TextInput value={name} onChangeText={setName} onSubmitEditing={submit} placeholder={placeholder} placeholderTextColor={t.muted} aria-label="Name" style={[input, { flexGrow: 1, flexBasis: withWho && !wide ? "100%" : 240, minWidth: 180 }]} />
+      {withWho ? <TextInput value={who} onChangeText={setWho} onSubmitEditing={submit} placeholder="Unassigned" placeholderTextColor={t.muted} aria-label="Who does it" style={[input, { flexGrow: 1, flexBasis: 100, maxWidth: wide ? 200 : undefined }]} /> : null}
       {kinds.length > 1 ? <Seg label="Add as" value={kind} options={kinds.map((k) => [k, k === "todo" ? "To-do" : cap(k)] as [string, string])} onChange={setKind} /> : null}
       <Btn text="Add" tone="primary" onPress={submit} />
     </View>
