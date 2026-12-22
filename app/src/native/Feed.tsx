@@ -5,15 +5,15 @@ import { useMemo, useRef, type ComponentRef } from "react";
 import { SectionList, StyleSheet, Text, View } from "react-native";
 import { byYear } from "../core/feed";
 import type { EventSummary } from "../core/shared";
-import { Meta } from "../ui/bits";
 import { Busy } from "../ui/Busy";
 import { EventRow } from "../ui/EventRow";
+import { NotLoaded } from "../ui/NotLoaded";
 import { touch } from "../ui/phone";
 import { useRefresh } from "../ui/PhoneScreen.native";
 import { useTheme } from "../ui/theme";
 import type { FeedProps } from "../ui/PhoneFeed";
 
-export function PhoneFeed({ past, upcoming, counts, oldestFirst, loading, error }: FeedProps) {
+export function PhoneFeed({ past, upcoming, counts, oldestFirst, loading, error, onRetry }: FeedProps) {
   const t = useTheme();
   const list = useRef<ComponentRef<typeof SectionList>>(null);
   useScrollToTop(list as never);
@@ -29,8 +29,8 @@ export function PhoneFeed({ past, upcoming, counts, oldestFirst, loading, error 
           <View style={[styles.head, { backgroundColor: t.page }]}><Text role="heading" style={{ color: t.ink, fontSize: 20, fontWeight: "700" }}>{section.title}</Text></View>
         )}
         renderItem={({ item, section }) => <EventRow e={item} tasks={counts[item.id] ?? 0} inYear={section.year} />}
-        ListHeaderComponent={error ? <View style={{ paddingVertical: 12 }}><Meta>{error}</Meta></View> : undefined}
-        ListEmptyComponent={loading ? <Busy /> : error ? <></> : <Text style={{ color: t.muted, fontSize: 16, textAlign: "center", paddingTop: 48 }}>No events at this level of detail.</Text>} />
+        ListHeaderComponent={error ? <NotLoaded error={error} onRetry={onRetry} over={sections.length > 0} /> : undefined}
+        ListEmptyComponent={loading ? <Busy /> : error ? <></> : <Text style={{ color: t.muted, fontSize: 16, textAlign: "center", paddingTop: 48 }}>No events to show.</Text>} />
   );
 }
 

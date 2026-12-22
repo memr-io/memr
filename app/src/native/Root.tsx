@@ -1,9 +1,10 @@
 // The phone app's frame (memr.io's phone/ has these as its layouts; a browser's is ui/Shell.tsx). The tabs are the first screen of one
 // native stack, and everything opened from them goes on top: an entry pushes over the tabs with the system's transition and its back
 // gesture, an editor rises as a page of its own, and small tasks (adding, the lanes shown, the namespaces) come up as sheets.
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from "expo-router";
 import { useMemo } from "react";
 import { Platform } from "react-native";
+import { useReadAgain } from "../core/again";
 import { AppRoot } from "../ui/AppRoot";
 import { PhoneApp } from "../ui/phone";
 import { HeaderButton } from "../ui/PhoneScreen.native";
@@ -28,6 +29,7 @@ function Cancel() {
 
 function Frame() {
   const t = useTheme();
+  useReadAgain(usePathname());
   const theme = useMemo(() => {
     const base = t.dark ? DarkTheme : DefaultTheme;
     return { ...base, colors: { ...base.colors, primary: t.accent, background: t.page, card: t.page, text: t.ink, border: t.grid } };

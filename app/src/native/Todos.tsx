@@ -4,9 +4,10 @@
 import { useLocalSearchParams, useRouter, useScrollToTop } from "expo-router";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from "react";
 import { ScrollView, SectionList, Text, View } from "react-native";
-import { errorText, useNotes, useNotesAhead, useTodoActions } from "../core/notes";
+import { useNotes, useNotesAhead, useTodoActions } from "../core/notes";
 import type { NoteRow, NotesView, TodoView } from "../core/shared";
-import { Btn, Chip, Group, Meta, Seg } from "../ui/bits";
+import { Chip, Group, Meta, Seg } from "../ui/bits";
+import { NotLoaded } from "../ui/NotLoaded";
 import { Busy } from "../ui/Busy";
 import { haptic } from "../ui/haptics";
 import { KeptViews } from "../ui/KeptViews";
@@ -90,7 +91,7 @@ const List = memo(function List({ view, who, act, lists }: { view: Tab; who: str
       <SectionList<NoteRow, Section> key={shownWho} ref={((x: ComponentRef<typeof SectionList> | null) => { lists.current[view] = x; }) as never} sections={sections} keyExtractor={(r) => r.id} renderItem={row} stickySectionHeadersEnabled={false}
         initialNumToRender={11} maxToRenderPerBatch={10} windowSize={7} refreshControl={refresh as never} contentContainerStyle={{ paddingHorizontal: touch.pad, paddingBottom: 24 }}
         renderSectionHeader={({ section: s }) => (s.title ? <View><Group title={s.title} count={s.count} hint={s.hint} />{s.about ? <Meta>{s.about}</Meta> : null}</View> : null)}
-        ListHeaderComponent={q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : undefined}
+        ListHeaderComponent={q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!v} /> : undefined}
         ListEmptyComponent={v ? <Text style={{ color: t.muted, fontSize: 16, textAlign: "center", paddingTop: 56 }}>{v.body.type === "empty" ? v.body.text : "Nothing to do."}</Text> : q.error ? <></> : <Busy />} />
   );
 });

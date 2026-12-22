@@ -2,10 +2,10 @@
 // button, so this only says where to start; on a phone the explorer fills it, under the button. ?type=person (an old chip's
 // address, or /people) opens that folder.
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { View } from "react-native";
-import { errorText, useNotes } from "../../core/notes";
+import { useNotes } from "../../core/notes";
 import { folderKind } from "../../lib/explorer";
-import { Btn, Meta } from "../../ui/bits";
+import { Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
 import { NoteExplorer, notesPath } from "../../ui/Explorer";
 import { useWide } from "../../ui/layout";
 import { NewNote } from "../../ui/NewNote";
@@ -27,7 +27,7 @@ export default function Notes() {
       { label: "New note", icon: "add", onPress: () => router.push(addSheet("notes", undefined, { first: open || undefined }) as never) },
     ]}>
       {wide || phone ? null : <NewNote first={open || undefined} open={notesPath} />}
-      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!v} /> : null}
       {!v && q.isPending ? <Busy /> : null}
       {v && wide ? <Meta>Open a note from the tree, or make a new one.</Meta> : null}
       {v && !wide ? <NoteExplorer openKind={open || undefined} big /> : null}

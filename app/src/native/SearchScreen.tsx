@@ -7,11 +7,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
 import { niceDates } from "../core/nice-dates";
-import { errorText } from "../core/notes";
 import { api, cap, plain, type FindHit } from "../core/shared";
-import { Btn, PressRow } from "../ui/bits";
+import { PressRow } from "../ui/bits";
 import { ActionIcon } from "../ui/icons";
 import { Marked } from "../ui/Marked";
+import { NotLoaded } from "../ui/NotLoaded";
 import { touch } from "../ui/phone";
 import { size, useTheme } from "../ui/theme";
 
@@ -40,7 +40,7 @@ export default function SearchScreen() {
       <FlatList data={hits} keyExtractor={(h) => h.id} renderItem={({ item }) => <Hit h={item} query={query} />} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingHorizontal: touch.pad, paddingBottom: 24 + insets.bottom }}
         ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.grid }} />}
-        ListEmptyComponent={r.error && asked ? <View style={{ gap: 12, alignItems: "center" }}>{say(errorText(r.error))}<Btn text="Retry" onPress={() => void r.refetch()} /></View>
+        ListEmptyComponent={r.error && asked ? <NotLoaded error={r.error} onRetry={() => void r.refetch()} />
           : !asked ? say("Search your events, notes, people and places.") : r.data && !r.isFetching ? say(`Nothing found for “${query}”.`) : <></>} />
     </View>
   );

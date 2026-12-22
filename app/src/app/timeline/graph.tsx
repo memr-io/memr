@@ -13,6 +13,7 @@ import { errorText } from "../../core/notes";
 import { api, ext, plain } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { LifeGraph } from "../../ui/LifeGraph";
 import { usePhone } from "../../ui/phone";
@@ -99,7 +100,7 @@ export default function Graph() {
     return () => { if (graph.now === mine) graph.now = null; };
   });
 
-  const failed = q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null;
+  const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
   const drawing = (
     <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b) => setWin([a, b])} overlays={over}
       onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />

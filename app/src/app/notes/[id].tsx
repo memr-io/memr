@@ -2,10 +2,11 @@
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Text, View } from "react-native";
-import { errorText, useNotes, useTodoActions } from "../../core/notes";
+import { useNotes, useTodoActions } from "../../core/notes";
 import { SHOWN_ROLES, lastLines, localStamps, plain, withoutRoles, type TodoView } from "../../core/shared";
 import { AddForm } from "../../ui/AddForm";
 import { Btn, Group, Meta, Seg, Tag } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
 import { addSheet, usePhone } from "../../ui/phone";
 import { Backlinks } from "../../ui/entry-bits";
 import { Markdown } from "../../ui/Markdown";
@@ -73,7 +74,7 @@ export default function Page() {
       {scope && !phone ? <AddForm placeholder={`Add a to-do or note to ${plain(scope.name)}…`} kinds={["todo", ...(v?.addKinds ?? [])]}
         onAdd={(e) => act.add({ kind: e.kind, name: e.name, parent_id: scope.id, ...(e.kind === "todo" ? { meta: { status: "open" } } : {}) })} /> : null}
       {scope && !emptyPage ? <Seg label="Show" value={todoView} options={VIEWS} onChange={(view) => router.setParams({ view: view === "tree" ? undefined : view })} /> : null}
-      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!v} /> : null}
       {!v && q.isPending ? <Busy /> : null}
       {v && scope ? <NotesBody v={v} act={act} showDone={treeShowDone} onShowDone={(on) => router.setParams({ done: on ? "1" : undefined })} /> : null}
       {scope ? <Backlinks items={scope.backlinks} /> : null}

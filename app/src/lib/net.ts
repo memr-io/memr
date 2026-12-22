@@ -7,6 +7,13 @@ export class TimeoutError extends Error {
   }
 }
 
+/** Whether nothing answered at all, as opposed to an answer that says no (an ApiError; one with status 0 had no answer). */
+export function unreached(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const { status } = e as { status?: number };
+  return status === 0 || (!status && (e.name === "TimeoutError" || /network|failed to fetch|load failed|took too long/i.test(e.message)));
+}
+
 /** Reject if `p` has not settled within `ms`. The underlying work is not cancelled (pass an AbortSignal for that); its result is dropped. */
 export function withTimeout<T>(p: Promise<T>, ms: number, what?: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;

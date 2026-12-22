@@ -3,8 +3,9 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Btn, PressRow } from "../ui/bits";
+import { PressRow } from "../ui/bits";
 import { Busy } from "../ui/Busy";
+import { NotLoaded } from "../ui/NotLoaded";
 import { Chevron, OutIcon } from "../ui/icons";
 import { touch, type Action, type MenuAction } from "../ui/phone";
 import { PhoneHeader, useRefresh } from "../ui/PhoneScreen.native";
@@ -94,20 +95,14 @@ export function ListPage<T>({ title, data, keyOf, row, top, empty, error, onRetr
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" initialNumToRender={14} windowSize={9}
         contentContainerStyle={{ paddingHorizontal: touch.pad, paddingTop: 4, paddingBottom: 24 + (Platform.OS === "android" ? insets.bottom : 0) }}
         ListHeaderComponent={top ? <View style={{ gap: 12, paddingBottom: 6 }}>{top}</View> : undefined}
-        ListEmptyComponent={error ? <Failed text={error} onRetry={onRetry} /> : !data ? <Busy /> : <Text style={{ color: t.muted, fontSize: 16, textAlign: "center", paddingTop: 48 }}>{empty}</Text>} />
+        ListEmptyComponent={error ? <Failed text={error} onRetry={onRetry ?? (() => {})} /> : !data ? <Busy /> : <Text style={{ color: t.muted, fontSize: 16, textAlign: "center", paddingTop: 48 }}>{empty}</Text>} />
     </>
   );
 }
 
 /** What could not be read, and a way to try again. */
-export function Failed({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  const t = useTheme();
-  return (
-    <View role="alert" style={{ gap: 12, alignItems: "center", paddingVertical: 40 }}>
-      <Text style={{ color: t.ink2, fontSize: size.body, textAlign: "center" }}>{text}</Text>
-      {onRetry ? <Btn text="Try again" onPress={onRetry} /> : null}
-    </View>
-  );
+export function Failed({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return <NotLoaded error={new Error(text)} onRetry={onRetry} />;
 }
 
 const styles = StyleSheet.create({

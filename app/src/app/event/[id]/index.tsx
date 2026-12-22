@@ -7,6 +7,7 @@ import { errorText } from "../../../core/notes";
 import { entryPath } from "../../../core/markdown";
 import { ApiError, ago, api, cap, describeDates, plain, whoColor, withStatus, type EventDetail, type TaskRow } from "../../../core/shared";
 import { Btn, Group, Meta, PressRow, Tag, WhoTag } from "../../../ui/bits";
+import { NotLoaded } from "../../../ui/NotLoaded";
 import { addSheet, usePhone } from "../../../ui/phone";
 import { PhoneTodo } from "../../../ui/TodoRow";
 import { dueWords, niceDates } from "../../../core/nice-dates";
@@ -29,8 +30,10 @@ export default function EventPage() {
   const act = useEventActions(id);
   const phone = usePhone();
   const e = q.data;
-  if (q.error) {
-    const gone = q.error instanceof ApiError && q.error.status === 404;
+  const gone = q.error instanceof ApiError && q.error.status === 404;
+  // in the phone app a page that was read before stays when it can't be read again: a connection comes and goes
+  if (q.error && (gone || !phone || !e)) {
+    if (phone && !gone) return <Screen title=""><NotLoaded error={q.error} onRetry={() => void q.refetch()} /></Screen>;
     return <Screen title={gone ? "Not found" : "Couldn't load the event"}><Meta>{gone ? "This event no longer exists." : errorText(q.error)}</Meta>{gone ? null : <Btn text="Retry" onPress={() => void q.refetch()} />}</Screen>;
   }
   if (!e) return <Screen title="…"><Busy /></Screen>;

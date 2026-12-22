@@ -7,6 +7,7 @@ import { entryPath } from "../core/markdown";
 import { errorText } from "../core/notes";
 import { api, caps, plain, type Change } from "../core/shared";
 import { Btn, Group, Meta, PressRow, Tag } from "../ui/bits";
+import { NotLoaded } from "../ui/NotLoaded";
 import { touch, usePhone } from "../ui/phone";
 import { Screen } from "../ui/Screen";
 import { useSay } from "../ui/status";
@@ -27,6 +28,7 @@ export default function Changes() {
     onSettled: () => qc.invalidateQueries(),
   });
   const phone = usePhone();
+  const t = useTheme();
   const router = useRouter();
   if (phone) {
     // under the day they were made on, as the day is what one looks for
@@ -37,9 +39,9 @@ export default function Changes() {
     }
     return (
       <Screen title="Changes" actions={[{ label: "Search", icon: "search", onPress: () => router.push("/search") }]}>
-        {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+        {q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!q.data} /> : null}
         {q.isPending ? <Busy /> : null}
-        {q.data && !q.data.length ? <Meta>Nothing yet.</Meta> : null}
+        {q.data && !q.data.length ? <Text style={{ color: t.muted, fontSize: size.body, textAlign: "center", paddingTop: 48 }}>Nothing yet.</Text> : null}
         {days.map((d) => (
           <View key={d.day} role="list"><Group title={d.day} />{d.items.map((c) => <Row key={c.change} c={c} canUndo={canUndo} onUndo={() => undo.mutate(c.change)} busy={undo.isPending} />)}</View>
         ))}
@@ -50,7 +52,7 @@ export default function Changes() {
   return (
     <Screen title="Recent changes">
       <Meta>{canUndo ? "Every change applies at once, and any change can be undone. If something was edited again since, undo that later change first." : "Every change, newest first."}</Meta>
-      {q.error ? <View style={{ gap: 6 }}><Meta>{errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
+      {q.error ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={!!q.data} /> : null}
       {q.isPending ? <Busy /> : null}
       {q.data && !q.data.length ? <Meta>Nothing yet.</Meta> : null}
       <View role="list" style={{ gap: 8 }}>

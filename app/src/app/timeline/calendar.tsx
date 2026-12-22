@@ -14,6 +14,7 @@ import { errorText } from "../../core/notes";
 import { api, plain, type LaneDef } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
 import { Chevron } from "../../ui/icons";
 import { MonthSwipe } from "../../ui/MonthSwipe";
 import { touch, usePhone } from "../../ui/phone";
@@ -66,7 +67,7 @@ export default function Calendar() {
   useEffect(() => { if (phone) calendarDay.picked = picked; }, [phone, picked]);
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
-  const failed = q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null;
+  const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
   const sometime = placed.sometime.length ? (
     <View><Group title={`Sometime in ${monthName(ym)}`} count={placed.sometime.length} />{placed.sometime.map((e) => <EventRow key={e.id} e={e} />)}</View>
   ) : null;
@@ -88,7 +89,7 @@ export default function Calendar() {
             <Month grid={grid} ym={ym} now={now} picked={picked} placed={placed} lanes={lanes} wide={wide} t={t} onPick={pick} loading={q.isPending} bare />
           </View>
         </MonthSwipe>
-        <DayList day={picked} items={placed.days[picked] ?? []} />
+        {q.data ? <DayList day={picked} items={placed.days[picked] ?? []} /> : null}
         {sometime}
       </Screen>
     );

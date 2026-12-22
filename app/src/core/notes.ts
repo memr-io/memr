@@ -10,7 +10,7 @@ const fullSpec = (s: ListSpec): NotesSpec => ({ ...s, tasksMode: true, hosted: c
 
 /** What a view downloads. The Open and Plan lists are the same to-dos, and a person's are among everyone's, so changing between those
  *  is worked out from what is here already. */
-const loadOf = (s: ListSpec) => ({ place: s.place, pageId: s.pageId, rows: s.place === "pages" && !s.pageId ? "outline" : s.todoView === "plan" ? "open" : s.todoView });
+export const loadOf = (s: ListSpec) => ({ place: s.place, pageId: s.pageId, rows: s.place === "pages" && !s.pageId ? "outline" : s.todoView === "plan" ? "open" : s.todoView });
 const query = (spec: ListSpec) => ({
   queryKey: ["notes", loadOf(spec)],
   queryFn: async () => ({ load: JSON.stringify(loadOf(spec)), data: await loadNotesData(api, fullSpec(spec)) }),

@@ -9,6 +9,7 @@ import { entryPath } from "../../../core/markdown";
 import { ApiError, ago, analyseTodos, api, cap, isPageKind, localStamps, plain, withoutRoles, type EntityDetail, type TodoRef, type TreeNode } from "../../../core/shared";
 import { AddForm } from "../../../ui/AddForm";
 import { Btn, Group, Meta, PressRow, Tag } from "../../../ui/bits";
+import { NotLoaded } from "../../../ui/NotLoaded";
 import { addSheet, usePhone, type MenuAction } from "../../../ui/phone";
 import { dueWords } from "../../../core/nice-dates";
 import { today } from "../../../core/today";
@@ -49,8 +50,10 @@ export default function Entry() {
       return { en, chain: graph ? analyseTodos(graph) : null, tree };
     },
   });
-  if (q.error) {
-    const gone = q.error instanceof ApiError && q.error.status === 404;
+  const gone = q.error instanceof ApiError && q.error.status === 404;
+  // in the phone app a page that was read before stays when it can't be read again: a connection comes and goes
+  if (q.error && (gone || !phone || !q.data)) {
+    if (phone && !gone) return <Screen title=""><NotLoaded error={q.error} onRetry={() => void q.refetch()} /></Screen>;
     return <Screen title={gone ? "Not found" : "Couldn't load it"}><Meta>{gone ? "This entry no longer exists." : errorText(q.error)}</Meta>{gone ? null : <Btn text="Retry" onPress={() => void q.refetch()} />}</Screen>;
   }
   if (!q.data) return <Screen title="…"><Busy /></Screen>;
