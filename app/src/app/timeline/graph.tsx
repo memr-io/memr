@@ -1,5 +1,5 @@
 // The timeline as a graph: the life as one line from birth to today, spans forking off it. It loads the events of the window
-// on screen (plus half a window either side) at the detail that zoom calls for, and refits to the whole life on "Fit".
+// on screen (plus a window either side, as far as it is drawn) at the detail that zoom calls for, and refits to the whole life on "Fit".
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
@@ -56,11 +56,11 @@ export default function Graph() {
   const [w0, w1] = win ?? fit();
   const move = (a: number, b: number) => setWin(clampWindow(a, b, birth, Date.now()));
 
-  // What to load: the window and half a window either side, at the detail for this zoom. Asked a moment after the last move.
+  // What to load: the window and one either side, at the detail for this zoom. Asked a moment after the last move.
   const want = (() => {
     const span = w1 - w0;
     const min = all ? 1 : minImportanceForSpan(span);
-    return `${iso(w0 - span / 2)}|${iso(Math.min(w1 + span / 2, Date.now() + 2 * 365 * 86_400_000))}|${min}`;
+    return `${iso(w0 - span)}|${iso(Math.min(w1 + span, Date.now() + 2 * 365 * 86_400_000))}|${min}`;
   })();
   const [asked, setAsked] = useState(want);
   useEffect(() => { const id = setTimeout(() => setAsked(want), 120); return () => clearTimeout(id); }, [want]);

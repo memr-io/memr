@@ -56,6 +56,8 @@ export interface LayoutOptions {
   minPx: number;
   /** Whether a time range [a, b] is in view; lines wholly out of view take no track. */
   visible(a: number, b: number): boolean;
+  /** The first track each line had in the last drawing: a line still in view stays there, and one coming in takes free room. */
+  keep?: ReadonlyMap<string, number>;
 }
 
 export interface Layout<S extends LaneSpan = LaneSpan> {
@@ -116,7 +118,14 @@ export function layoutLines<S extends LaneSpan>(input: S[], o: LayoutOptions): L
     .filter((l) => placed.some((p) => p.line === l && o.visible(p.span.lo, p.next ? p.next.span.lo : p.span.hi)))
     .sort((a, b) => o.laneRank(a.lane) - o.laneRank(b.lane) || a.variant - b.variant);
   let track = 0;
-  for (const l of shown) { l.track0 = track; track += Math.max(1, l.rows); }
+  const height = (l: Line) => Math.max(1, l.rows);
+  if (o.keep?.size) {
+    const taken = new Set<number>();
+    const free = (at: number, n: number) => { for (let i = 0; i < n; i++) if (taken.has(at + i)) return false; return true; };
+    const put = (l: Line, at: number) => { l.track0 = at; for (let i = 0; i < height(l); i++) taken.add(at + i); track = Math.max(track, at + height(l)); };
+    for (const l of shown) { const at = o.keep.get(l.key); if (at !== undefined && free(at, height(l))) put(l, at); }
+    for (const l of shown) if (l.track0 < 0) { let at = 0; while (!free(at, height(l))) at++; put(l, at); }
+  } else for (const l of shown) { l.track0 = track; track += height(l); }
   for (const p of placed) p.track = p.line.track0 < 0 ? -1 : p.line.track0 + p.row;
   // A branch on a line that is out of view has no track: draw nothing for it.
   return { placed: placed.filter((p) => p.track >= 0), dots, lines: shown, tracks: track };
