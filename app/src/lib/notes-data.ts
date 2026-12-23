@@ -197,11 +197,13 @@ export interface NotesView {
   roleText: Map<string, EntityDetail>;
 }
 
-/** The page kinds the plan allows (all of them on the self-hosted service). */
+/** The page kinds that can be added: those the plan allows (all of them on the self-hosted service). Never a memory: old ones are still
+ * shown, but the database takes no new ones (a memory is an event). */
 export function allowedPageKinds(limits: Limits | null): string[] {
   const allowed = limits?.allowed_kinds;
-  if (!allowed || allowed.includes("all")) return [...PAGE_KINDS];
-  return PAGE_KINDS.filter((k) => allowed.includes(k));
+  const kinds = PAGE_KINDS.filter((k) => k !== "memory");
+  if (!allowed || allowed.includes("all")) return kinds;
+  return kinds.filter((k) => allowed.includes(k));
 }
 
 /** The pages as an outline: nested under their parents, each with its open to-dos counted (everything below included). */

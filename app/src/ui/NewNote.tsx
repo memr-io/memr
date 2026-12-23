@@ -1,14 +1,17 @@
-// The Notes tab's "New note" button: it pops a small form (a name, and what kind of note it is), makes the note and opens it.
+// The Notes tab's "New note" button: it pops a form (the type of note, its name, and what that type asks for:
+// core/new-note.ts), makes the note and opens it.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { EMPTY_NOTE, insideOptions, newNote, noteForm, type NewNoteFields } from "../core/new-note";
 import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
-import { api, cap } from "../core/shared";
-import { Btn, Meta, Seg } from "./bits";
+import { api } from "../core/shared";
+import { Btn, Meta } from "./bits";
+import { Choice, Field, Input } from "./form";
 import { useSay } from "./status";
-import { radius, size, useTheme } from "./theme";
+import { size, useTheme } from "./theme";
 
 const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
 
@@ -23,24 +26,27 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
   // notes first, then people, places and orgs the plan allows
   const kinds = q.data ? [...q.data.addKinds, ...PEOPLE_KINDS.map((x) => x.kind).filter((k) => canAddKind(limits.data, k))] : [];
   const [shown, setShown] = useState(false);
-  const [name, setName] = useState("");
+  const [f, setF] = useState<NewNoteFields>(EMPTY_NOTE);
+  const set = (k: keyof NewNoteFields) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   // the kind last picked stays picked; an address that opens a folder (/notes?type=person) picks its kind
   const [kind, setKind] = useState(first ?? "");
   useEffect(() => { if (first) setKind(first); }, [first]);
   const picked = kinds.includes(kind) ? kind : kinds[0] ?? "note";
+  const form = noteForm(picked);
+  const pages = q.data?.body.type === "pages" ? insideOptions(q.data.body.nodes) : [];
   const add = useMutation({
-    mutationFn: (e: { kind: string; name: string }) => api.addEntity(e),
+    mutationFn: (e: ReturnType<typeof newNote>) => api.addEntity(e),
     onSuccess: (r, e) => {
       say("Added");
       setShown(false);
-      setName("");
+      setF(EMPTY_NOTE);
       router.push(open(e.kind, r.id) as never);
     },
     onSettled: () => qc.invalidateQueries(),
   });
   const show = () => { add.reset(); setShown(true); };
   const close = () => { if (!add.isPending) setShown(false); };
-  const submit = () => { if (name.trim() && !add.isPending) add.mutate({ kind: picked, name: name.trim() }); };
+  const submit = () => { if (f.name.trim() && !add.isPending) add.mutate(newNote(picked, f)); };
   return (
     <>
       <View style={{ alignSelf: "flex-start" }}><Btn text="New note" tone="primary" onPress={show} disabled={!kinds.length} /></View>
@@ -48,13 +54,18 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
         <Pressable style={styles.scrim} onPress={close} accessibilityLabel="Close">
           <Pressable role="dialog" aria-label="New note" style={[styles.sheet, { backgroundColor: t.raised, borderColor: t.grid }]} onPress={() => {}}>
             <Text role="heading" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>New note</Text>
-            <TextInput value={name} onChangeText={setName} onSubmitEditing={submit} autoFocus placeholder="Name" placeholderTextColor={t.muted} aria-label="Name"
-              style={[styles.input, { color: t.ink, borderColor: t.grid, backgroundColor: t.surface }]} />
-            {kinds.length > 1 ? <Seg label="Kind" value={picked} options={kinds.map((k) => [k, cap(k)] as [string, string])} onChange={setKind} /> : null}
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.fields} keyboardShouldPersistTaps="handled">
+              {kinds.length > 1 ? <Field label="Type"><Choice label="Type" value={picked} options={kinds.map((k) => [k, noteForm(k).title] as [string, string])} onChange={setKind} /></Field> : null}
+              <Field label="Name"><Input label="Name" value={f.name} onChangeText={set("name")} onSubmitEditing={submit} autoFocus /></Field>
+              {form.subkind ? <Field label={form.subkind.label}><Input {...form.subkind} value={f.subkind} onChangeText={set("subkind")} onSubmitEditing={submit} /></Field> : null}
+              {form.tags ? <Field label={form.tags.label}><Input {...form.tags} value={f.tags} onChangeText={set("tags")} onSubmitEditing={submit} /></Field> : null}
+              {form.inside && pages.length ? <Field label="Inside"><Choice label="Inside" value={f.inside} options={[["", "Nothing (top level)"], ...pages]} onChange={set("inside")} /></Field> : null}
+              <Field label={form.detail.label}><Input {...form.detail} value={f.detail} onChangeText={set("detail")} multiline numberOfLines={4} style={styles.detail} /></Field>
+            </ScrollView>
             {add.error ? <Meta>{errorText(add.error)}</Meta> : null}
             <View style={styles.buttons}>
               <Btn text="Cancel" onPress={close} />
-              <Btn text="Create" tone="primary" onPress={submit} disabled={!name.trim() || add.isPending} />
+              <Btn text="Create" tone="primary" onPress={submit} disabled={!f.name.trim() || add.isPending} />
             </View>
           </Pressable>
         </Pressable>
@@ -65,7 +76,10 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.35)" },
-  sheet: { gap: 12, padding: 16, borderWidth: 1, borderRadius: 14, width: "100%", maxWidth: 480 },
-  input: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 8, fontSize: size.input },
+  sheet: { gap: 12, padding: 16, borderWidth: 1, borderRadius: 14, width: "100%", maxWidth: 480, maxHeight: "100%" },
+  // out into the form's own padding, so the outline of the field being typed in is not cut off at the sides
+  scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -8 },
+  fields: { gap: 12, paddingHorizontal: 8, paddingBottom: 4 },
+  detail: { minHeight: 88, textAlignVertical: "top" },
   buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
 });
