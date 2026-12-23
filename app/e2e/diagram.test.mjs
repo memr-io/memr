@@ -114,9 +114,17 @@ test("a middle-button drag grabs the diagram: it pans sideways, and up and down 
   await page.mouse.down({ button: "middle" });
   await page.mouse.move(x - 150, y - 40, { steps: 8 });
   await page.mouse.up({ button: "middle" });
-  const after = await root.evaluate((r) => r.scrollLeft);
+  // The frame handles the moves in its own time and asks the page to scroll by a message, so give both a moment to arrive.
+  const after = await root.evaluate(async (r, want) => {
+    for (const end = Date.now() + 3000; r.scrollLeft < want && Date.now() < end;) await new Promise((ok) => setTimeout(ok, 20));
+    return r.scrollLeft;
+  }, before + 100);
   assert.ok(after - before >= 100, `dragging left by 150px panned it right (${before} -> ${after})`);
-  const pageAfter = await page.evaluate(() => [...document.querySelectorAll("div")].find((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== "visible")?.scrollTop ?? 0);
+  const pageAfter = await page.evaluate(async (from) => {
+    const top = () => [...document.querySelectorAll("div")].find((d) => d.scrollHeight > d.clientHeight + 10 && getComputedStyle(d).overflowY !== "visible")?.scrollTop ?? 0;
+    for (const end = Date.now() + 3000; top() <= from && Date.now() < end;) await new Promise((ok) => setTimeout(ok, 20));
+    return top();
+  }, pageBefore);
   assert.ok(pageAfter > pageBefore, `dragging up scrolled the page down (${pageBefore} -> ${pageAfter})`);
   assert.deepEqual(page.errors, []);
   await page.close();
