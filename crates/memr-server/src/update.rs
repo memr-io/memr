@@ -31,6 +31,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const REGISTRY: &str = "https://ghcr.io";
 const IMAGE: &str = "memr-io/memrd";
+/// Tags asked for at a time, and how many pages are read before giving up on a list that never ends.
+const PAGE: usize = 100;
+const MAX_PAGES: usize = 100;
 /// Between two looks, plus up to an hour more (so installs do not all ask at the same minute).
 const EVERY: u64 = 12 * 3600;
 const JITTER: u64 = 3600;
@@ -360,24 +363,42 @@ fn fetch_tags(registry: &str) -> Result<Vec<String>, String> {
         .ok()
         .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
         .and_then(|t| t["token"].as_str().map(String::from));
-    let mut list = agent.get(&format!("{registry}/v2/{IMAGE}/tags/list"));
-    if let Some(t) = &token {
-        list = list.header("Authorization", &format!("Bearer {t}"));
+    // The registry answers a page at a time, oldest tags first, so the newest release is on the last page.
+    let mut tags = Vec::new();
+    let mut page = format!("/v2/{IMAGE}/tags/list?n={PAGE}");
+    for _ in 0..MAX_PAGES {
+        let mut req = agent.get(&format!("{registry}{page}"));
+        if let Some(t) = &token {
+            req = req.header("Authorization", &format!("Bearer {t}"));
+        }
+        let mut res = req.call().map_err(|e| e.to_string())?;
+        let next = res
+            .headers()
+            .get("link")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|l| next_page(l, registry));
+        let list: Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
+        if let Some(a) = list["tags"].as_array() {
+            tags.extend(a.iter().filter_map(|t| t.as_str().map(String::from)));
+        }
+        match next {
+            Some(n) if n != page => page = n,
+            _ => return Ok(tags),
+        }
     }
-    let list: Value = list
-        .call()
-        .map_err(|e| e.to_string())?
-        .body_mut()
-        .read_json()
-        .map_err(|e| e.to_string())?;
-    Ok(list["tags"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|t| t.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default())
+    Err("its list of versions did not end".into())
+}
+
+/// The path of the next page in a `Link` header (`</v2/...?last=x&n=100>; rel="next"`). Only this image's tag list on the
+/// same registry is followed, so the token goes nowhere else.
+fn next_page(link: &str, registry: &str) -> Option<String> {
+    let (url, rest) = link.trim().strip_prefix('<')?.split_once('>')?;
+    if !rest.replace('"', "").contains("rel=next") {
+        return None;
+    }
+    let path = url.strip_prefix(registry).unwrap_or(url);
+    path.starts_with(&format!("/v2/{IMAGE}/tags/list?"))
+        .then(|| path.to_string())
 }
 
 /// Signed in, and this deployment keeps update state.

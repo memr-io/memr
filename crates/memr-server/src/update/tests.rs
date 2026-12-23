@@ -253,6 +253,66 @@ async fn looking_remembers_the_newest_release_and_the_tick_asks_for_it() {
     assert!(u.inner.lock().unwrap().next_check >= now() + EVERY);
 }
 
+/// ghcr.io lists a hundred tags at a time, oldest first, and links to the next page: the newest release is on the last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_newest_release_is_found_on_a_later_page() {
+    let (home, handoff) = dirs("pages");
+    let app = Router::new()
+        .route("/token", get(|| async { Json(json!({"token": "t"})) }))
+        .route(
+            "/v2/memr-io/memrd/tags/list",
+            get(|h: HeaderMap, uri: axum::http::Uri| async move {
+                assert_eq!(h["authorization"], "Bearer t");
+                let q = uri.query().unwrap_or_default();
+                let (tags, next) = if q.contains("last=0.3.6") {
+                    (json!(["0.3.7"]), None)
+                } else if q.contains("last=0.3.5") {
+                    (json!(["0.3.6"]), Some("0.3.6"))
+                } else {
+                    (json!(["latest", "0.3.4", "0.3.5"]), Some("0.3.5"))
+                };
+                let mut out = HeaderMap::new();
+                if let Some(last) = next {
+                    let link =
+                        format!("</v2/memr-io/memrd/tags/list?last={last}&n=100>; rel=\"next\"");
+                    out.insert("link", link.parse().unwrap());
+                }
+                (out, Json(json!({"tags": tags})))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reg = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let u = Updates::with_registry(&home, Some(&handoff), "0.3.5", &reg);
+    u.look(now()).await.unwrap();
+    assert_eq!(u.view(now())["latest"], "0.3.7");
+    assert_eq!(u.view(now())["update_available"], true);
+}
+
+#[test]
+fn only_this_registrys_tag_list_is_followed() {
+    let list = "/v2/memr-io/memrd/tags/list?last=a&n=100";
+    let next = |url: &str, rel: &str| next_page(&format!("<{url}>; rel={rel}"), REGISTRY);
+    assert_eq!(next(list, "\"next\"").as_deref(), Some(list));
+    assert_eq!(
+        next(&format!("{REGISTRY}{list}"), "next").as_deref(),
+        Some(list)
+    );
+    assert_eq!(next(list, "\"prev\""), None);
+    assert_eq!(next(&format!("https://example.com{list}"), "next"), None);
+    assert_eq!(next("/v2/other/image/tags/list?n=1", "next"), None);
+    assert_eq!(next_page("nonsense", REGISTRY), None);
+}
+
+/// Against the real registry (needs the network): `cargo test -p memr-server real_registry -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the network"]
+fn the_real_registry_lists_past_its_first_page() {
+    let tags = fetch_tags(REGISTRY).unwrap();
+    println!("{} tags, newest {:?}", tags.len(), newest(&tags));
+    assert!(tags.len() > PAGE);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mirror_without_a_token_endpoint_works() {
     let (home, handoff) = dirs("mirror");
