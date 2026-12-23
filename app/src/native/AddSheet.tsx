@@ -5,7 +5,7 @@
 //   ?event= the event a task belongs to, with ?start= and ?end= when it lasts days and the task needs one of them
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addDays } from "../core/feed";
@@ -16,13 +16,13 @@ import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
 import { api, cap } from "../core/shared";
 import { today } from "../core/today";
-import { useAssignees } from "../core/used-words";
+import { useAssignees, useSubkinds, useTags } from "../core/used-words";
 import { Btn, Chip } from "../ui/bits";
 import { DayPicker } from "../ui/DayPicker";
-import { Choice, Input } from "../ui/form";
+import { Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
-import { SuggestInput } from "../ui/Suggest";
+import { PickOne, SuggestInput } from "../ui/Suggest";
 import { size, useTheme } from "../ui/theme";
 import { Sheet } from "./Sheet";
 
@@ -54,11 +54,18 @@ export default function AddSheet() {
   const [f, setF] = useState<NewNoteFields>(EMPTY_NOTE);
   const set = (k: keyof NewNoteFields) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   const form = noteForm(kind);
+  const subkinds = useSubkinds(kind);
+  const tags = useTags(kind);
   const pages = outline.data?.body.type === "pages" ? insideOptions(outline.data.body.nodes) : [];
   // what is left for the fields between the sheet's title and its button with the keyboard up; more than that scrolls
   const win = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const room = Math.max(170, win.height * 0.58 - insets.top - 200);
+  // a field that offers words goes to the top as it opens, or its list would be below the part that shows
+  const fields = useRef<ComponentRef<typeof ScrollView>>(null);
+  const tops = useRef<Record<string, number>>({});
+  const toTop = (id: string) => () => setTimeout(() => fields.current?.scrollTo({ y: tops.current[id] ?? 0 }), 50);
+  const offering = (id: string, child: ReactNode) => <View onLayout={(e) => { tops.current[id] = e.nativeEvent.layout.y; }}>{child}</View>;
   const [who, setWho] = useState("");
   const [due, setDue] = useState("");
   const [open, setOpen] = useState<"" | "day" | "who">("");
@@ -93,16 +100,11 @@ export default function AddSheet() {
       {p.into ? <Text numberOfLines={1} style={{ color: t.muted, fontSize: size.small, marginTop: -10 }}>in {p.into}</Text> : null}
       {kinds.length > 1 ? strip(kinds.map((k) => <Chip key={k} text={anyNote ? noteForm(k).title : kindName(k)} on={k === kind} onPress={() => { haptic.tick(); setPicked(k); }} />)) : null}
       {anyNote ? (
-        <ScrollView style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ gap: 12, paddingHorizontal: 20 }} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={fields} style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ gap: 12, paddingHorizontal: 20 }} keyboardShouldPersistTaps="handled">
           {nameField}
-          {form.subkind ? <Input label={form.subkind.label} placeholder={hint(form.subkind)} value={f.subkind} onChangeText={set("subkind")} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" /> : null}
-          {form.tags ? <Input label={form.tags.label} placeholder={hint(form.tags)} value={f.tags} onChangeText={set("tags")} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" autoCapitalize="none" /> : null}
-          {form.inside && pages.length ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Text style={{ color: t.ink2, fontSize: size.body }}>Inside</Text>
-              <View style={{ flexShrink: 1 }}><Choice label="Inside" value={f.inside} options={[["", "Nothing (top level)"], ...pages]} onChange={set("inside")} /></View>
-            </View>
-          ) : null}
+          {form.subkind ? offering("subkind", <SuggestInput label={form.subkind.label} placeholder={hint(form.subkind)} value={f.subkind} onChange={set("subkind")} words={subkinds} onOpen={toTop("subkind")} onSubmit={submit} returnKeyType="done" />) : null}
+          {form.tags ? offering("tags", <SuggestInput label={form.tags.label} many placeholder={hint(form.tags)} value={f.tags} onChange={set("tags")} words={tags.words} onOpen={() => { tags.onOpen(); toTop("tags")(); }} onSubmit={submit} returnKeyType="done" autoCapitalize="none" />) : null}
+          {form.inside && pages.length ? offering("inside", <PickOne label="Inside" value={f.inside} none="Nothing (top level)" placeholder="Inside: nothing (top level)" options={pages.map(([id, name]) => ({ id, name }))} onChange={set("inside")} onOpen={toTop("inside")} />) : null}
           <Input label={form.detail.label} placeholder={form.detail.placeholder} value={f.detail} onChangeText={set("detail")} multiline style={{ minHeight: 84, textAlignVertical: "top" }} />
         </ScrollView>
       ) : nameField}
