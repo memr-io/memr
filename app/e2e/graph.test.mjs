@@ -237,3 +237,49 @@ test("a tap on a gliding graph stops it and opens nothing", async () => {
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("a hard swipe never runs off what is drawn, or stops short, however slowly it is drawn", async () => {
+  // several at once: what went wrong took a few tries to show
+  const went = await Promise.all([1, -1, 1, -1].map(async (dir) => {
+    const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true });
+    await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
+    for (let i = 0; i < 5; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.waitForTimeout(800);
+    const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
+    // Every redraw takes 80 ms, as on a phone. At each frame: how far it has slid, and how much of the graph has no drawing under it.
+    await page.evaluate(() => {
+      const g = document.querySelector('[aria-label^="Timeline graph"]'), svg = g.querySelector("svg"), box = g.getBoundingClientRect();
+      const slider = svg.parentElement.parentElement.parentElement, at = () => new DOMMatrix(getComputedStyle(slider).transform).e;
+      const set = Element.prototype.setAttribute;
+      let last = 0, was = at();
+      Element.prototype.setAttribute = function (...a) {
+        if (svg.contains(this) && performance.now() - last > 30) { const t = performance.now(); while (performance.now() - t < 80); last = performance.now(); }
+        return set.apply(this, a);
+      };
+      Object.assign(window, { slid: 0, bare: 0 });
+      const frame = () => {
+        const now = at(), r = svg.getBoundingClientRect();
+        window.slid += now - was; was = now;
+        window.bare = Math.max(window.bare, r.left - box.left, box.right - r.right);
+        requestAnimationFrame(frame);
+      };
+      frame();
+    });
+    const cdp = await page.context().newCDPSession(page);
+    // 330 pixels in 30 ms by the events' own clock, so that a busy machine does not make it a slower swipe
+    const x = dir > 0 ? box.x + 20 : box.x + box.width - 20, y = box.y + box.height - 60, t0 = Date.now() / 1000;
+    const touch = (type, i) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + i * 0.01, touchPoints: type === "touchEnd" ? [] : [{ x: x + dir * 110 * i, y, id: 1 }] });
+    await touch("touchStart", 0);
+    for (const i of [1, 2, 3]) { await touch("touchMove", i); await page.waitForTimeout(16); }
+    await touch("touchEnd", 3.5);
+    await page.waitForTimeout(3500);
+    const r = await page.evaluate(() => ({ slid: Math.round(Math.abs(window.slid)), bare: Math.round(window.bare) }));
+    assert.deepEqual(page.errors, []);
+    await page.close();
+    return r;
+  }));
+  for (const r of went) {
+    assert.ok(r.bare < 2, `always drawn: ${JSON.stringify(went)}`);
+    assert.ok(r.slid > 1000, `and it goes all the way: ${JSON.stringify(went)}`);
+  }
+});

@@ -6,7 +6,7 @@ import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSh
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { laneLook } from "../core/lanes";
 import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene, type SceneDot } from "../core/graph-scene";
-import { flingSpeed, nearestDot, needsDrawing, slideTo, type Moved, type Win } from "../core/graph-slide";
+import { DECELERATION, flingSpeed, glideAhead, nearestDot, needsDrawing, sameWin, slideTo, type Moved, type Win } from "../core/graph-slide";
 import { MAX_OVERLAY_ROWS, OVERLAY_PAD, centerOf, nearestMark, overlayRowHeight, overlayScene, type OverlayMark, type OverlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
 import { useReducedMotion } from "./motion";
@@ -59,7 +59,6 @@ type Tipped = Pick<EventSummary, "title" | "summary" | "start" | "start_precisio
 type Tip = { e: Tipped; x: number; y: number; note?: string; mark?: OverlayMark };
 const dates = (e: Tipped) => describeDates(e as EventSummary);
 const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
-const keyOf = (w: Win) => `${w[0]}|${w[1]}`;
 
 export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
   const t = useTheme();
@@ -78,14 +77,17 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const down = useRef(false);
   const [, lifted] = useState(0);
   const held = useRef({ events: latest, w0, w1 });
-  const events = down.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
-  const mine = useRef(new Set<string>()); // windows asked for from here and not yet drawn; any other new one came from outside
+  // (A glide takes them: it can come to years not loaded when it began.)
+  const glide = useRef<Animated.CompositeAnimation | null>(null);
+  const events = down.current && !glide.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
+  const mine = useRef<Win[]>([]); // windows asked for from here and not yet drawn; any other new one came from outside
+  const isMine = (w: Win) => mine.current.some((m) => sameWin(m, w));
   const drawn = useRef<{ scene: Scene; w0: number; w1: number; W: number; H: number; laneOrder: string[] } | null>(null); // what is on screen
   const scene = useMemo(() => {
     if (!box.W || !H) return null;
     // Moved by hand, or more events came in: the new drawing keeps to the one on screen. Fit and the like start afresh.
-    const was = drawn.current, key = keyOf([w0, w1]);
-    const prev = was && was.W === box.W && was.H === H && was.laneOrder === laneOrder && (mine.current.has(key) || keyOf([was.w0, was.w1]) === key) ? was : undefined;
+    const was = drawn.current;
+    const prev = was && was.W === box.W && was.H === H && was.laneOrder === laneOrder && (isMine([w0, w1]) || sameWin([was.w0, was.w1], [w0, w1])) ? was : undefined;
     return buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure, pad, prev });
   },
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
@@ -103,10 +105,11 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   // where that window falls in `slide.base`, and the whole is slid from there to `live`. So a new drawing takes the old one's place in
   // one step, wherever the finger is by then: the slide goes on untouched. Only a move from outside, or a long way, sets a new base.
   const live = useRef<Win>([w0, w1]);
-  const asked = useRef(keyOf([w0, w1]));
+  const asked = useRef<Win>([w0, w1]);
+  const committed = useRef<Win>([w0, w1]); // the window of the drawing on screen
   const lastSlide = useRef<SlideNow | null>(null);
   const slide = useMemo((): SlideNow => {
-    const own = mine.current.has(keyOf([w0, w1])), last = lastSlide.current;
+    const own = isMine([w0, w1]), last = lastSlide.current;
     if (own && last && last.W === box.W && sameBase(slideTo([w0, w1], last.base, box.W), box.W)) return last;
     if (!own) live.current = [w0, w1];
     const base: Win = [w0, w1], s = slideTo(base, live.current, box.W);
@@ -122,14 +125,15 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       Animated.timing(v, { toValue: to, duration: 0, useNativeDriver: true }).start();
   }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    const before = asked.current;
     shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
     lastSlide.current = slide;
     held.current = { events, w0, w1 };
     drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder };
-    const key = keyOf([w0, w1]);
-    if (!mine.current.has(key) && key !== before) halt(); // moved from outside (Fit, say)
-    if (!mine.current.has(key) || key === asked.current) { mine.current.clear(); asked.current = key; }
+    // Rendered again with the window it had (more events, say) says nothing about the ones asked for and still being drawn.
+    const w: Win = [w0, w1], moved = w0 !== committed.current[0] || w1 !== committed.current[1];
+    committed.current = w;
+    if (sameWin(w, asked.current)) mine.current = [];
+    else if (moved && !isMine(w)) { halt(); mine.current = []; asked.current = w; } // moved from outside (Fit, say)
     follow(); // the finger may have moved on while this was being drawn
   });
   const place = () => {
@@ -139,19 +143,31 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     // words and cards each follow the scale: left alone in a plain drag
     if (v.last !== s.scale) { v.last = s.scale; v.scale.setValue(s.scale); }
   };
-  const settle = () => {
-    const [a, b] = live.current, key = keyOf([a, b]);
-    if (key === asked.current) return;
-    asked.current = key;
-    mine.current.add(key);
-    shown.current.onWindow(a, b);
+  /** Asks for the drawing of the live window, or of one `ahead` pixels further along a glide. */
+  const settle = (ahead = 0) => {
+    const { W, birth: from, onWindow: ask } = shown.current;
+    let next = live.current;
+    if (ahead) {
+      const d = (ahead / W) * (next[1] - next[0]);
+      next = clampWindow(next[0] - d, next[1] - d, from, Date.now());
+    }
+    if (sameWin(next, asked.current)) return;
+    asked.current = next;
+    mine.current.push(next);
+    ask(next[0], next[1]);
   };
+  const left = useRef(0); // how much further the glide goes, in pixels
   /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
   function follow() {
     const { w0: a, w1: b, W, pad: room } = shown.current;
     if (!W) return;
     place();
-    if (needsDrawing(slideTo([a, b], live.current, W), W, room) && !mine.current.size) startTransition(settle);
+    if (mine.current.length) return;
+    const s = slideTo([a, b], live.current, W);
+    if (glide.current) {
+      const ahead = glideAhead(s, W, room, left.current);
+      if (ahead) startTransition(() => settle(ahead));
+    } else if (needsDrawing(s, W, room)) startTransition(() => settle());
   }
   const go = (a: number, b: number) => { live.current = clampWindow(a, b, shown.current.birth, Date.now()); };
   const zoomAt = (px: number, factor: number) => {
@@ -171,25 +187,34 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const rest = () => { down.current = false; settle(); lifted((n) => n + 1); };
   // A swipe carries on after the finger lifts and slows down, with React Native's own decay at the rate its scroll views use.
   // While it does, the graph counts as held (`down`), so nothing is drawn that a drag would have put off.
-  const glide = useRef<Animated.CompositeAnimation | null>(null);
   const stopGlide = () => { const g = glide.current; glide.current = null; g?.stop(); return !!g; };
   const halt = () => { if (stopGlide()) { down.current = false; lifted((n) => n + 1); } };
   useEffect(() => () => { stopGlide(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const coast = (velocity: number) => {
     const x = new Animated.Value(0);
-    const run = Animated.decay(x, { velocity, deceleration: 0.998, useNativeDriver: false });
+    const run = Animated.decay(x, { velocity, deceleration: DECELERATION, useNativeDriver: false });
+    const end = velocity / (1 - DECELERATION);
     let was = 0;
     x.addListener(({ value }) => {
       const step = value - was;
       if (glide.current !== run || !step) return;
       was = value;
+      left.current = end - value;
       const [a, b] = live.current;
       panBy(-step);
       follow();
       if (Math.abs(live.current[0] - a) * shown.current.W < Math.abs(step) * (b - a) * 0.01) run.stop(); // as far as it goes
     });
     glide.current = run;
-    run.start(() => { if (glide.current === run) { glide.current = null; rest(); } });
+    left.current = end;
+    follow();
+    run.start(({ finished }) => {
+      if (glide.current !== run) return;
+      glide.current = null;
+      // It takes two steps to the same place for the end, and after a slow drawing two can fall in one millisecond: then it goes on.
+      if (finished && Math.abs(left.current) > 5) coast(left.current * (1 - DECELERATION));
+      else rest();
+    });
   };
   const moves = useRef<Moved[]>([]);
   const liftedAt = useRef(-Infinity);
@@ -221,7 +246,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       }
       follow();
     },
-    onPanResponderRelease: (e) => lift(flingSpeed(moves.current, e.nativeEvent.timestamp)),
+    onPanResponderRelease: (e) => lift(flingSpeed(moves.current, e.nativeEvent.timestamp, shown.current.W)),
     onPanResponderTerminate: () => lift(),
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -340,7 +365,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
           {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
         </Pressable>
       ) : null}
-      {scene && !events.length ? (
+      {scene && !events.length && !down.current ? (
         <View role="status" style={styles.empty} pointerEvents="none">
           {loading ? (
             <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>

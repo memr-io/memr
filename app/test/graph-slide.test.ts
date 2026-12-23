@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flingSpeed, nearestDot, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { flingSpeed, glideAhead, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
 import { buildScene, estimate } from "../src/core/graph-scene.ts";
 
 const W = 400;
@@ -18,13 +18,13 @@ test("a slid drawing shows each moment where a fresh one would", () => {
 
 test("a swipe has the speed it ended with; one held still first, or a creep, has none", () => {
   const at = (v: number) => Array.from({ length: 20 }, (_, i) => ({ t: i * 10, x: i * 10 * v }));
-  assert.ok(Math.abs(flingSpeed(at(1.5), 195) - 1.5) < 1e-9);
-  assert.ok(Math.abs(flingSpeed(at(-2), 195) + 2) < 1e-9);
-  assert.equal(flingSpeed(at(1.5), 300), 0, "held before lifting");
-  assert.equal(flingSpeed(at(0.05), 195), 0);
-  assert.equal(flingSpeed(at(50), 195), 8, "never absurdly fast");
-  assert.equal(flingSpeed([], 0), 0);
-  assert.equal(flingSpeed([{ t: 5, x: 9 }], 6), 0);
+  assert.ok(Math.abs(flingSpeed(at(1.5), 195, W) - 1.5) < 1e-9);
+  assert.ok(Math.abs(flingSpeed(at(-2), 195, W) + 2) < 1e-9);
+  assert.equal(flingSpeed(at(1.5), 300, W), 0, "held before lifting");
+  assert.equal(flingSpeed(at(0.05), 195, W), 0);
+  assert.equal(flingSpeed(at(50), 195, W), W / 140, "never faster than it can be drawn");
+  assert.equal(flingSpeed([], 0, W), 0);
+  assert.equal(flingSpeed([{ t: 5, x: 9 }], 6, W), 0);
 });
 
 test("it is drawn again near its edge or when stretched, and not before", () => {
@@ -64,4 +64,21 @@ test("lines past the edges never crowd those on screen", () => {
   assert.deepEqual(buildScene({ ...o, pad: 400 }).branches, buildScene(o).branches);
   const roomy = buildScene({ ...o, events: events.slice(0, 3) as never, pad: 400 });
   assert.equal(roomy.branches.length, 3, "a few of them are drawn, ready to slide in");
+});
+
+test("a glide is drawn ahead of itself, and only as far as it goes", () => {
+  const still = slideTo([0, 100], [0, 100], W);
+  assert.equal(glideAhead(still, W, W, 1000), W * 0.9, "fast: at once");
+  assert.equal(glideAhead(still, W, W, -1000), -W * 0.9);
+  assert.equal(glideAhead(still, W, W, 200), 0, "it ends on the drawing there is");
+  // made that far ahead, there is most of two screens to go before it is needed again
+  const ahead = slideTo([-90, 10], [0, 100], W);
+  assert.equal(glideAhead(ahead, W, W, 700), 0);
+  const near = slideTo([0, 100], [-90, 10], W);
+  assert.equal(glideAhead(near, W, W, 100), 100, "no further than where it stops");
+});
+
+test("windows a hair apart are the same", () => {
+  assert.equal(sameWin([1e12, 2e12], [1e12 + 5, 2e12 + 5]), true);
+  assert.equal(sameWin([0, 100], [1, 101]), false);
 });
