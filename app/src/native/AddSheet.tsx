@@ -13,11 +13,13 @@ import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
 import { api, cap } from "../core/shared";
 import { today } from "../core/today";
+import { useAssignees } from "../core/used-words";
 import { Btn, Chip } from "../ui/bits";
 import { DayPicker } from "../ui/DayPicker";
 import { Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
+import { SuggestInput } from "../ui/Suggest";
 import { size, useTheme } from "../ui/theme";
 import { Sheet } from "./Sheet";
 
@@ -41,6 +43,7 @@ export default function AddSheet() {
   // who has to-dos already: the likely answers to "who does it"
   const lists = useNotes({ place: "todos", pageId: null, todoView: "open", todoWho: "", treeShowDone: false });
   const whos = lists.data?.whos ?? [];
+  const everyone = useAssignees();
   const [name, setName] = useState("");
   const [who, setWho] = useState("");
   const [due, setDue] = useState("");
@@ -84,7 +87,7 @@ export default function AddSheet() {
         {whos.map((w) => <Chip key={w} text={cap(w)} on={who.toLowerCase() === w} onPress={() => { haptic.tick(); setWho(who.toLowerCase() === w ? "" : w); setOpen(""); }} />)}
         <Chip text="Someone else" on={open === "who" || (!!who && !whos.includes(who.toLowerCase()))} onPress={() => setOpen(open === "who" ? "" : "who")} />
       </>) : null}
-      {todo && open === "who" ? <Input label="Who does it" autoFocus autoCapitalize="none" value={who} onChangeText={setWho} onSubmitEditing={submit} submitBehavior="submit" placeholder="A name, or an assistant such as claude" /> : null}
+      {todo && open === "who" ? <SuggestInput label="Who does it" autoFocus autoCapitalize="none" value={who} onChange={setWho} words={everyone.words} onOpen={everyone.onOpen} onSubmit={submit} placeholder="A name, or an assistant such as claude" /> : null}
       {save.error ? <Text role="alert" style={{ color: t.danger, fontSize: 15 }}>{errorText(save.error)}</Text> : null}
       <View><Btn text={save.isPending ? "Adding…" : "Add"} tone="primary" disabled={!name.trim() || save.isPending || !kinds.length} onPress={submit} /></View>
     </Sheet>

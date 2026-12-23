@@ -1,13 +1,15 @@
 // The markdown editor: a text box with a toolbar, list continuation on Enter, Write / Preview (and Split when wide), and a
-// word count. The edits themselves are lib/mdedit-ops.ts.
-import { useRef, useState, type ComponentRef } from "react";
+// word count. Typing [[ and part of a name offers the entries to link to. The edits themselves are lib/mdedit-ops.ts.
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { mdops } from "../core/shared";
+import { api, mdops, plain } from "../core/shared";
 import { Seg } from "./bits";
 import { useInputStyle } from "./form";
 import { WIDE } from "./layout";
 import { Markdown } from "./Markdown";
 import { usePhone } from "./phone";
+import { SuggestList } from "./Suggest";
 import { radius, size, useTheme } from "./theme";
 
 type State = mdops.State;
@@ -31,7 +33,7 @@ const KEYS: Record<string, string> = { b: "bold", i: "italic", e: "code", k: "li
 
 type Mode = "write" | "preview" | "split";
 
-export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; value: string; onChange: (v: string) => void; rows?: number }) {
+export function MdEditor({ label, value, onChange, rows = 8, placeholder }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) {
   const t = useTheme();
   const look = useInputStyle();
   const phone = usePhone();
@@ -48,6 +50,16 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
   };
   const run = (tool: Tool) => apply(tool.run({ value, start: sel.start, end: sel.end }));
 
+  // [[ and at least two letters: entries whose names match, after a short pause. Escape puts the list away until the next letter.
+  const link = shown === "preview" ? null : mdops.openLink({ value, start: sel.start, end: sel.end });
+  const [asked, setAsked] = useState("");
+  const [hidden, setHidden] = useState<string | null>(null);
+  const [pick, setPick] = useState(0);
+  useEffect(() => { setPick(0); const id = setTimeout(() => setAsked((link ?? "").trim()), 200); return () => clearTimeout(id); }, [link]);
+  const found = useQuery({ queryKey: ["find", asked, 6], queryFn: ({ signal }) => api.find(asked, 6, signal), enabled: asked.length >= 2, staleTime: 10_000 });
+  const hits = link !== null && link !== hidden && link.trim() === asked && asked.length >= 2 ? found.data ?? [] : [];
+  const choose = (i: number) => apply(mdops.closeLink({ value, start: sel.start, end: sel.end }, hits[i].title, hits[i].id));
+
   // Enter on a list line carries the list on (or ends it when the item is empty): spotted as a newline typed at the caret.
   const changed = (next: string) => {
     if (next === value.slice(0, sel.start) + "\n" + value.slice(sel.end)) {
@@ -63,6 +75,13 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
     const ev = e as unknown as { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; preventDefault(): void };
     const mod = ev.ctrlKey || ev.metaKey || e.nativeEvent.ctrlKey || e.nativeEvent.metaKey;
     const s = { value, start: sel.start, end: sel.end };
+    if (hits.length && !mod && ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(k)) {
+      ev.preventDefault?.();
+      if (k === "Escape") setHidden(link);
+      else if (k === "Enter" || k === "Tab") choose(pick);
+      else setPick((p) => (p + (k === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
+      return;
+    }
     if (mod && KEYS[k.toLowerCase()]) {
       ev.preventDefault();
       run(TOOLS.find((x) => x.id === KEYS[k.toLowerCase()])!);
@@ -74,7 +93,7 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
 
   const { words, chars } = mdops.stats(value);
   const editor = (
-    <TextInput ref={box} aria-label={label} multiline value={value} onChangeText={changed} selection={sel}
+    <TextInput ref={box} aria-label={label} multiline value={value} placeholder={placeholder} placeholderTextColor={t.muted} onChangeText={changed} selection={sel}
       onSelectionChange={(e) => setSel(e.nativeEvent.selection)} onKeyPress={key as never}
       style={[look, { minHeight: rows * 22, textAlignVertical: "top", flex: 1 }, phone ? { lineHeight: 23 } : { fontFamily: "monospace" }]} />
   );
@@ -108,6 +127,7 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
         {phone ? null : view}
       </View>
       {shown === "split" ? <View style={{ flexDirection: "row", gap: 8 }}>{editor}<View style={{ flex: 1 }}>{preview}</View></View> : shown === "preview" ? preview : editor}
+      {hits.length ? <SuggestList label="links" items={hits.map((h) => ({ id: h.id, text: plain(h.title), hint: h.kind }))} pick={pick} onPick={choose} /> : null}
       <Text style={{ color: t.muted, fontSize: 12 }}>{words} {words === 1 ? "word" : "words"} · {chars} characters · markdown; [[Title]] links to another entry</Text>
     </View>
   );

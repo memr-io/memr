@@ -230,3 +230,20 @@ export function stats(text: string): { words: number; chars: number } {
   const t = text.trim();
   return { words: t ? t.split(/\s+/).length : 0, chars: text.length };
 }
+
+/** The [[link being typed at the cursor: what follows the brackets so far, or null when the cursor is not in one. */
+export function openLink(s: State): string | null {
+  if (s.start !== s.end) return null;
+  const m = /\[\[([^[\]|#\n]*)$/.exec(s.value.slice(0, s.start));
+  return m ? m[1] : null;
+}
+/** Finish that link: [[Title]], or [[id|Title]] when the title has characters a link cannot hold. The cursor goes after it. */
+export function closeLink(s: State, title: string, id: string): State {
+  const typed = openLink(s);
+  if (typed === null) return s;
+  const from = s.start - typed.length;
+  const inner = /[[\]|#\n]/.test(title) ? `${id}|${title.replace(/[[\]|\n]/g, " ").replace(/ +/g, " ").trim()}` : title;
+  // the rest of a link already there (the toolbar puts both pairs of brackets in) is replaced with it
+  const rest = /^[^[\]\n]*\]\]/.exec(s.value.slice(s.start))?.[0].length ?? 0;
+  return mk(`${s.value.slice(0, from)}${inner}]]${s.value.slice(s.start + rest)}`, from + inner.length + 2);
+}

@@ -1,5 +1,5 @@
-// Edit any entry that is not an event: a person, place or org (name, type, write-up), or a note such as a to-do or page (name,
-// tags, write-up; a to-do adds status, due date, assignee, project and what it waits on). Rarer fields sit under "More options".
+// Edit any entry that is not an event: a person, place or org (name, type, notes), or a note such as a to-do or page (name,
+// tags, detail; a to-do adds status, due date, assignee, project and what it waits on). Rarer fields sit under "More options".
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
@@ -9,13 +9,15 @@ import { entryPath } from "../core/markdown";
 import { useFormOpen } from "../core/live";
 import { privateAllowed, useLaneChoices } from "../core/editing";
 import { ApiError, CONFIDENCE, SUBKIND_HINT, VISIBILITY, api, entityChanges, isLifeEntity, withStatus, type EntityDetail } from "../core/shared";
-import { Btn, Chip, Meta } from "./bits";
+import { useSubkinds, useTags } from "../core/used-words";
+import { Btn, Meta } from "./bits";
 import { usePhone } from "./phone";
 import { EditorChrome } from "./PhoneScreen";
 import { CheckField, Choice, DateField, Field, Input, More, Problems, TitleInput } from "./form";
 import { MdEditor } from "./MdEditor";
 import { PickField } from "./PickField";
 import { useSay } from "./status";
+import { PickOne, SuggestInput } from "./Suggest";
 import { confirm } from "./confirm";
 import { deleteEntry, describeTies, mergeEntry, tiesOf } from "../lib/merge";
 
@@ -101,7 +103,6 @@ function DeleteOrMerge({ en, onProblems, leave }: { en: EntityDetail; onProblems
     if (!(await confirm(`Merge “${en.name}” into “${target.name}”? ${describeTies(tt)} All of that moves to “${target.name}”, then “${en.name}” is deleted. Each step can be undone from Recent changes.`, "Merge"))) return;
     await run(() => mergeEntry(api, en, target, tt));
   }
-  const options: [string, string][] = [["", targets.isLoading ? "Loading…" : `Pick a ${what}`], ...(targets.data ?? []).map((x): [string, string] => [x.id, x.name])];
   return (
     <View style={{ gap: 8 }}>
       {t ? <Meta>{describeTies(t)}</Meta> : null}
@@ -112,7 +113,7 @@ function DeleteOrMerge({ en, onProblems, leave }: { en: EntityDetail; onProblems
       {merging ? (
         <Field label="Merge into" hint={`its links, events and what is inside it move to the ${what} you pick, then this one is deleted`}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <Choice label="Merge into" value={into} options={options} onChange={setInto} />
+            <View style={{ flex: 1, minWidth: 200, maxWidth: 420 }}><PickOne label="Merge into" value={into} none={targets.isLoading ? "Loading…" : `Pick a ${what}`} options={targets.data ?? []} onChange={setInto} /></View>
             <Btn text="Merge" tone="danger" disabled={busy || !into} onPress={() => void merge()} />
           </View>
           {targets.data && !targets.data.length ? <Meta>No other {what} to merge into.</Meta> : null}
@@ -138,6 +139,8 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
     private: Boolean((en as { private?: boolean }).private), importance: en.importance ?? 6, source: en.source ?? "",
     lane: en.lane ?? "",
   });
+  const subkinds = useSubkinds(en.kind);
+  const tags = useTags(en.kind);
   const laneChoices = useLaneChoices(en.lane);
   const set = <K extends keyof typeof f>(k: K) => (v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const phone = usePhone();
@@ -209,9 +212,9 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
       {/* the phone's Save is in the header, so what stopped it is said right under it */}
       {phone ? <Problems list={problems} /> : null}
       <Field label="Name"><TitleInput label="Name" value={f.name} onChangeText={set("name")} /></Field>
-      {isNote ? null : <Field label="Type" hint={SUBKIND_HINT[en.kind]}><Input label="Type" value={f.subkind} onChangeText={set("subkind")} /></Field>}
+      {isNote ? null : <Field label="Type" hint={SUBKIND_HINT[en.kind]}><SuggestInput label="Type" value={f.subkind} onChange={set("subkind")} words={subkinds} /></Field>}
       <Field label="Tags" hint={`comma separated; searched like words, so "wife, spouse" or "kids" make a person easy to find`}>
-        <Input label="Tags" value={f.tags} onChangeText={set("tags")} />
+        <SuggestInput label="Tags" many value={f.tags} onChange={set("tags")} words={tags.words} onOpen={tags.onOpen} />
       </Field>
       {en.kind === "todo" ? (
         <>
@@ -233,18 +236,13 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
             </View>
           </View>
           <Field label="Assignee" hint="who does it: a name, or an assistant such as claude">
-            <Input label="Assignee" value={f.assignee} onChangeText={set("assignee")} autoCapitalize="none" />
-            {c?.assignees.length ? (
-              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                {c.assignees.map((a) => <Chip key={a} text={a} on={f.assignee.toLowerCase() === a} onPress={() => set("assignee")(f.assignee.toLowerCase() === a ? "" : a)} />)}
-              </View>
-            ) : null}
+            <SuggestInput label="Assignee" value={f.assignee} onChange={set("assignee")} words={c?.assignees ?? []} autoCapitalize="none" />
           </Field>
           <Field label="Timeline lane" hint="a lane puts this to-do on the timeline, from its first activity until it is done (one to-do per work ticket)">
             <Choice label="Timeline lane" value={f.lane} options={[["", "Not on the timeline"], ...laneChoices]} onChange={set("lane")} />
           </Field>
           <Field label="Project">
-            <Choice label="Project" value={f.project} options={[["", "None"], ...(c?.projects ?? []).map((p): [string, string] => [p.id, p.name])]} onChange={set("project")} />
+            <PickOne label="Project" value={f.project} none="None" options={c?.projects ?? (en.project && en.project.kind !== "event" ? [{ id: en.project.id, name: en.project.name }] : [])} onChange={set("project")} />
           </Field>
           <Field label="Waiting on" hint="to-dos that must be done first: type to find one">
             <PickField label="Waiting on" options={c?.blockers ?? []} chosen={f.blocked_by} self={en.id} onChange={set("blocked_by")}
@@ -252,7 +250,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
           </Field>
         </>
       ) : null}
-      <Field label={isNote ? "Detail" : "Write-up"}><MdEditor label={isNote ? "Detail" : "Write-up"} value={f.detail} onChange={set("detail")} rows={9} /></Field>
+      <Field label={isNote ? "Detail" : "Notes"}><MdEditor label={isNote ? "Detail" : "Notes"} value={f.detail} onChange={set("detail")} rows={9} /></Field>
       <More title="More options" hint="confidence, visibility, source, delete, merge" open={more} onToggle={() => setMore((x) => !x)}>
         <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
           <Field label="Confidence"><Choice label="Confidence" value={f.confidence} options={CONFIDENCE as [EntityDetail["confidence"], string][]} onChange={set("confidence")} /></Field>

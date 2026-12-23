@@ -225,18 +225,35 @@ test("New note asks for what its type needs, and saves only that", async () => {
   await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
   await page.getByRole("button", { name: "New note" }).click();
   const form = page.getByRole("dialog", { name: "New note" });
-  const type = form.getByRole("combobox", { name: "Type" });
+  const field = (name) => form.getByRole("combobox", { name, exact: true });
+  const offers = (name) => form.getByRole("listbox", { name: `Suggestions for ${name}` });
+  const type = field("Type");
   assert.deepEqual(await type.locator("option").allInnerTexts(), ["Project", "Note", "Topic", "Goal", "Person", "Place", "Organization"]);
-  // a project: where it goes and what it is for
+  // a project: where it goes (found by part of its name) and what it is for
   await form.getByRole("textbox", { name: "Name" }).fill("Sam Reed");
-  await form.getByRole("combobox", { name: "Inside" }).selectOption("project:acme");
-  assert.equal(await form.getByRole("textbox", { name: "Relationship" }).count(), 0);
+  await field("Inside").fill("acme");
+  await offers("Inside").getByRole("option", { name: "Acme Notes" }).click();
+  assert.equal(await field("Inside").inputValue(), "Acme Notes");
+  assert.equal(await field("Relationship").count(), 0);
   // a person: who they are to you; what was typed stays, and Inside is gone
   await type.selectOption("person");
   assert.equal(await form.getByRole("textbox", { name: "Name" }).inputValue(), "Sam Reed");
-  assert.equal(await form.getByRole("combobox", { name: "Inside" }).count(), 0);
-  await form.getByRole("textbox", { name: "Relationship" }).fill("friend");
-  await form.getByRole("textbox", { name: "Write-up" }).fill("Plays bass.");
+  assert.equal(await field("Inside").count(), 0);
+  // a relationship is finished from the keyboard, and Enter on a suggestion does not send the form
+  await field("Relationship").fill("frie");
+  await field("Relationship").press("ArrowDown");
+  await field("Relationship").press("Enter");
+  assert.equal(await field("Relationship").inputValue(), "friend");
+  // Notes is the markdown editor, and [[ finds what to link to
+  const notes = form.getByRole("textbox", { name: "Notes" });
+  await notes.pressSequentially("Plays bass.");
+  await notes.press("Control+a");
+  await form.getByRole("button", { name: "Bold" }).click();
+  await notes.press("End");
+  await notes.pressSequentially(" On [[Acme No");
+  await offers("links").getByRole("option", { name: /^Acme Notes/ }).first().waitFor();
+  await notes.press("Enter");
+  assert.equal(await notes.inputValue(), "**Plays bass.** On [[Acme Notes]]");
   await form.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/\/notes\/entry\/person(%3A|:)sam-reed$/);
   await page.getByText("Plays bass.").waitFor();
@@ -247,12 +264,56 @@ test("New note asks for what its type needs, and saves only that", async () => {
   await type.selectOption("note");
   await form.getByRole("textbox", { name: "Name" }).fill("Pricing");
   assert.equal(await form.getByRole("textbox", { name: "Detail" }).inputValue(), "", "the form starts empty again");
-  await form.getByRole("combobox", { name: "Inside" }).selectOption("project:acme");
+  await field("Inside").fill("acme");
+  await field("Inside").press("Enter"); // the best match
+  assert.equal(await field("Inside").inputValue(), "Acme Notes");
   const box = await form.getByRole("button", { name: "Create" }).boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 360, `Create is on screen: ${JSON.stringify(box)}`);
   await form.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/\/notes\/note(%3A|:)pricing$/);
   await tree.getByRole("link", { name: "Pricing" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the edit page finishes tags, types and who does it with what is already used", async () => {
+  const page = await h.open("/notes?type=person");
+  const offers = (name) => page.getByRole("listbox", { name: `Suggestions for ${name}` });
+  const add = async (name, rel, tags) => {
+    await page.getByRole("button", { name: "New note" }).click({ timeout: 15_000 });
+    const form = page.getByRole("dialog", { name: "New note" });
+    await form.getByRole("textbox", { name: "Name" }).fill(name);
+    await form.getByRole("combobox", { name: "Relationship" }).fill(rel);
+    await form.getByRole("combobox", { name: "Tags" }).fill(tags);
+    await form.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("heading", { name, level: 2 }).waitFor();
+  };
+  await add("Kim Lee", "drum tech", "crew, touring");
+  await add("Jo Park", "", "");
+  await page.getByRole("link", { name: "Edit" }).or(page.getByRole("button", { name: "Edit" })).first().click();
+  // a type somebody already has comes before the common ones
+  const type = page.getByRole("combobox", { name: "Type", exact: true });
+  await type.click();
+  assert.equal(await offers("Type").getByRole("option").first().innerText(), "drum tech");
+  await offers("Type").getByRole("option", { name: "drum tech" }).click();
+  assert.equal(await type.inputValue(), "drum tech");
+  // tags, one at a time; one that is there is not offered again
+  const tags = page.getByRole("combobox", { name: "Tags", exact: true });
+  await tags.fill("cr");
+  await offers("Tags").getByRole("option", { name: "crew" }).click();
+  assert.equal(await tags.inputValue(), "crew, ");
+  await tags.press("End");
+  await tags.pressSequentially("t");
+  await offers("Tags").getByRole("option", { name: "touring" }).waitFor();
+  assert.equal(await offers("Tags").getByRole("option", { name: "crew" }).count(), 0);
+  await tags.press("Escape");
+  assert.equal(await offers("Tags").count(), 0);
+  // who does a new to-do
+  await page.goto(new URL("/todos", page.url()).href);
+  const who = page.getByRole("combobox", { name: "Who does it" });
+  await who.fill("cla", { timeout: 15_000 });
+  await offers("Who does it").getByRole("option", { name: "claude" }).click();
+  assert.equal(await who.inputValue(), "claude");
   assert.deepEqual(page.errors, []);
   await page.close();
 });
