@@ -106,6 +106,10 @@ pub(crate) struct UpdaterStatus {
     /// Why it cannot work (`unavailable`): no Docker socket, no compose file.
     #[serde(default)]
     pub problem: Option<String>,
+    /// Settings this release's compose file has and the install's own does not, comma separated (empty: none, or not known).
+    /// An upgrade never changes that file.
+    #[serde(default)]
+    pub compose_missing: String,
     /// How the last upgrade it ran ended: `done`, `failed` (nothing changed) or `rolled_back`.
     #[serde(default)]
     pub last: Option<LastUpgrade>,
@@ -331,6 +335,7 @@ impl Updates {
                 "available": available,
                 "busy": busy,
                 "problem": st.as_ref().and_then(|s| s.problem.clone()),
+                "compose_missing": st.as_ref().map(|s| s.compose_missing.clone()).filter(|m| !m.is_empty()),
                 "last": st.as_ref().and_then(|s| s.last.as_ref()).map(|l| json!({
                     "result": l.result, "version": l.version, "message": l.message, "at": l.at,
                 })),

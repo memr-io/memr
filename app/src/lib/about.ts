@@ -27,6 +27,8 @@ export interface UpdatesView {
     busy: boolean;
     /** Why a running updater cannot work (no Docker socket, ...). */
     problem?: string | null;
+    /** Settings the release's compose file has and this install's lacks, comma separated (null: none, or not known). */
+    compose_missing?: string | null;
     last: UpgradeResult | null;
   };
 }
@@ -68,6 +70,13 @@ export function manualImagesCommand(latest: string | null): string {
 /** How to get the updater on an install that has none (its compose file is older) or whose updater is stopped. */
 export const ENABLE_UPDATER = "docker run --rm ghcr.io/memr-io/memrd compose > compose.yaml && docker compose up -d";
 
+/**
+ * Replaces an old compose file with the one the running version came with (from the image already here, so nothing unchecked is
+ * fetched), keeping the old one beside it.
+ */
+export const refreshComposeCommand = (current: string): string =>
+  `cp compose.yaml compose.yaml.bak && docker run --rm ghcr.io/memr-io/memrd${/^\d+\.\d+\.\d+$/.test(current) ? `:${current}` : ""} compose > compose.new && mv compose.new compose.yaml && docker compose up -d`;
+
 const ago = (secs: number): string => {
   if (secs < 90) return "just now";
   if (secs < 5400) return `${Math.round(secs / 60)} minutes ago`;
@@ -106,6 +115,10 @@ export function describeUpdates(v: UpdatesView, nowSecs: number) {
     byHand: behind && failed ? `An updater from before 0.1.16 cannot update itself. Once, by hand: set MEMR_VERSION=${v.current} in .env (a line MEMR_VERSION=${v.current}), then run docker compose up -d. After that it keeps up on its own.` : "",
     /** One line with what each part runs, when the updater reported it. */
     versions: vs ? `Service ${vs.service}, database image ${vs.database ?? "unknown"}, updater ${vs.updater && vs.updater !== "unknown" ? vs.updater : "unknown"}.` : "",
+    /** The compose file is older than the version running: upgrades replace images, never that file. */
+    composeOld: up.compose_missing
+      ? `Your compose.yaml is from an older version. Upgrades don't change that file, and it doesn't have: ${up.compose_missing}. What those settings do won't work until they are in it.`
+      : "",
     /** Why there is nobody to install it. */
     noUpdater: up.available
       ? ""

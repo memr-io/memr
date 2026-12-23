@@ -12,7 +12,7 @@ export { describeDates, bounds, formatDigits } from "../lib/dates.js";
 export * as mdops from "../lib/mdedit-ops.js";
 export * from "../lib/editor-data.js";
 export {
-  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, manualImagesCommand, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps,
+  about, checkNow, connectToken, describeUpdates, ENABLE_UPDATER, MANUAL_COMMANDS, manualImagesCommand, refreshComposeCommand, setAutoUpgrade, updatesView, upgradeNow, upgradeSteps,
   type UpdatesView, type UpgradeStage,
 } from "../lib/about.js";
 export { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "../lib/memrio.js";

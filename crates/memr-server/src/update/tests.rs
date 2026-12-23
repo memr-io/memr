@@ -195,6 +195,13 @@ fn view_says_what_the_app_needs() {
     beat(&handoff, 1000, "upgrading", None);
     let v = u.view(1100);
     assert_eq!(v["upgrader"]["busy"], true);
+    assert_eq!(v["upgrader"]["compose_missing"], Value::Null);
+    std::fs::write(
+        handoff.join("status.json"),
+        json!({"ts": 1000, "state": "idle", "compose_missing": "SSL_CERT_DIR"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(u.view(1010)["upgrader"]["compose_missing"], "SSL_CERT_DIR");
     // not configured at all: a clone, `cargo run`, hosted
     let none = Updates::new(&home, Some(&handoff.join("nope")), "0.1.7");
     assert_eq!(none.view(1000)["upgrader"]["configured"], false);
