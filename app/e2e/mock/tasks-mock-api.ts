@@ -115,7 +115,7 @@ const impl = {
     return impl.entity(n.id);
   },
   async addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, any>; subkind?: string; parent_id?: string }) {
-    const id = `${e.kind}:${e.name.toLowerCase().replace(/\W+/g, "-")}`; notes.push({ id, kind: e.kind, name: e.name, detail: e.detail, subkind: e.subkind, parent: e.parent_id, status: e.meta?.status, due: e.meta?.due, assignee: e.meta?.assignee }); return delay({ id });
+    const id = `${e.kind}:${e.name.toLowerCase().replace(/\W+/g, "-")}`; notes.push({ id, kind: e.kind, name: e.name, detail: e.detail, subkind: e.subkind, parent: e.parent_id, status: e.meta?.status, due: e.meta?.due, assignee: e.meta?.assignee, tags: e.meta?.tags }); return delay({ id });
   },
   async find(q: string) {
     const has = (s: string) => s.toLowerCase().includes(q.toLowerCase());

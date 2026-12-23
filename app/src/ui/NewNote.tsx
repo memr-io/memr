@@ -8,9 +8,12 @@ import { EMPTY_NOTE, insideOptions, newNote, noteForm, type NewNoteFields } from
 import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
 import { api } from "../core/shared";
+import { useSubkinds, useTags } from "../core/used-words";
 import { Btn, Meta } from "./bits";
 import { Choice, Field, Input } from "./form";
+import { MdEditor } from "./MdEditor";
 import { useSay } from "./status";
+import { PickOne, SuggestInput } from "./Suggest";
 import { size, useTheme } from "./theme";
 
 const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
@@ -34,6 +37,8 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
   const picked = kinds.includes(kind) ? kind : kinds[0] ?? "note";
   const form = noteForm(picked);
   const pages = q.data?.body.type === "pages" ? insideOptions(q.data.body.nodes) : [];
+  const subkinds = useSubkinds(picked);
+  const tags = useTags(picked);
   const add = useMutation({
     mutationFn: (e: ReturnType<typeof newNote>) => api.addEntity(e),
     onSuccess: (r, e) => {
@@ -57,10 +62,10 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
             <ScrollView style={styles.scroll} contentContainerStyle={styles.fields} keyboardShouldPersistTaps="handled">
               {kinds.length > 1 ? <Field label="Type"><Choice label="Type" value={picked} options={kinds.map((k) => [k, noteForm(k).title] as [string, string])} onChange={setKind} /></Field> : null}
               <Field label="Name"><Input label="Name" value={f.name} onChangeText={set("name")} onSubmitEditing={submit} autoFocus /></Field>
-              {form.subkind ? <Field label={form.subkind.label}><Input {...form.subkind} value={f.subkind} onChangeText={set("subkind")} onSubmitEditing={submit} /></Field> : null}
-              {form.tags ? <Field label={form.tags.label}><Input {...form.tags} value={f.tags} onChangeText={set("tags")} onSubmitEditing={submit} /></Field> : null}
-              {form.inside && pages.length ? <Field label="Inside"><Choice label="Inside" value={f.inside} options={[["", "Nothing (top level)"], ...pages]} onChange={set("inside")} /></Field> : null}
-              <Field label={form.detail.label}><Input {...form.detail} value={f.detail} onChangeText={set("detail")} multiline numberOfLines={4} style={styles.detail} /></Field>
+              {form.subkind ? <Field label={form.subkind.label}><SuggestInput {...form.subkind} value={f.subkind} onChange={set("subkind")} words={subkinds} onSubmit={submit} /></Field> : null}
+              {form.tags ? <Field label={form.tags.label}><SuggestInput {...form.tags} many value={f.tags} onChange={set("tags")} words={tags.words} onOpen={tags.onOpen} onSubmit={submit} /></Field> : null}
+              {form.inside && pages.length ? <Field label="Inside"><PickOne label="Inside" value={f.inside} none="Nothing (top level)" options={pages.map(([id, name]) => ({ id, name }))} onChange={set("inside")} /></Field> : null}
+              <Field label={form.detail.label}><MdEditor {...form.detail} value={f.detail} onChange={set("detail")} rows={7} /></Field>
             </ScrollView>
             {add.error ? <Meta>{errorText(add.error)}</Meta> : null}
             <View style={styles.buttons}>
@@ -76,10 +81,9 @@ export function NewNote({ first, open }: { first?: string; open: (kind: string, 
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.35)" },
-  sheet: { gap: 12, padding: 16, borderWidth: 1, borderRadius: 14, width: "100%", maxWidth: 480, maxHeight: "100%" },
+  sheet: { gap: 12, padding: 16, borderWidth: 1, borderRadius: 14, width: "100%", maxWidth: 680, maxHeight: "100%" },
   // out into the form's own padding, so the outline of the field being typed in is not cut off at the sides
   scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -8 },
   fields: { gap: 12, paddingHorizontal: 8, paddingBottom: 4 },
-  detail: { minHeight: 88, textAlignVertical: "top" },
   buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
 });

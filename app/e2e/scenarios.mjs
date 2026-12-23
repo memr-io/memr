@@ -213,8 +213,8 @@ export const scenarios = [
       await page.getByText("1 event links to it.").waitFor(T);
       await page.getByRole("button", { name: "Merge into…" }).click();
       const pick = page.getByLabel("Merge into", { exact: true });
-      await page.waitForFunction((id) => [...document.querySelectorAll('select[aria-label="Merge into"] option')].some((o) => o.value === id), found, T);
-      await pick.selectOption(found);
+      await pick.fill(`${tag} Sherman Theater (Str`);
+      await page.getByRole("option", { name: `${tag} Sherman Theater (Stroudsburg)` }).click(T);
       page.once("dialog", (dlg) => dlg.accept());
       await page.getByRole("button", { name: "Merge", exact: true }).click();
       await page.waitForFunction(() => /\/notes(\?|\/|$)/.test(location.pathname), null, T);

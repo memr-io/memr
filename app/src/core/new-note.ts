@@ -25,10 +25,10 @@ const FORMS: Record<string, NoteForm> = {
   goal: { title: "Goal", inside: true, detail: { label: "Detail", placeholder: "What reaching it looks like" } },
   person: {
     title: "Person", inside: false, subkind: { label: "Relationship", placeholder: SUBKIND_HINT.person },
-    tags: { label: "Tags", placeholder: "Comma separated, e.g. wife, spouse" }, detail: { label: "Write-up", placeholder: "Who they are" },
+    tags: { label: "Tags", placeholder: "Comma separated, e.g. wife, spouse" }, detail: { label: "Notes", placeholder: "Who they are" },
   },
-  place: { title: "Place", inside: false, subkind: { label: "Kind of place", placeholder: SUBKIND_HINT.place }, detail: { label: "Write-up", placeholder: "What it is to you" } },
-  org: { title: "Organization", inside: false, subkind: { label: "Kind of organization", placeholder: SUBKIND_HINT.org }, detail: { label: "Write-up", placeholder: "What it is to you" } },
+  place: { title: "Place", inside: false, subkind: { label: "Kind of place", placeholder: SUBKIND_HINT.place }, detail: { label: "Notes", placeholder: "What it is to you" } },
+  org: { title: "Organization", inside: false, subkind: { label: "Kind of organization", placeholder: SUBKIND_HINT.org }, detail: { label: "Notes", placeholder: "What it is to you" } },
 };
 
 export const noteForm = (kind: string): NoteForm => FORMS[kind] ?? { ...FORMS.note, title: kind.charAt(0).toUpperCase() + kind.slice(1) };
