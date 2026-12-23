@@ -50,6 +50,8 @@ export interface GraphProps {
   loading: boolean;
   /** Pan or zoom: the window is now [a, b], kept near the life (clampWindow). Called when a move settles, not at every step of it. */
   onWindow(a: number, b: number): void;
+  /** A swipe has set off, and will come to rest on [a, b] if it is left alone. */
+  onGlide?(a: number, b: number): void;
   onSelect(id: string): void;
   /** Lanes laid over the graph from elsewhere (ext().overlays): drawn read-only in their own rows under it. */
   overlays?: { lanes: OverlayLane[]; events: OverlayEvent[] };
@@ -60,7 +62,7 @@ type Tip = { e: Tipped; x: number; y: number; note?: string; mark?: OverlayMark 
 const dates = (e: Tipped) => describeDates(e as EventSummary);
 const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
 
-export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
+export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onGlide, onSelect, overlays }: GraphProps) {
   const t = useTheme();
   const reduce = useReducedMotion();
   const measure = useMeasure();
@@ -116,7 +118,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     const scale = new Animated.Value(s.scale);
     return { base, W: box.W, shift: new Animated.Value(s.shift), scale, unscale: Animated.divide(1, scale), last: s.scale };
   }, [w0, w1, box.W]);
-  const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow });
+  const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow, onGlide });
   // On a phone the system moves the views itself from here on, so a drawing being made never holds up the finger. (There is no
   // call that only says so; an animation of no length does.)
   useLayoutEffect(() => {
@@ -125,7 +127,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       Animated.timing(v, { toValue: to, duration: 0, useNativeDriver: true }).start();
   }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
+    shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow, onGlide };
     lastSlide.current = slide;
     held.current = { events, w0, w1 };
     drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder };
@@ -143,18 +145,18 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     // words and cards each follow the scale: left alone in a plain drag
     if (v.last !== s.scale) { v.last = s.scale; v.scale.setValue(s.scale); }
   };
+  /** The window `px` further along a glide. */
+  const further = (px: number): Win => {
+    const [a, b] = live.current, d = (px / (shown.current.W || 1)) * (b - a);
+    return clampWindow(a - d, b - d, shown.current.birth, Date.now());
+  };
   /** Asks for the drawing of the live window, or of one `ahead` pixels further along a glide. */
   const settle = (ahead = 0) => {
-    const { W, birth: from, onWindow: ask } = shown.current;
-    let next = live.current;
-    if (ahead) {
-      const d = (ahead / W) * (next[1] - next[0]);
-      next = clampWindow(next[0] - d, next[1] - d, from, Date.now());
-    }
+    const next = ahead ? further(ahead) : live.current;
     if (sameWin(next, asked.current)) return;
     asked.current = next;
     mine.current.push(next);
-    ask(next[0], next[1]);
+    shown.current.onWindow(next[0], next[1]);
   };
   const left = useRef(0); // how much further the glide goes, in pixels
   /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
@@ -207,6 +209,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     });
     glide.current = run;
     left.current = end;
+    shown.current.onGlide?.(...further(end));
     follow();
     run.start(({ finished }) => {
       if (glide.current !== run) return;

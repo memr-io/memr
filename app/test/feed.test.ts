@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, byYear, feedOrder, kindOfId } from "../src/core/feed.ts";
+import { addDays, byYear, covers, feedOrder, kindOfId } from "../src/core/feed.ts";
 
 const ev = (id: string, start: string | null) => ({ id, start }) as never;
 
@@ -25,4 +25,13 @@ test("what is coming up runs the same way as the years under it", () => {
   const feed = { past: ["2014", "2026"], upcoming: ["2027-01", "2027-06"] };
   assert.deepEqual(feedOrder(feed, false), { past: ["2026", "2014"], upcoming: ["2027-06", "2027-01"] }, "newest first: from the furthest ahead down");
   assert.deepEqual(feedOrder(feed, true), feed);
+});
+
+test("events are not loaded again while what was asked for has them all", () => {
+  const wide = { from: "2000-01-01", to: "2020-01-01", min: 3 };
+  assert.ok(covers(wide, wide));
+  assert.ok(covers(wide, { from: "2005-01-01", to: "2010-01-01", min: 3 }));
+  assert.ok(!covers(wide, { from: "2005-01-01", to: "2010-01-01", min: 1 }), "more detail");
+  assert.ok(!covers(wide, { from: "1999-12-31", to: "2010-01-01", min: 3 }));
+  assert.ok(!covers(wide, { from: "2005-01-01", to: "2020-01-02", min: 3 }));
 });

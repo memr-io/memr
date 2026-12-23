@@ -239,12 +239,13 @@ test("a tap on a gliding graph stops it and opens nothing", async () => {
 });
 
 test("a hard swipe never runs off what is drawn, or stops short, however slowly it is drawn", async () => {
+  const loads = (page) => page.evaluate(() => window.__mock.calls.slice(window.loadsBefore).filter(([name]) => name.startsWith("range")).length);
   // several at once: what went wrong took a few tries to show
   const went = await Promise.all([1, -1, 1, -1].map(async (dir) => {
-    const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true });
+    const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true, mock: { faults: { range: { ms: 250 } } } });
     await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
     for (let i = 0; i < 5; i++) await page.getByRole("button", { name: "Zoom in" }).click();
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(1000);
     const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
     // Every redraw takes 80 ms, as on a phone. At each frame: how far it has slid, and how much of the graph has no drawing under it.
     await page.evaluate(() => {
@@ -256,7 +257,7 @@ test("a hard swipe never runs off what is drawn, or stops short, however slowly 
         if (svg.contains(this) && performance.now() - last > 30) { const t = performance.now(); while (performance.now() - t < 80); last = performance.now(); }
         return set.apply(this, a);
       };
-      Object.assign(window, { slid: 0, bare: 0 });
+      Object.assign(window, { slid: 0, bare: 0, loadsBefore: window.__mock.calls.length });
       const frame = () => {
         const now = at(), r = svg.getBoundingClientRect();
         window.slid += now - was; was = now;
@@ -272,14 +273,17 @@ test("a hard swipe never runs off what is drawn, or stops short, however slowly 
     await touch("touchStart", 0);
     for (const i of [1, 2, 3]) { await touch("touchMove", i); await page.waitForTimeout(16); }
     await touch("touchEnd", 3.5);
+    await page.waitForTimeout(100);
+    const early = await loads(page);
     await page.waitForTimeout(3500);
-    const r = await page.evaluate(() => ({ slid: Math.round(Math.abs(window.slid)), bare: Math.round(window.bare) }));
+    const r = { early, loads: await loads(page), ...await page.evaluate(() => ({ slid: Math.round(Math.abs(window.slid)), bare: Math.round(window.bare) })) };
     assert.deepEqual(page.errors, []);
     await page.close();
     return r;
   }));
   for (const r of went) {
     assert.ok(r.bare < 2, `always drawn: ${JSON.stringify(went)}`);
+    assert.ok(r.early === 1 && r.loads === 1, `all it passes is loaded once, as it sets off: ${JSON.stringify(went)}`);
     assert.ok(r.slid > 1000, `and it goes all the way: ${JSON.stringify(went)}`);
   }
 });

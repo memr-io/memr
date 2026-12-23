@@ -29,3 +29,8 @@ export const addDays = (iso: string, days: number): string => {
 export function feedOrder<T>(feed: { past: T[]; upcoming: T[] }, oldestFirst: boolean): { past: T[]; upcoming: T[] } {
   return oldestFirst ? feed : { past: [...feed.past].reverse(), upcoming: [...feed.upcoming].reverse() };
 }
+
+/** Events to load: from one day to another, down to an importance. */
+export type Ask = { from: string; to: string; min: number };
+/** Whether what `a` loads has all of `b` in it, at the same detail. */
+export const covers = (a: Ask, b: Ask) => a.min === b.min && a.from <= b.from && a.to >= b.to;
