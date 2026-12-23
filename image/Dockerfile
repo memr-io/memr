@@ -18,7 +18,7 @@
 # (`docker inspect postgres:17-alpine`). Multi-arch: build with buildx for linux/amd64 and linux/arm64.
 # The base image and both extensions are pinned: the base by digest, the extensions by the commit their release tag points to (a tag can
 # be moved; the build stops if it was).
-ARG PG_IMAGE=postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+ARG PG_IMAGE=postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 
 FROM ${PG_IMAGE} AS build
 ARG PGVECTOR_REF=v0.8.2
@@ -32,6 +32,8 @@ RUN git clone --depth 1 --branch ${PG_CRON_REF} https://github.com/citusdata/pg_
  && cd /src/pg_cron && test "$(git rev-parse HEAD)" = "${PG_CRON_COMMIT}" && make with_llvm=no && make with_llvm=no install DESTDIR=/out
 
 FROM ${PG_IMAGE} AS slim
+# Alpine's security fixes that the pinned base does not have yet, as minimum versions; drop a line once the base ships it.
+RUN apk add --no-cache 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' 'krb5-libs>=1.22.5-r0'
 COPY --from=build /out/ /
 COPY pgmq/pgmq.control pgmq/pgmq--1.5.1.sql pg_net/pg_net.control pg_net/pg_net--0.20.4.sql /usr/local/share/postgresql/extension/
 COPY initdb/ /docker-entrypoint-initdb.d/
