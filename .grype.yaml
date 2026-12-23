@@ -4,4 +4,62 @@
 # vulnerability, package and version, so it stops matching as soon as the
 # package moves, and the scan then shows anything new. Remove a rule once the
 # base image ships the fixed version.
-ignore: []
+ignore:
+  # Compiled into docker compose (5.8.1) and cosign (3.1.7) in memr-updater, the
+  # newest releases on 2026-12-23: CPU or memory exhaustion in Go's standard
+  # library and x/net, fixed in Go 1.27.5 and x/net 0.64.0. Accepted by Kyle on
+  # 2026-12-23 until upstream releases a rebuild.
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7038
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7038
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7051
+    package:
+      name: golang.org/x/net
+      version: v0.60.0
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
