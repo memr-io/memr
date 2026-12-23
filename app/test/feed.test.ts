@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, byYear, kindOfId } from "../src/core/feed.ts";
+import { addDays, byYear, feedOrder, kindOfId } from "../src/core/feed.ts";
 
 const ev = (id: string, start: string | null) => ({ id, start }) as never;
 
@@ -19,4 +19,10 @@ test("ids say what they are", () => {
 test("adding days crosses months and years", () => {
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
   assert.equal(addDays("2026-02-28", 1), "2026-03-01");
+});
+
+test("what is coming up runs the same way as the years under it", () => {
+  const feed = { past: ["2014", "2026"], upcoming: ["2027-01", "2027-06"] };
+  assert.deepEqual(feedOrder(feed, false), { past: ["2026", "2014"], upcoming: ["2027-06", "2027-01"] }, "newest first: from the furthest ahead down");
+  assert.deepEqual(feedOrder(feed, true), feed);
 });

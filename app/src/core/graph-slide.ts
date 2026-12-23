@@ -8,6 +8,18 @@ export function nearestDot<D extends { cx: number; y: number }>(dots: readonly D
   return best;
 }
 
+/** Where a finger was (`x`, pixels) at a time (`t`, ms). */
+export interface Moved { t: number; x: number }
+/** How fast a finger was going as it lifted at `now`, in pixels per ms: over its last tenth of a second, so one uneven step does
+ *  not decide it. 0 when it had stopped first, or was only creeping. */
+export function flingSpeed(moves: readonly Moved[], now: number): number {
+  const late = moves.filter((m) => now - m.t <= 100);
+  const first = late[0], last = late[late.length - 1];
+  if (!first || last.t <= first.t || now - last.t > 60) return 0;
+  const v = (last.x - first.x) / (last.t - first.t);
+  return Math.abs(v) < 0.1 ? 0 : Math.max(-8, Math.min(8, v));
+}
+
 export type Win = [number, number];
 /** `scale` about the middle of the box, then `shift` pixels to the right. */
 export interface Slide { shift: number; scale: number }

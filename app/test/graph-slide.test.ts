@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nearestDot, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { flingSpeed, nearestDot, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
 import { buildScene, estimate } from "../src/core/graph-scene.ts";
 
 const W = 400;
@@ -14,6 +14,17 @@ const seen = (t: number, drawn: Win, live: Win) => {
 test("a slid drawing shows each moment where a fresh one would", () => {
   for (const live of [[0, 100], [20, 120], [-30, 70], [25, 75], [-20, 160]] as Win[])
     for (const t of [0, 37, 100]) assert.ok(Math.abs(seen(t, [0, 100], live) - ((t - live[0]) / (live[1] - live[0])) * W) < 1e-6, `${live} ${t}`);
+});
+
+test("a swipe has the speed it ended with; one held still first, or a creep, has none", () => {
+  const at = (v: number) => Array.from({ length: 20 }, (_, i) => ({ t: i * 10, x: i * 10 * v }));
+  assert.ok(Math.abs(flingSpeed(at(1.5), 195) - 1.5) < 1e-9);
+  assert.ok(Math.abs(flingSpeed(at(-2), 195) + 2) < 1e-9);
+  assert.equal(flingSpeed(at(1.5), 300), 0, "held before lifting");
+  assert.equal(flingSpeed(at(0.05), 195), 0);
+  assert.equal(flingSpeed(at(50), 195), 8, "never absurdly fast");
+  assert.equal(flingSpeed([], 0), 0);
+  assert.equal(flingSpeed([{ t: 5, x: 9 }], 6), 0);
 });
 
 test("it is drawn again near its edge or when stretched, and not before", () => {
