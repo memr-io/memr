@@ -5,7 +5,7 @@ import { createElement, useEffect, useRef, useState } from "react";
 import { Linking, Platform, Text, View } from "react-native";
 import {
   BUNDLE_URL, ENABLE_UPDATER, MANUAL_COMMANDS, MAX_NAME, about, checkNow, connectToken, connectionView, describeConnection, describeImport,
-  describeUpdates, disconnect, exportAll, exportFileName, importerFor, manualImagesCommand, saveFile, saveUrl, setAutoUpgrade,
+  describeUpdates, disconnect, exportAll, exportFileName, importerFor, manualImagesCommand, refreshComposeCommand, saveFile, saveUrl, setAutoUpgrade,
   caps, ext, setInstallName, startConnecting, updatesView, upgradeNow, upgradeSteps, type ConnectionView, type ImportReport, type UpdatesView, type UpgradeStage,
 } from "../../core/shared";
 import { Btn } from "../bits";
@@ -279,6 +279,13 @@ export function AboutTab() {
       <H>Updates</H>
       <Text role="status"><P>{headline}</P></Text>
       {d ? <P tone="hint">{[d.checked, d.versions, d.failure, d.byHand].filter(Boolean).join(" ")}</P> : null}
+      {v && d?.composeOld ? (
+        <View style={{ gap: 6 }}>
+          <P>{d.composeOld}</P>
+          <P tone="hint">To replace it with this version's, run this in its folder. The old one is kept as compose.yaml.bak: copy over anything you had changed in it.</P>
+          <Cmd text={refreshComposeCommand(v.current)} />
+        </View>
+      ) : null}
       {stage ? <Steps stage={stage} /> : null}
       <Result text={problem} error />
       <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>

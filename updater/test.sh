@@ -59,6 +59,7 @@ case "$1" in
     shift
     while [ "$#" -gt 0 ]; do case "$1" in -p|--project-directory|--env-file|-f) shift 2 ;; *) break ;; esac; done
     case "$1" in
+      exec) [ -f "$SB/release-compose.yaml" ] && cat "$SB/release-compose.yaml"; exit $? ;;
       ps) case "$*" in *" db"*) [ -f "$SB/dbrunning" ] && echo cid-db ;; *) echo "cid-$(cat "$SB/running")" ;; esac ;;
       run)
         case "$*" in
@@ -88,13 +89,13 @@ echo "cosign $*" >> "$SB/calls"
 # the real cosign fails on a read-only filesystem unless it is told where to keep its trust cache
 [ -n "${TUF_ROOT:-}" ] || { echo "Error: getting Rekor public keys: creating cached local store: mkdir /root/.sigstore: read-only file system" >&2; exit 1; }
 echo "TUF_ROOT=$TUF_ROOT" >> "$SB/calls"
-[ -z "${STUB_COSIGN_FAIL:-}" ] || exit 1
+[ -z "${STUB_COSIGN_FAIL:-}" ] || { echo "Error: ${STUB_COSIGN_ERR:-no signatures found}" >&2; echo "error during command execution: x" >&2; exit 1; }
 if [ "$1" = verify-attestation ]; then
   # stand-in for the provenance check: the same identity as the signature, the SLSA v1 type, and a policy that pins the statement
   img=$2; ver=$(cat "$SB/pulled_version"); args=" $* "; pol=
   while [ "$#" -gt 0 ]; do [ "$1" = --policy ] && pol=$2; shift; done
   { echo "$pol"; tr '\n\t' '  ' < "$pol"; echo; } >> "$SB/policies"   # not in calls: "Definition" would read as "init"
-  [ -z "${STUB_ATT_FAIL:-}" ] || exit 1
+  [ -z "${STUB_ATT_FAIL:-}" ] || { echo "Error: no matching attestations" >&2; exit 1; }
   case $args in *" --type slsaprovenance1 "*) ;; *) exit 1 ;; esac
   case $args in *" --certificate-identity https://github.com/memr-io/memr/.github/workflows/release.yml@refs/tags/v$ver "*) ;; *) exit 1 ;; esac
   case $args in *" --certificate-oidc-issuer https://token.actions.githubusercontent.com "*) ;; *) exit 1 ;; esac
@@ -167,10 +168,33 @@ check "failed" [ "$(last result)" = failed ]
 check "the old version still runs" [ "$(running)" = 0.1.7 ]
 check "nothing was pulled, backed up or started" hasnt "$SB/calls" "docker pull"
 check "no pin was written" [ -z "$(pin)" ]
+check "it says why" has "$SB/updates/last.json" "could not be verified. The reason given: no signatures found"
+check "all cosign said is in the log" has "$SB/out" "cosign: error during command execution"
+mk; STUB_COSIGN_FAIL=1 STUB_COSIGN_ERR='getting key: Get "https://tuf-repo-cdn.sigstore.dev/13.root.json": tls: failed to verify certificate: x509: certificate signed by unknown authority' run 0.1.8
+check "a network that inspects TLS: says so, and what to set" has "$SB/updates/last.json" "not trusted (x509: certificate signed by unknown authority).*VPN.*MEMR_EXTRA_CA_FILE"
+check "...and status.json is still JSON" [ "$(last result)" = failed ]
+mk; STUB_COSIGN_FAIL=1 STUB_COSIGN_ERR='GET https://ghcr.io/v2/x: MANIFEST_UNKNOWN: manifest unknown' run 0.1.8
+check "a version that is not there: says so" has "$SB/updates/last.json" "is not published"
+mk; STUB_COSIGN_FAIL=1 STUB_COSIGN_ERR='Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host' run 0.1.8
+check "no network: says so" has "$SB/updates/last.json" "network could not be reached.*no such host"
+
+echo "# a compose file from an older release"
+missing() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["compose_missing"])' "$SB/updates/status.json"; }
+REL="$HERE/../compose.release.yaml"
+mk; cp "$REL" "$SB/release-compose.yaml"; cp "$REL" "$SB/project/compose.yaml"; run 0.1.8
+check "the release's own file lacks nothing" [ -z "$(missing)" ]
+mk; cp "$REL" "$SB/release-compose.yaml"; grep -v 'SSL_CERT_DIR\|extra-ca.pem' "$REL" > "$SB/project/compose.yaml"; echo "# SSL_CERT_DIR: not set" >> "$SB/project/compose.yaml"; run 0.1.8
+check "names what is missing (a comment does not count)" [ "$(missing)" = "/etc/memr/extra-ca.pem, SSL_CERT_DIR" ]
+check "and logs it" has "$SB/out" "from an older release. It does not have: /etc/memr/extra-ca.pem, SSL_CERT_DIR"
+mk; printf '    environment:\n      MEMR_AUTH: x\n' > "$SB/release-compose.yaml"; printf '    environment:\n      - MEMR_AUTH=token\n' > "$SB/project/compose.yaml"; run 0.1.8
+check "variables written as a list count" [ -z "$(missing)" ]
+mk; run 0.1.8
+check "a service that cannot say: no warning" [ -z "$(missing)" ]
 
 echo "# the build provenance does not verify"
 mk; STUB_ATT_FAIL=1 run 0.1.8
 check "failed" [ "$(last result)" = failed ]
+check "it says why" has "$SB/updates/last.json" "The reason given: no matching attestations"
 check "it says it was the provenance" has "$SB/updates/last.json" "build provenance of ghcr.io/memr-io/memrd:0.1.8 could not be verified"
 check "nothing was pulled, backed up or started" hasnt "$SB/calls" "docker pull" && hasnt "$SB/calls" backup
 check "the old version still runs, no pin" [ "$(running)" = 0.1.7 ] && [ -z "$(pin)" ]

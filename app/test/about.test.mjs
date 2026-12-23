@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { describeUpdates, upgradeSteps, manualImagesCommand } = await import("../src/lib/about.ts");
+const { describeUpdates, upgradeSteps, manualImagesCommand, refreshComposeCommand } = await import("../src/lib/about.ts");
 
 const view = (over = {}, up = {}) => ({
   current: "0.1.7", latest: "0.1.7", update_available: false, checked_at: 1000, check_error: null, auto: false,
@@ -105,4 +105,11 @@ test("the hand upgrade moves a pinned version to the newest one first, and takes
   );
   assert.equal(manualImagesCommand(null), "docker compose pull && docker compose up -d");
   assert.equal(manualImagesCommand("0.1.26'; rm -rf ~; '"), "docker compose pull && docker compose up -d");
+});
+
+test("a compose file from an older version: says what it lacks and how to replace it", () => {
+  assert.equal(describeUpdates(view(), 1010).composeOld, "");
+  assert.match(describeUpdates(view({}, { compose_missing: "SSL_CERT_DIR" }), 1010).composeOld, /older version.*doesn't have: SSL_CERT_DIR/);
+  assert.match(refreshComposeCommand("0.3.9"), /^cp compose\.yaml compose\.yaml\.bak && docker run --rm ghcr\.io\/memr-io\/memrd:0\.3\.9 compose > compose\.new/);
+  assert.doesNotMatch(refreshComposeCommand("0.3.9; rm -rf ~"), /rm -rf/);
 });

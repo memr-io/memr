@@ -49,6 +49,8 @@ HANDING=   # when the helper was started, until this container is replaced (it r
 HANDVER=
 BACKUP_SINCE=
 PRUNED=
+MISSING=       # settings the release's compose file has and this install's does not (see compose_check)
+MISSING_AT=0   # when that was last looked at
 # cosign keeps a cache of Sigstore's trust root under $HOME/.sigstore, and this container's filesystem is read-only: with
 # nowhere to write it fails ("mkdir /root/.sigstore: read-only file system") and nothing can ever be verified. /tmp is a tmpfs.
 TUF_ROOT=${TUF_ROOT:-/tmp/tuf}
@@ -58,7 +60,7 @@ ENVFILE="$PROJECT/.env"
 log() { echo "updater: $*"; }
 now() { date +%s; }
 # Text that is safe inside a JSON string: printable, no quotes or backslashes, short.
-clean() { printf '%s' "$1" | tr -d '\000-\037"\\' | cut -c1-300; }
+clean() { printf '%s' "$1" | tr -d '\000-\037"\\' | cut -c1-600; }
 
 atomic() { # atomic <file>  (content on stdin)
   cat > "$1.tmp" && mv "$1.tmp" "$1"
@@ -71,7 +73,7 @@ LAST=null
 status() {
   p=null
   [ -n "${2:-}" ] && p="\"$(clean "$2")\""
-  printf '{"ts":%s,"state":"%s","updater":"%s","db":"%s","problem":%s,"last":%s}\n' "$(now)" "$1" "$(clean "$SELF")" "$(clean "$DBV")" "$p" "$LAST" | atomic "$STATE/status.json"
+  printf '{"ts":%s,"state":"%s","updater":"%s","db":"%s","problem":%s,"compose_missing":"%s","last":%s}\n' "$(now)" "$1" "$(clean "$SELF")" "$(clean "$DBV")" "$p" "$(clean "$MISSING")" "$LAST" | atomic "$STATE/status.json"
 }
 
 # finish <done|failed|rolled_back> <version> <message>
@@ -172,15 +174,51 @@ behind() {
   return 1
 }
 
+# compose_check: an upgrade replaces images and never the person's compose file, so a file from an older release can lack settings
+# the running one relies on. The service carries its release's file (`memrd compose`): every variable a container is given there,
+# and everything mounted under /etc/memr, should appear somewhere in this install's. MISSING gets the names that do not.
+compose_keys() { # stdin: a compose file; its variable names and /etc/memr mounts, comments left out
+  sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' | sed -n \
+    -e 's/^[[:space:]]\{1,\}\([A-Z][A-Z0-9_]*\):.*/\1/p' \
+    -e 's/^[[:space:]]*-[[:space:]]*["'"'"']\{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' \
+    -e 's/.*:\(\/etc\/memr\/[A-Za-z0-9._-]*\).*/\1/p' | sort -u
+}
+compose_check() {
+  [ $(( $(now) - MISSING_AT )) -ge "${MEMR_COMPOSE_CHECK_EVERY:-600}" ] || return 0
+  MISSING_AT=$(now); MISSING=
+  want=$(dc exec -T memr /memrd compose 2>/dev/null | compose_keys)
+  [ -n "$want" ] || return 0   # the service is not up, or is too old to say
+  have=$(compose_keys < "$PROJECT/$COMPOSE_FILE_NAME")
+  for k in $want; do
+    printf '%s\n' "$have" | grep -Fxq -- "$k" || MISSING="${MISSING:+$MISSING, }$k"
+  done
+  [ -z "$MISSING" ] || log "$COMPOSE_FILE_NAME is from an older release. It does not have: $MISSING"
+}
+
+# why <file>: what cosign printed when a check failed, as a sentence (the callers log all of it).
+why() {
+  raw=$(sed -n 's/^Error: //p' "$1" | head -n1)
+  [ -n "$raw" ] || raw=$(grep -v '^[[:space:]]*$' "$1" | tail -n1)
+  end=$(printf '%s' "$raw" | tail -c 200)
+  case $raw in
+    *tls:*x509:*) printf ' The connection was not trusted (%s). A VPN or proxy that inspects TLS does this: turn it off for the upgrade, or set MEMR_EXTRA_CA_FILE in .env to its root certificate.' "x509:${raw##*x509:}" ;;
+    *MANIFEST_UNKNOWN* | *"manifest unknown"*) printf ' That version is not published (a release takes some minutes to build).' ;;
+    *"dial tcp"* | *"no such host"* | *"i/o timeout"* | *"deadline exceeded"* | *"TLS handshake timeout"*) printf ' The network could not be reached: %s' "$end" ;;
+    ?*) printf ' The reason given: %s' "$end" ;;
+  esac
+}
+
 # fetch <image> <version>: check the Sigstore signature, pull by the digest it covers, tag that image <image>:<version>.
 # On failure it sets WHY and returns 1; nothing running has been touched.
 fetch() {
   img=$1; fv=$2
   log "verifying the signature on $img:$fv"
+  err=$(mktemp) || { WHY="Could not write to /tmp."; return 1; }
   out=$(cosign verify "$img:$fv" \
     --certificate-identity "https://github.com/$SIGNER/.github/workflows/release.yml@refs/tags/v$fv" \
-    --certificate-oidc-issuer "$ISSUER" 2>/dev/null) \
-    || { WHY="The signature on $img:$fv could not be verified."; return 1; }
+    --certificate-oidc-issuer "$ISSUER" 2>"$err") \
+    || { sed 's/^/updater: cosign: /' "$err"; WHY="The signature on $img:$fv could not be verified.$(why "$err")"; rm -f "$err"; return 1; }
+  rm -f "$err"
   digest=$(printf '%s' "$out" | sed -n 's/.*"docker-manifest-digest":"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' | head -n1)
   [ -n "$digest" ] || { WHY="The signature did not name an image digest."; return 1; }
   # cosign 2 names the repository, cosign 3 the reference it was asked about (repository:tag): either must be our image
@@ -220,11 +258,11 @@ CUE
     --certificate-identity "https://github.com/$SIGNER/.github/workflows/release.yml@refs/tags/v$pv" \
     --certificate-oidc-issuer "$ISSUER" \
     --certificate-github-workflow-repository "$SIGNER" \
-    --certificate-github-workflow-ref "refs/tags/v$pv" >/dev/null 2>&1
+    --certificate-github-workflow-ref "refs/tags/v$pv" >/dev/null 2>"$pdir/err"
   rc=$?
+  [ "$rc" = 0 ] || { sed 's/^/updater: cosign: /' "$pdir/err"; WHY="The build provenance of $pimg:$pv could not be verified (it must say the image was built by the release workflow of $SIGNER from the tag v$pv).$(why "$pdir/err")"; }
   rm -rf "$pdir"
-  [ "$rc" = 0 ] || { WHY="The build provenance of $pimg:$pv could not be verified (it must say the image was built by the release workflow of $SIGNER from the tag v$pv)."; return 1; }
-  return 0
+  return "$rc"
 }
 
 # Runs in the backup service's container (it has the backups volume; this one does not). $1 how many to keep, $2 the time this
@@ -417,9 +455,9 @@ turn() {
   if [ -f "$STATE/request" ]; then
     v=$(head -n1 "$STATE/request" | tr -d '[:space:]')
     rm -f "$STATE/request"
-    if ready; then upgrade "$v"; else finish failed "$v" "The updater could not reach Docker or the compose file. Nothing was changed."; fi
+    if ready; then upgrade "$v"; MISSING_AT=0; else finish failed "$v" "The updater could not reach Docker or the compose file. Nothing was changed."; fi
   fi
-  if [ -n "$HANDING" ]; then status upgrading; elif ready; then DBV=$(db_version); status idle; fi
+  if [ -n "$HANDING" ]; then status upgrading; elif ready; then DBV=$(db_version); compose_check; status idle; fi
 }
 
 mkdir -p "$STATE" 2>/dev/null
