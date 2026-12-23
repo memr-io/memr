@@ -52,9 +52,9 @@ export function NamespaceButton({ small }: { small?: boolean }) {
   const router = useRouter();
   const ns = useNamespaces();
   if (!ns) return null;
-  const current = ns.all.find((n) => n.id === ns.active)?.name ?? "Namespace";
+  const current = ns.all.find((n) => n.id === ns.active)?.name ?? "Space";
   return (
-    <Pressable role="button" aria-label={`Namespace: ${current}`} hitSlop={12} onPress={() => router.push("/namespaces" as never)}
+    <Pressable role="button" aria-label={`Space: ${current}`} hitSlop={12} onPress={() => router.push("/namespaces" as never)}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 150, minHeight: small ? 18 : 36, paddingHorizontal: small ? 0 : 6, opacity: pressed ? 0.5 : 1 })}>
       <Text numberOfLines={1} style={{ color: small ? t.muted : t.accent, fontSize: small ? size.small : size.body, flexShrink: 1 }}>{current}</Text>
       <Disclosure open color={small ? t.muted : t.accent} />
@@ -73,12 +73,12 @@ export function NamespaceSwitcher() {
   const create = async () => { if (name.trim()) await ns.create(name.trim()); };
   const input = [styles.box, { color: t.ink, borderColor: t.grid, backgroundColor: t.page }];
 
-  const options: [string, string][] = [...all.map((n) => [n.id, n.name] as [string, string]), ...(canAdd ? [[ADD, "Add a namespace…"] as [string, string]] : [])];
+  const options: [string, string][] = [...all.map((n) => [n.id, n.name] as [string, string]), ...(canAdd ? [[ADD, "Add a space…"] as [string, string]] : [])];
   const cancel = () => { setAdding(false); setName(""); };
   const addForm = (
     <View style={styles.row}>
-      <TextInput value={name} onChangeText={setName} onSubmitEditing={create} autoFocus placeholder="New namespace name"
-        placeholderTextColor={t.muted} accessibilityLabel="New namespace name" style={[input, Platform.OS === "web" ? { minWidth: 160 } : styles.sheetInput]} editable={!busy} />
+      <TextInput value={name} onChangeText={setName} onSubmitEditing={create} autoFocus placeholder="New space name"
+        placeholderTextColor={t.muted} accessibilityLabel="New space name" style={[input, Platform.OS === "web" ? { minWidth: 160 } : styles.sheetInput]} editable={!busy} />
       <Pressable role="button" onPress={create} disabled={busy} style={[styles.btn, { backgroundColor: t.accent }]}><Text style={{ color: t.page, fontSize: size.small }}>Add</Text></Pressable>
       <Pressable role="button" onPress={cancel} style={styles.btn}><Text style={{ color: t.ink, fontSize: size.small }}>Cancel</Text></Pressable>
     </View>
@@ -87,17 +87,17 @@ export function NamespaceSwitcher() {
   if (Platform.OS === "web") {
     if (adding) return addForm;
     return createElement("select", {
-      "aria-label": "Namespace", value: active, disabled: busy, title: ns.note,
+      "aria-label": "Space", value: active, disabled: busy, title: ns.note,
       onChange: (e: { target: { value: string } }) => void choose(e.target.value),
       style: { ...webSelectStyle(input as never, size.small, "5px 8px"), maxWidth: 200, flexShrink: 1 },
     }, options.map(([v, text]) => createElement("option", { key: v, value: v }, text)));
   }
   // A phone: one button with the current namespace's name, opening the system menu of them all.
-  const current = all.find((n) => n.id === active)?.name ?? "Namespace";
+  const current = all.find((n) => n.id === active)?.name ?? "Space";
   return (
     <>
-      <NativeMenu title="Namespace" options={options.map(([v, text]) => ({ id: v, title: text, on: v === active }))} onPick={(id) => void choose(id)}>
-        <View role="button" aria-label={`Namespace: ${current}`} hitSlop={8} style={[styles.menuButton, { borderColor: t.grid, opacity: busy ? 0.5 : 1 }]}>
+      <NativeMenu title="Space" options={options.map(([v, text]) => ({ id: v, title: text, on: v === active }))} onPick={(id) => void choose(id)}>
+        <View role="button" aria-label={`Space: ${current}`} hitSlop={8} style={[styles.menuButton, { borderColor: t.grid, opacity: busy ? 0.5 : 1 }]}>
           <Text numberOfLines={1} style={{ color: t.ink, fontSize: size.small, flexShrink: 1 }}>{current}</Text>
           <Disclosure open color={t.muted} />
         </View>
@@ -105,7 +105,7 @@ export function NamespaceSwitcher() {
       <Modal visible={adding} transparent animationType="fade" onRequestClose={cancel}>
         <Pressable style={styles.scrim} onPress={cancel} accessibilityLabel="Close">
           <Pressable style={[styles.sheet, { backgroundColor: t.raised, borderColor: t.grid }]} onPress={() => {}}>
-            <Text role="heading" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>Add a namespace</Text>
+            <Text role="heading" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>Add a space</Text>
             {addForm}
           </Pressable>
         </Pressable>
