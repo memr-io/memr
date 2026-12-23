@@ -1513,8 +1513,9 @@ async fn find_project(cx: &mut Ctx<'_>, pages: &str, project: &str) -> Result<Fo
         .next();
     if proj.is_none() {
         let pat = format!("%{}%", project.replace(['%', '_'], " "));
-        let found = cx.q(&format!("select to_jsonb(e) from ({pages} and type in ('project','topic','goal') and title ilike $2 limit 6) e"), &[&ns, &pat]).await?;
         let want = project.trim().to_lowercase();
+        // an exact name comes first, so the limit never cuts it off; then by title, so the answer is the same every time
+        let found = cx.q(&format!("select to_jsonb(e) from ({pages} and type in ('project','topic','goal') and (title ilike $2 or lower(title) = $3) order by lower(title) = $3 desc, title, id limit 6) e"), &[&ns, &pat, &want]).await?;
         let exact: Vec<&Value> = found
             .iter()
             .filter(|p| txt(&p["title"]).to_lowercase() == want)

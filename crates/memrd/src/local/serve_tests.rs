@@ -345,6 +345,67 @@ async fn get_update_search_and_open_project_answer_as_documented() {
             .to_string()
             .contains(proj2["id"].as_str().unwrap())
     );
+    // more matches than the answer lists: always the same ones, in title order, and an exact name is still found
+    for n in ["f", "e", "d", "c", "b", "a", "g_h"] {
+        tool(
+            &app,
+            "add",
+            json!({"kind": "project", "name": format!("Many{tag} {n}")}),
+        )
+        .await;
+    }
+    let exact = tool(
+        &app,
+        "add",
+        json!({"kind": "project", "name": format!("zz Many{tag}")}),
+    )
+    .await;
+    let o = tool(
+        &app,
+        "open_project",
+        json!({"project": format!("many{tag}")}),
+    )
+    .await;
+    let names: Vec<&str> = o["ambiguous"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    let want: Vec<String> = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|n| format!("Many{tag} {n}"))
+        .collect();
+    assert_eq!(names, want, "{o}");
+    let short = tool(
+        &app,
+        "add",
+        json!({"kind": "project", "name": format!("y{tag}y")}),
+    )
+    .await;
+    for n in ["1", "2", "3", "4", "5", "6", "7"] {
+        tool(
+            &app,
+            "add",
+            json!({"kind": "project", "name": format!("A{n} y{tag}y")}),
+        )
+        .await;
+    }
+    for (name, id) in [
+        (format!("ZZ many{tag}"), &exact["id"]),
+        (format!("Y{tag}y"), &short["id"]),
+    ] {
+        let o = tool(&app, "open_project", json!({"project": name})).await;
+        assert_eq!(&o["project"]["id"], id, "the exact name wins: {o}");
+    }
+    // an underscore in a name is not a wildcard, and the name is still found
+    let o = tool(
+        &app,
+        "open_project",
+        json!({"project": format!("Many{tag} g_h")}),
+    )
+    .await;
+    assert_eq!(o["project"]["name"], format!("Many{tag} g_h"), "{o}");
     let e = tool_text(
         &app,
         "open_project",
