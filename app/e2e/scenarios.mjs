@@ -141,7 +141,11 @@ export const scenarios = [
       const graph = page.locator('[aria-label^="Timeline graph"]');
       await graph.waitFor(T);
       await page.getByRole("button", { name: /, .*\b\d{4}\b/ }).first().waitFor(T); // a card: "<title>, <dates>"
-      const axis = await graph.innerText();
+      // what is on screen: the graph is drawn a screen past each edge, and its labels out there are in the page too
+      const axis = await graph.evaluate((g) => {
+        const box = g.getBoundingClientRect();
+        return [...g.querySelectorAll('div[dir="auto"]')].filter((l) => { const r = l.getBoundingClientRect(); return r.right > box.left && r.left < box.right; }).map((l) => l.textContent).join("\n");
+      });
       assert.ok(/19\d\d|20\d\d/.test(axis), `no years on the axis: ${axis.slice(0, 200)}`);
       assert.ok(!/\b1900\b/.test(axis), `the window still starts at the 1900 placeholder: ${axis.slice(0, 200)}`);
       await nav.getByRole("tab", { name: /To-dos/ }).click();
