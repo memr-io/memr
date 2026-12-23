@@ -5,14 +5,17 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { ext, type OverlayLane } from "../../core/shared";
 import { Btn, Tag } from "../bits";
+import { usePhone } from "../phone";
 import { useTheme } from "../theme";
 import { P, Result, msg } from "./bits";
-import { Swatch } from "./Lanes";
+import { RowMenu } from "./RowMenu";
+import { Swatch } from "./Swatch";
 
 const byPosition = (a: OverlayLane, b: OverlayLane) => (a.position ?? 0) - (b.position ?? 0) || a.label.localeCompare(b.label);
 
 export function OverlayLanes() {
   const t = useTheme();
+  const phone = usePhone();
   const qc = useQueryClient();
   const overlays = ext().overlays;
   const q = useQuery({ queryKey: ["overlay-lanes"], enabled: !!overlays, queryFn: () => overlays!.list() });
@@ -49,13 +52,21 @@ export function OverlayLanes() {
               <Swatch color={l.color ?? t.muted} label={`Color of ${name(l)}`} onPick={(c) => void change(() => overlays.set(l.id, { color: c }))} />
               <Text style={{ color: t.ink, flex: 1, minWidth: 140 }}>{name(l)}</Text>
               {l.shown ? null : <Tag text="hidden" />}
-              <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                <Btn text="↑" label={`Move ${l.label} up`} onPress={() => move(i, i - 1)} disabled={i === 0 || busy} />
-                <Btn text="↓" label={`Move ${l.label} down`} onPress={() => move(i, i + 1)} disabled={i === added.length - 1 || busy} />
-                <Btn text={l.shown ? "Hide" : "Show"} label={`${l.shown ? "Hide" : "Show"} ${l.label}`} onPress={() => void change(() => overlays.set(l.id, { shown: !l.shown }))} />
-                <Btn text="Reset color" label={`Reset the color of ${l.label}`} onPress={() => void change(() => overlays.set(l.id, { color: null }))} />
-                <Btn text="Remove" label={`Remove ${l.label}`} onPress={() => void change(() => overlays.remove(l.id))} />
-              </View>
+              {phone ? <RowMenu name={l.label} busy={busy} actions={[
+                i > 0 && { id: "up", title: "Move up", run: () => move(i, i - 1) },
+                i < added.length - 1 && { id: "down", title: "Move down", run: () => move(i, i + 1) },
+                { id: "hide", title: l.shown ? "Hide" : "Show", run: () => void change(() => overlays.set(l.id, { shown: !l.shown })) },
+                { id: "reset", title: "Reset color", run: () => void change(() => overlays.set(l.id, { color: null })) },
+                { id: "remove", title: "Remove", danger: true, run: () => void change(() => overlays.remove(l.id)) },
+              ]} /> : (
+                <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <Btn text="↑" label={`Move ${l.label} up`} onPress={() => move(i, i - 1)} disabled={i === 0 || busy} />
+                  <Btn text="↓" label={`Move ${l.label} down`} onPress={() => move(i, i + 1)} disabled={i === added.length - 1 || busy} />
+                  <Btn text={l.shown ? "Hide" : "Show"} label={`${l.shown ? "Hide" : "Show"} ${l.label}`} onPress={() => void change(() => overlays.set(l.id, { shown: !l.shown }))} />
+                  <Btn text="Reset color" label={`Reset the color of ${l.label}`} onPress={() => void change(() => overlays.set(l.id, { color: null }))} />
+                  <Btn text="Remove" label={`Remove ${l.label}`} onPress={() => void change(() => overlays.remove(l.id))} />
+                </View>
+              )}
             </View>
           ))}
         </View>

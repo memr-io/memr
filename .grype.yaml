@@ -5,22 +5,61 @@
 # package moves, and the scan then shows anything new. Remove a rule once the
 # base image ships the fixed version.
 ignore:
-  # Compiled into the docker CLI binary of the docker:cli base (memr-updater).
-  # The newest docker:cli digest (2026-12-08) still ships these versions; the
-  # fixes are klauspost/compress 1.20.2 and moby/go-archive 0.3.0.
-  - vulnerability: GO-2026-6865
+  # Compiled into docker compose (5.8.1) and cosign (3.1.7) in memr-updater, the
+  # newest releases on 2026-12-23: CPU or memory exhaustion in Go's standard
+  # library and x/net, fixed in Go 1.27.5 and x/net 0.64.0. Accepted by Kyle on
+  # 2026-12-23 until upstream releases a rebuild.
+  - vulnerability: GO-2026-7037
     package:
-      name: github.com/klauspost/compress
-      version: v1.20.1
+      name: stdlib
+      version: go1.27.4
       type: go-module
-  # The same finding under its GitHub advisory id (alias of GO-2026-6865).
-  - vulnerability: GHSA-fpmh-frq8-7rj8
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7037
     package:
-      name: github.com/klauspost/compress
-      version: v1.20.1
+      name: stdlib
+      version: go1.27.4
       type: go-module
-  - vulnerability: GHSA-hfg8-hc9c-6c3h
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7038
     package:
-      name: github.com/moby/go-archive
-      version: v0.2.0
+      name: stdlib
+      version: go1.27.4
       type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7038
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.4
+      type: go-module
+      location: /usr/local/bin/cosign
+  - vulnerability: GO-2026-7051
+    package:
+      name: golang.org/x/net
+      version: v0.60.0
+      type: go-module
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose

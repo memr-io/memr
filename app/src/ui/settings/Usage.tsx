@@ -1,12 +1,26 @@
 // Usage: how an assistant finds your notes (tool calls, missed searches, which notes it reads), from the deployment's report.
 import { useQuery } from "@tanstack/react-query";
-import { Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { api, describeUsage } from "../../core/shared";
 import { size, useTheme } from "../theme";
+import { usePhone } from "../phone";
 import { H, P, msg } from "./bits";
 
 function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
   const t = useTheme();
+  // a phone has no room for five columns: each row is its name, with the rest named in a line under it
+  if (usePhone()) {
+    return (
+      <View role="list">
+        {rows.map(([name, ...rest], j) => (
+          <View role="listitem" key={j} style={{ gap: 3, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.grid }}>
+            <Text style={{ color: t.ink, fontSize: size.body }}>{name}</Text>
+            <Text style={{ color: t.muted, fontSize: size.small, lineHeight: 18 }}>{rest.map((v, i) => `${head[i + 1]}: ${v}`).join(" · ")}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
   const cell = (c: string | number, i: number, strong = false) => (
     <Text key={i} style={{ flex: i === 0 ? 3 : 1, color: strong ? t.ink2 : t.ink, fontWeight: strong ? "600" : "400", fontSize: size.small, textAlign: i === 0 ? "left" : "right" }}>{c}</Text>
   );

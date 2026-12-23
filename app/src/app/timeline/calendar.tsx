@@ -14,9 +14,14 @@ import { errorText } from "../../core/notes";
 import { api, plain, type LaneDef } from "../../core/shared";
 import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
+import { NotLoaded } from "../../ui/NotLoaded";
+import { Chevron } from "../../ui/icons";
+import { MonthSwipe } from "../../ui/MonthSwipe";
+import { touch, usePhone } from "../../ui/phone";
 import { EventRow } from "../../ui/EventRow";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";
 import { Screen } from "../../ui/Screen";
+import { calendarDay } from "../../ui/timeline-view";
 import { TimelineViews } from "../../ui/TimelineViews";
 import { size, useTheme, type Theme } from "../../ui/theme";
 
@@ -34,7 +39,14 @@ const weekdays = (week: string[], style: "short" | "narrow") => week.map((d) => 
 export default function Calendar() {
   const t = useTheme();
   const router = useRouter();
-  const p = useLocalSearchParams<{ m?: string; d?: string }>();
+  const phone = usePhone();
+  const address = useLocalSearchParams<{ m?: string; d?: string }>();
+  // The month and day are the page's address in a browser. The phone app keeps them here, as there is no address to see, and one written
+  // on every tap would make each wait for the navigation; an address that names them still picks them.
+  const [here, setHere] = useState(address);
+  useEffect(() => { if (phone && (address.m || address.d)) setHere({ m: address.m, d: address.d }); }, [phone, address.m, address.d]);
+  const p = phone ? here : address;
+  const show = phone ? (to: { m?: string; d?: string }) => setHere((was) => ({ ...was, ...to })) : router.setParams;
   const now = today();
   const ym = parseMonth(p.m ?? (p.d && DAY.test(p.d) ? p.d.slice(0, 7) : undefined), now);
   const grid = monthGrid(ym);
@@ -50,10 +62,38 @@ export default function Calendar() {
   // The picked day: the address's, else today in today's month, else the month's first day with something on it.
   const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].length);
   const picked = p.d && DAY.test(p.d) && p.d >= first && p.d <= last ? p.d : now.startsWith(ym) ? now : busy ?? `${ym}-01`;
-  const go = (m: string, d?: string) => router.setParams({ m, d });
-  const pick = (d: string) => router.setParams({ m: d.startsWith(ym) ? ym : d.slice(0, 7), d });
+  const go = (m: string, d?: string) => show({ m, d });
+  const pick = (d: string) => show({ m: d.startsWith(ym) ? ym : d.slice(0, 7), d });
+  useEffect(() => { if (phone) calendarDay.picked = picked; }, [phone, picked]);
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
+  const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
+  const sometime = placed.sometime.length ? (
+    <View><Group title={`Sometime in ${monthName(ym)}`} count={placed.sometime.length} />{placed.sometime.map((e) => <EventRow key={e.id} e={e} />)}</View>
+  ) : null;
+  // The phone app: the month's name and its arrows over a grid that also turns with a swipe; the picked day's events come right under it.
+  if (phone) {
+    const step = (label: string, n: number) => (
+      <Pressable role="button" aria-label={label} onPress={() => go(shiftMonth(ym, n))} style={({ pressed }) => ({ width: touch.target, height: touch.target, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.4 : 1 })}><Chevron left={n < 0} size={24} color={t.accent} /></Pressable>
+    );
+    return (
+      <Screen title="Timeline" bare>
+        <View style={{ flexDirection: "row", alignItems: "center", marginRight: -10 }}>
+          <Text role="heading" aria-level={3} aria-live="polite" style={{ flex: 1, color: t.ink, fontSize: 20, fontWeight: "700" }}>{monthName(ym)}</Text>
+          {ym !== now.slice(0, 7) || picked !== now ? <Btn text="Today" onPress={() => show({ m: now.slice(0, 7), d: now })} /> : null}
+          {step("Previous month", -1)}{step("Next month", 1)}
+        </View>
+        {failed}
+        <MonthSwipe onTurn={(n) => go(shiftMonth(ym, n))}>
+          <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+            <Month grid={grid} ym={ym} now={now} picked={picked} placed={placed} lanes={lanes} wide={wide} t={t} onPick={pick} loading={q.isPending} bare />
+          </View>
+        </MonthSwipe>
+        {q.data ? <DayList day={picked} items={placed.days[picked] ?? []} /> : null}
+        {sometime}
+      </Screen>
+    );
+  }
 
   return (
     <Screen title="Timeline">
@@ -63,13 +103,11 @@ export default function Calendar() {
         <Btn text="‹" label="Previous month" onPress={() => go(shiftMonth(ym, -1))} />
         <Btn text="›" label="Next month" onPress={() => go(shiftMonth(ym, 1))} />
         <Text role="heading" aria-level={3} aria-live="polite" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>{monthName(ym)}</Text>
-        <Btn text="Today" onPress={() => router.setParams({ m: now.slice(0, 7), d: now })} />
+        <Btn text="Today" onPress={() => show({ m: now.slice(0, 7), d: now })} />
         <Btn text="Add event" tone="primary" onPress={() => router.push(`/event/new?start=${picked}` as never)} />
       </View>
-      {q.error ? <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View> : null}
-      {placed.sometime.length ? (
-        <View><Group title={`Sometime in ${monthName(ym)}`} count={placed.sometime.length} />{placed.sometime.map((e) => <EventRow key={e.id} e={e} />)}</View>
-      ) : null}
+      {failed}
+      {sometime}
       <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         <Month grid={grid} ym={ym} now={now} picked={picked} placed={placed} lanes={lanes} wide={wide} t={t} onPick={pick} loading={q.isPending} />
       </View>
@@ -78,9 +116,11 @@ export default function Calendar() {
   );
 }
 
-function Month({ grid, ym, now, picked, placed, lanes, wide, t, onPick, loading }: {
+function Month({ grid, ym, now, picked, placed, lanes, wide, t, onPick, loading, bare }: {
   grid: string[][]; ym: string; now: string; picked: string; placed: MonthEvents; lanes: LaneDef[]; wide: boolean; t: Theme;
   onPick: (d: string) => void; loading: boolean;
+  /** Without the lines around the days (the phone app). */
+  bare?: boolean;
 }) {
   const host = useRef<ComponentRef<typeof View>>(null);
   // Arrow keys move the picked day (a week up or down), Home and End go to the week's ends; focus follows the picked day,
@@ -111,16 +151,16 @@ function Month({ grid, ym, now, picked, placed, lanes, wide, t, onPick, loading 
 
   return (
     <View ref={host} role="group" aria-label={`${monthName(ym)}. Arrow keys move between days.`} aria-busy={loading}
-      style={{ borderWidth: 1, borderColor: t.grid, borderRadius: 8, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", backgroundColor: t.surface }} aria-hidden>
+      style={bare ? undefined : { borderWidth: 1, borderColor: t.grid, borderRadius: 8, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", backgroundColor: bare ? undefined : t.surface }} aria-hidden>
         {weekdays(grid[0], wide ? "short" : "narrow").map((w, i) => (
           <Text key={i} style={{ flex: 1, textAlign: "center", paddingVertical: 6, color: t.muted, fontSize: 12, fontWeight: "600" }}>{w}</Text>
         ))}
       </View>
       {grid.map((week) => (
-        <View key={week[0]} style={{ flexDirection: "row", borderTopWidth: 1, borderColor: t.grid }}>
+        <View key={week[0]} style={{ flexDirection: "row", borderTopWidth: bare ? 0 : 1, borderColor: t.grid }}>
           {week.map((d, i) => (
-            <Day key={d} d={d} ym={ym} now={now} picked={picked === d} items={placed.days[d]} lanes={lanes} wide={wide} t={t} first={i === 0} onPick={onPick} />
+            <Day key={d} d={d} ym={ym} now={now} picked={picked === d} items={placed.days[d]} lanes={lanes} wide={wide} t={t} first={i === 0} onPick={onPick} bare={bare} />
           ))}
         </View>
       ))}
@@ -128,9 +168,9 @@ function Month({ grid, ym, now, picked, placed, lanes, wide, t, onPick, loading 
   );
 }
 
-function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
+function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick, bare }: {
   d: string; ym: string; now: string; picked: boolean; items: MonthEvents["days"][string]; lanes: LaneDef[]; wide: boolean; t: Theme;
-  first: boolean; onPick: (d: string) => void;
+  first: boolean; onPick: (d: string) => void; bare?: boolean;
 }) {
   const inMonth = d.startsWith(ym);
   const isToday = d === now;
@@ -142,13 +182,13 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick }: {
       // react-native-web passes `focused` too; the focus ring is the style guide's 2px accent outline
       style={(({ focused }: { focused?: boolean }) => ({
         flex: 1, minWidth: 0, minHeight: wide ? 96 : 52, padding: 4, gap: 3,
-        borderLeftWidth: first ? 0 : 1, borderColor: t.grid,
-        backgroundColor: inMonth ? t.surface : t.page,
+        borderLeftWidth: first || bare ? 0 : 1, borderColor: t.grid,
+        backgroundColor: bare ? undefined : inMonth ? t.surface : t.page,
         outlineStyle: focused ? "solid" : undefined, outlineWidth: focused ? 2 : 0, outlineColor: t.accent, outlineOffset: -2,
       })) as never}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: wide ? "flex-start" : "center" }}>
         <Text style={{
-          minWidth: 24, height: 24, lineHeight: 24, borderRadius: 12, textAlign: "center", fontSize: size.small,
+          ...(bare ? { minWidth: 32, height: 32, lineHeight: picked && !isToday ? 29 : 32, borderRadius: 16, fontSize: 16 } : { minWidth: 24, height: 24, lineHeight: 24, borderRadius: 12, fontSize: size.small }), textAlign: "center", includeFontPadding: false,
           fontWeight: isToday || picked ? "700" : "400",
           color: isToday ? t.page : inMonth ? t.ink : t.muted, backgroundColor: isToday ? t.accent : "transparent",
           borderWidth: picked && !isToday ? 1.5 : 0, borderColor: t.accent,

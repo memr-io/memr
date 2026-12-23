@@ -85,7 +85,7 @@ const impl = {
     const refs = n.kind === "todo" ? { blockers: (n.blocked_by ?? []).map(ref).filter(Boolean), blocks: notes.filter((c) => c.blocked_by?.includes(n.id)).map((c) => ref(c.id)), blocked_by: n.blocked_by ?? [], project: parentOf(n) } : {};
     return delay({
       id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null, detail: n.detail ?? "", importance: 6, confidence: "confirmed", source: "", visibility: "private", sensitive: false,
-      meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: [], mentions: mentionsIn(n.detail ?? ""), backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
+      meta: { ...(n.status ? { status: n.status } : {}), ...(n.tags ? { tags: n.tags } : {}), ...(n.due ? { due: n.due } : {}), ...(n.assignee ? { assignee: n.assignee } : {}) }, events: byStart([...EV.values()].filter((e) => e.links.some((l: any) => l.entity_id === n.id))), mentions: mentionsIn(n.detail ?? ""), backlinks: notes.filter((c) => (c.detail ?? "").includes(`[[${n.name}]]`)).map((c) => ({ id: c.id, kind: c.kind, title: c.name })),
       ...refs, ...(todos ? { todos } : {}),
     } as unknown as EntityDetail);
   },
@@ -141,6 +141,10 @@ const EV = new Map<string, any>(EVENTS.map((e) => [e[0], { ...eventRow(e), detai
 for (const x of ((window as any).__mockInit?.events ?? []) as Record<string, any>[]) {
   EV.set(x.id, { ...eventRow([x.id, x.lane ?? "life", x.title, x.start, x.importance ?? 5] as never), detail: "", source: "", meta: {}, links: [], ...x });
 }
+// More notes a test seeds (window.__mockInit.notes): the fixture has no person, place or org.
+for (const n of ((window as any).__mockInit?.notes ?? []) as typeof notes) notes.push(n);
+// as the service sends the events of an entry and those inside an event: oldest first, those with no date last
+const byStart = (es: any[]) => es.sort((a, b) => (a.start ?? "9999").localeCompare(b.start ?? "9999"));
 const suggestAsked: string[] = []; // what the field asked for, read by the tests through window.__suggestAsked
 (globalThis as { __suggestAsked?: string[] }).__suggestAsked = suggestAsked;
 const filled: [string, string][] = []; // entries filled in by a suggestion's action, read through window.__filled
@@ -155,7 +159,7 @@ const mockExtra = {
   },
   async event(id: string) {
     const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
-    return delay({ ...e, links: e.links.map((l: any) => ({ ...l, name: byId(l.entity_id)?.name ?? l.entity_id })), children: [], tasks: [], mentions: {}, backlinks: [] });
+    return delay({ ...e, links: e.links.map((l: any) => ({ ...l, name: byId(l.entity_id)?.name ?? l.entity_id })), children: byStart([...EV.values()].filter((c) => c.parent_id === id)), tasks: [], mentions: {}, backlinks: [] });
   },
   // Extra lines for one event only (with a credit link), so a test sees the slot filled and every other card without it.
   async eventExtra(id: string, locale?: string) {

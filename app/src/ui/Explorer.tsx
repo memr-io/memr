@@ -2,7 +2,7 @@
 // Orgs, Topics, Goals...) with a count. On wide screens the Notes tab keeps one beside whatever it shows (NotesFrame, in
 // app/notes/_layout.tsx), so opening an entry from it changes only the page; an entry opened outside the tab has its own beside
 // it, with that entry marked and its branch or folder open. Arrow keys move through it on the web; a long folder shows its entries a page at a time.
-import { Link, useGlobalSearchParams, usePathname } from "expo-router";
+import { Link, useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useEntities } from "../core/editing";
@@ -10,12 +10,15 @@ import { entryPath } from "../core/markdown";
 import { useNotes } from "../core/notes";
 import { plain, type ProjectNode } from "../core/shared";
 import { FOLDER_PAGE, explorerFolders, explorerTop, folderKind, openFor, type Folder } from "../lib/explorer";
-import { Btn, Meta, Tag } from "./bits";
+import { Btn, Meta, PressRow, Tag } from "./bits";
 import { Busy } from "./Busy";
 import { NewNote } from "./NewNote";
+import { Chevron } from "./icons";
 import { useWide } from "./layout";
 import { Resizer, useWidth } from "./Resizer";
+import { touch, usePhone } from "./phone";
 import { size, useTheme } from "./theme";
+import { PhoneFold } from "./Trees";
 
 /** The same query as the notes outline, so the two share what was loaded. */
 const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
@@ -56,6 +59,8 @@ function onTreeKey(e: Key) {
 
 export function NoteExplorer({ currentId, openKind, big }: { currentId?: string; openKind?: string; big?: boolean }) {
   const t = useTheme();
+  const phone = usePhone();
+  const router = useRouter();
   const inNotes = useContext(InNotes);
   const q = useNotes(OUTLINE);
   const ents = useEntities();
@@ -79,9 +84,27 @@ export function NoteExplorer({ currentId, openKind, big }: { currentId?: string;
       {extra}
     </>
   );
+  // the phone app's: the whole row opens the entry, its fold is at the row's end
+  const phoneRow = (id: string, kind: string, name: string, depth: number, extra?: ReactNode) => (
+    <PressRow onPress={() => router.push(entryPath(kind, id) as never)} style={[styles.phoneLine, { paddingLeft: touch.pad + depth * 20 }]}>
+      <Text numberOfLines={2} style={{ flex: 1, color: t.ink, fontSize: size.body }}>{plain(name)}</Text>
+      {extra}
+    </PressRow>
+  );
   const note = (n: ProjectNode, depth: number): ReactNode => {
     const here = n.id === currentId;
     const isOpen = open.has(n.id);
+    if (phone) {
+      return (
+        <View key={n.id} role="listitem">
+          <View style={[styles.phoneRow, { borderBottomColor: t.grid }]}>
+            {phoneRow(n.id, n.kind, n.name, depth, n.open ? <Text aria-label={`${n.open} open to-dos`} style={{ color: t.accent, fontSize: 15, fontWeight: "600" }}>{n.open}</Text> : null)}
+            {n.children.length ? <PhoneFold id={n.id} name={n.name} folded={!isOpen} toggle={toggle} /> : <View style={{ width: 32 }} />}
+          </View>
+          {n.children.length && isOpen ? <View role="list">{n.children.map((c) => note(c, depth + 1))}</View> : null}
+        </View>
+      );
+    }
     return (
       <View key={n.id} role="listitem">
         <View style={row(here, depth)}>
@@ -99,6 +122,24 @@ export function NoteExplorer({ currentId, openKind, big }: { currentId?: string;
   const folder = (f: Folder) => {
     const isOpen = open.has(f.id);
     const limit = shown[f.id] ?? FOLDER_PAGE;
+    if (phone) {
+      return (
+        <View key={f.id} role="listitem">
+          <Pressable role="button" aria-expanded={isOpen} aria-label={`${f.label}, ${f.entries.length}`} onPress={() => toggle(f.id)}
+            style={({ pressed }) => [styles.phoneRow, styles.phoneFolder, { borderBottomColor: t.grid, backgroundColor: pressed ? t.pageAlt : "transparent" }]}>
+            <Text style={{ flex: 1, color: t.ink, fontSize: size.body, fontWeight: "600" }}>{f.label}</Text>
+            <Text style={{ color: t.muted, fontSize: 15 }}>{f.entries.length}</Text>
+            <View style={{ width: 48, alignItems: "center", transform: [{ rotate: isOpen ? "90deg" : "0deg" }] }}><Chevron size={20} color={t.muted} /></View>
+          </Pressable>
+          {isOpen ? (
+            <View role="list" aria-label={f.label}>
+              {f.entries.slice(0, limit).map((e) => <View key={e.id} role="listitem" style={[styles.phoneRow, { borderBottomColor: t.grid }]}>{phoneRow(e.id, e.kind, e.name, 1)}</View>)}
+              {f.entries.length > limit ? <View style={{ paddingVertical: 10, paddingLeft: 20, alignSelf: "flex-start" }}><Btn text={`Show ${Math.min(FOLDER_PAGE, f.entries.length - limit)} more`} onPress={() => setShown((s) => ({ ...s, [f.id]: limit + FOLDER_PAGE }))} /></View> : null}
+            </View>
+          ) : null}
+        </View>
+      );
+    }
     return (
       <View key={f.id} role="listitem">
         <Pressable role="button" aria-expanded={isOpen} aria-label={`${f.label}, ${f.entries.length}`} onPress={() => toggle(f.id)}
@@ -182,11 +223,13 @@ export function WithExplorer({ currentId, children }: { currentId?: string; chil
   const framed = useContext(Framed);
   const [shown, setShown] = useState(false);
   const w = useTreeWidth();
+  // the phone app has the tree on the Notes tab, one Back away
+  if (usePhone()) return children(null);
   if (!wide) {
     return children(
       <>
         <View style={{ alignSelf: "flex-start" }}><Btn text={shown ? "Hide note tree" : "Note tree"} onPress={() => setShown((x) => !x)} /></View>
-        {shown ? <View style={[styles.box, { borderColor: t.grid, backgroundColor: t.surface }]}><NoteExplorer currentId={currentId} /></View> : null}
+        {shown ? <View style={[styles.box, { width: "100%", borderColor: t.grid, backgroundColor: t.surface }]}><NoteExplorer currentId={currentId} /></View> : null}
       </>,
     );
   }
@@ -203,6 +246,9 @@ export function WithExplorer({ currentId, children }: { currentId?: string; chil
 }
 
 const styles = StyleSheet.create({
+  phoneRow: { flexDirection: "row", alignItems: "stretch", marginHorizontal: -touch.pad, borderBottomWidth: StyleSheet.hairlineWidth },
+  phoneLine: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 0, minHeight: 48 },
+  phoneFolder: { alignItems: "center", paddingLeft: touch.pad, minHeight: 50 },
   tree: { gap: 2 },
   line: { flexDirection: "row", alignItems: "flex-start", gap: 2, paddingVertical: 3, paddingRight: 6, borderLeftWidth: 2, borderLeftColor: "transparent", borderRadius: 4 },
   folder: { alignItems: "center", marginTop: 4 },

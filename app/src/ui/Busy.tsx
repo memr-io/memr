@@ -35,8 +35,9 @@ export function useUpdating(): boolean {
 }
 
 /** The header's "Updating…": a spinner and its label while a refresh runs; nothing otherwise. The status region itself is
- * always there (empty when idle), so a screen reader announces the label when it appears. */
-export function Updating() {
+ * always there (empty when idle), so a screen reader announces the label when it appears. `compact` (a phone's header, with
+ * no room for the words beside the search box): the spinner alone, or "…" with reduced motion, named for screen readers. */
+export function Updating({ compact }: { compact?: boolean }) {
   const t = useTheme();
   const reduce = useReducedMotion();
   const on = useUpdating();
@@ -44,8 +45,8 @@ export function Updating() {
     <View role="status" aria-live="polite" testID="updating" style={styles.pill}>
       {on ? (
         <>
-          {reduce ? null : <ActivityIndicator size="small" color={t.accent} />}
-          <Text style={{ color: t.accent, fontSize: size.small, fontWeight: "600" }}>Updating…</Text>
+          {reduce ? null : <ActivityIndicator size="small" color={t.accent} accessibilityLabel={compact ? "Updating…" : undefined} />}
+          {compact && !reduce ? null : <Text aria-label="Updating…" style={{ color: t.accent, fontSize: size.small, fontWeight: "600" }}>{compact ? "…" : "Updating…"}</Text>}
         </>
       ) : null}
     </View>

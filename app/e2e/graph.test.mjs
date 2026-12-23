@@ -7,7 +7,7 @@ let h;
 before(async () => { h = await start("dist-mock"); });
 after(async () => { await h?.close(); });
 
-const ticks = (page) => page.$$eval("svg text", (els) => els.map((e) => e.textContent).filter((t) => /^\d{4}$/.test(t)));
+const ticks = (page) => page.$$eval('[aria-label^="Timeline graph"] div[dir="auto"]', (els) => els.map((e) => e.textContent).filter((t) => /^\d{4}$/.test(t)));
 
 test("the graph fits the life, with cards for the milestones, and a card opens its event", async () => {
   const page = await h.open("/timeline/graph");
@@ -110,6 +110,56 @@ test("a pinch with one finger off the graph still zooms the graph, not the page"
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.visualViewport?.scale ?? 1), 1, "the page itself did not zoom");
   assert.notDeepEqual(await ticks(page), before, "the graph zoomed");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a drag slides the drawing at once and draws again only when it is let go", async () => {
+  const page = await h.open("/timeline/graph");
+  await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const graph = page.locator('[aria-label^="Timeline graph"]');
+  const box = await graph.boundingBox();
+  await page.waitForTimeout(600); // the events of the new window come in, and are drawn
+  // where a year's label is on screen, and how often the drawing's own parts are touched
+  const year = async () => { const l = graph.getByText("2010", { exact: true }); return (await l.boundingBox()).x; };
+  await page.evaluate(() => { window.__drawn = 0; new MutationObserver((ms) => { window.__drawn += ms.length; }).observe(document.querySelector('[aria-label^="Timeline graph"] svg'), { subtree: true, childList: true, attributes: true }); });
+  const x0 = await year();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height - 40, { steps: 10 });
+  const x1 = await year();
+  assert.ok(Math.abs(x1 - x0 - 100) <= 12, `the year follows the pointer: ${x0} → ${x1}`);
+  assert.equal(await page.evaluate(() => window.__drawn), 0, "nothing is drawn again on the way");
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__drawn > 0);
+  assert.ok(Math.abs((await year()) - x1) < 2, "and nothing jumps when it is");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a pinch moves words and cards apart without stretching them", async () => {
+  const page = await h.open("/timeline/graph", { viewport: PHONE, touch: true });
+  const card = page.getByRole("button", { name: /^Born, / });
+  await card.waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(600);
+  const graph = page.locator('[aria-label^="Timeline graph"]');
+  const box = await graph.boundingBox();
+  const year = (y) => graph.getByText(y, { exact: true }).boundingBox();
+  const before = { a: await year("2000"), b: await year("2010"), card: await card.boundingBox() };
+  // two fingers spread a little, and stay down: the drawing is only slid and stretched, not made again
+  const cdp = await page.context().newCDPSession(page);
+  const x = box.x + box.width / 2, y = box.y + box.height - 60;
+  const at = (d) => [{ x: x - d / 2, y, id: 1 }, { x: x + d / 2, y, id: 2 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(100) });
+  for (const d of [104, 108, 112, 116, 120, 125]) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(d) });
+  await page.waitForTimeout(50);
+  const during = { a: await year("2000"), b: await year("2010"), card: await card.boundingBox() };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert.ok(during.b.x - during.a.x > (before.b.x - before.a.x) * 1.1, `the years move apart: ${before.b.x - before.a.x} → ${during.b.x - during.a.x}`);
+  assert.ok(Math.abs(during.a.width - before.a.width) < 0.5, `a year keeps its width: ${before.a.width} → ${during.a.width}`);
+  assert.ok(Math.abs(during.card.width - before.card.width) < 0.5, `so does a card: ${before.card.width} → ${during.card.width}`);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

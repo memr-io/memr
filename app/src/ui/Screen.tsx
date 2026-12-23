@@ -3,7 +3,10 @@ import { createContext, useCallback, useRef, type ComponentRef, type ReactNode }
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { TABS } from "../core/routes";
 import { useDocTitle } from "./doc-title";
+import { useKeyboardRoom } from "./keyboard-room";
 import { useBack } from "./nav-trail";
+import { usePhone, type ScreenChrome } from "./phone";
+import { PhoneScreen } from "./PhoneScreen";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
@@ -13,8 +16,13 @@ const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/t
  *  its right edge from it, to grow past the text column, and a middle-button drag on a diagram scrolls it. */
 export const ScreenScroller = createContext<() => HTMLElement | null>(() => null);
 
-/** A screen's scrolling body with its title. */
-export function Screen({ title, children }: { title: string; children?: ReactNode }) {
+/** A screen's scrolling body with its title. The rest is for the phone app's header (PhoneScreen): a browser's screens draw their own
+ *  buttons in the page and leave it unused. */
+export function Screen(props: ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode }) {
+  return usePhone() ? <PhoneScreen {...props} /> : <PageScreen title={props.title}>{props.children}</PageScreen>;
+}
+
+function PageScreen({ title, children }: { title: string; children?: ReactNode }) {
   const t = useTheme();
   useDocTitle(title);
   const path = usePathname();
@@ -25,6 +33,7 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   const goBack = useBack();
   const back = !VIEWS.has(path) && goBack;
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const room = useKeyboardRoom(scroll);
   const scroller = useCallback(() => {
     if (Platform.OS !== "web") return null;
     const n = (scroll.current as unknown as { getScrollableNode?: () => unknown } | null)?.getScrollableNode?.();
@@ -35,7 +44,7 @@ export function Screen({ title, children }: { title: string; children?: ReactNod
   // scroll, so a field that scrolls into view, or a page that moves while one types, would lose the typing)
   return (
     <ScreenScroller.Provider value={scroller}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
+      <ScrollView ref={scroll} {...room.props} contentContainerStyle={[styles.page, room.bottom ? { paddingBottom: 16 + room.bottom } : null]} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "web" ? "none" : "on-drag"}>
         {back ? (
           <Pressable accessibilityRole="button" onPress={back} hitSlop={12} style={styles.back}>
             <Text style={{ color: t.accent, fontSize: size.body }}>‹ Back</Text>

@@ -439,10 +439,11 @@ async fn add_search_revert_through_the_tools() {
     );
     let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
     assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
-    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql), delete and on_this_day
+    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql), delete, on_this_day and
+    // add_events
     let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 21);
     let delete = tools.iter().find(|t| t["name"] == "delete").unwrap();
     assert_eq!(delete["annotations"]["destructiveHint"], true);
 }
@@ -654,8 +655,9 @@ async fn the_ported_tools_run_against_the_real_schema() {
         json!({"kind": "org", "name": format!("Acme {tag}")}),
     )
     .await;
-    // a year no other run is likely to use, so a range search finds exactly this run's event
-    let year = format!("{}", 1000 + u32::from_str_radix(&tag, 16).unwrap() % 8000);
+    // a year no other run is likely to use, so a range search finds exactly this run's event; far in the future, because the
+    // app's browser tests use this database next, and the graph starts at the earliest event (one in 1200 left nothing in view)
+    let year = format!("{}", 3000 + u32::from_str_radix(&tag, 16).unwrap() % 6000);
     let (_, ev) = call_tool(&mut cx, "add", json!({"kind": "event", "title": format!("Joined {tag}"), "lane": "career", "confidence": "confirmed", "source": "from-test", "start": year})).await;
     let (e, v) = call_tool(
         &mut cx,
@@ -2693,4 +2695,142 @@ fn today_utc() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[tokio::test]
+async fn add_events_saves_a_list_once_and_all_or_nothing() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = &Uuid::new_v4().simple().to_string()[..8];
+    let (a, b) = (format!("ev:wd-a{tag}"), format!("ev:wd-b{tag}"));
+    let ev = |id: &str, title: &str, start: &str| {
+        json!({"id": id, "title": title, "summary": "a line", "lane": "life", "start": start,
+               "importance": 6, "confidence": "confirmed", "source": "a public record"})
+    };
+    let first = json!({"events": [ev(&a, "Alpha launch", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20"),
+        {"title": format!("Gamma {tag}"), "lane": "life", "start": "1990", "confidence": "confirmed", "source": "a public record"}]});
+    let (err, out) = call_tool(&mut cx, "add_events", first.clone()).await;
+    assert!(!err, "{out}");
+    assert_eq!(
+        (
+            out["added"].clone(),
+            out["updated"].clone(),
+            out["unchanged"].clone()
+        ),
+        (json!(3), json!(0), json!(0))
+    );
+    assert_eq!(out["ids"][0], json!({"id": a, "result": "added"}));
+    assert!(
+        out["ids"][2]["id"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("ev:1990-gamma-")
+    );
+    assert!(
+        out["changes"].as_str().is_some_and(|c| c.contains('-')),
+        "{out}"
+    );
+    let (_, got) = call_tool(&mut cx, "get", json!({"id": a})).await;
+    assert_eq!(got["title"], "Alpha launch");
+
+    // the same list again (with its own ids) changes nothing
+    let again = json!({"events": [ev(&a, "Alpha launch", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20")]});
+    let (err, out) = call_tool(&mut cx, "add_events", again).await;
+    assert!(!err, "{out}");
+    assert_eq!(
+        (out["added"].clone(), out["unchanged"].clone()),
+        (json!(0), json!(2))
+    );
+    assert!(out.get("changes").is_none(), "{out}");
+
+    // a new title updates in place
+    let renamed = json!({"events": [ev(&a, "Alpha lifts off", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20")]});
+    let (_, out) = call_tool(&mut cx, "add_events", renamed).await;
+    assert_eq!(
+        (out["updated"].clone(), out["unchanged"].clone()),
+        (json!(1), json!(1)),
+        "{out}"
+    );
+    let (_, got) = call_tool(&mut cx, "get", json!({"id": a})).await;
+    assert_eq!(got["title"], "Alpha lifts off");
+
+    // a missing field is refused before anything runs, as for add
+    let (err, msg) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [{"title": "No source", "lane": "life", "confidence": "confirmed"}]}),
+    )
+    .await;
+    assert!(
+        err && msg.as_str().unwrap().contains("events.0.source"),
+        "{msg}"
+    );
+
+    // one bad event: nothing is saved, and every problem is named
+    let c = format!("ev:wd-c{tag}");
+    let bad = json!({"events": [ev(&c, "Gamma", "1977-09-05"), ev(&b, "Bad month", "1977-13-01"),
+        ev(&c, "Twice", "1977")]});
+    let (err, msg) = call_tool(&mut cx, "add_events", bad).await;
+    assert!(err);
+    let msg = msg.as_str().unwrap().to_string();
+    assert!(msg.starts_with("Nothing was saved."), "{msg}");
+    assert!(
+        msg.contains("event 2") && msg.contains("given twice"),
+        "{msg}"
+    );
+    let (err, _) = call_tool(&mut cx, "get", json!({"id": c})).await;
+    assert!(err, "a refused list saved its first event");
+
+    // the database refusing a later event rolls back the earlier ones too
+    let mut orphan = ev(&format!("ev:wd-d{tag}"), "Orphan", "1980");
+    orphan["parent_id"] = json!("ev:no-such-parent");
+    let (err, msg) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [ev(&c, "Gamma", "1977-09-05"), orphan]}),
+    )
+    .await;
+    assert!(err, "{msg}");
+    let (err, _) = call_tool(&mut cx, "get", json!({"id": c})).await;
+    assert!(err, "the first event stayed after the second was refused");
+
+    // a bad id, and an id that belongs to a note
+    let (_, note) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "note", "name": format!("Note {tag}")}),
+    )
+    .await;
+    let (err, msg) = call_tool(&mut cx, "add_events", json!({"events": [ev("ev:Bad Id", "X", "1980"), ev(note["id"].as_str().unwrap_or(""), "Y", "1980")]})).await;
+    assert!(err);
+    let msg = msg.as_str().unwrap().to_string();
+    assert!(
+        msg.contains("id must be ev:") || msg.contains("Invalid string"),
+        "{msg}"
+    );
+
+    // a deleted event comes back when its id is sent again
+    let (err, _) = call_tool(&mut cx, "delete", json!({"id": b})).await;
+    assert!(!err);
+    let (_, out) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [ev(&b, "Beta landing", "1969-07-20")]}),
+    )
+    .await;
+    assert_eq!(out["updated"], 1, "{out}");
+    let (err, got) = call_tool(&mut cx, "get", json!({"id": b})).await;
+    assert!(!err && got["title"] == "Beta landing", "{got}");
 }
