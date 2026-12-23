@@ -13,12 +13,13 @@ import type { EventSummary } from "./shared";
 
 export const DAY = 86_400_000;
 export const YEAR = 365.25 * DAY;
-export const MIN_SPAN = 60 * DAY;
+export const MIN_SPAN = 7 * DAY;
 export const MAX_SPAN = 150 * YEAR;
 const CHAIN_GAP = 62 * DAY;
 export const AXIS_H = 30;
 const TRACK_GAP = 24;
 const MIN_TRACK_GAP = 12;
+const MAX_TRACK_GAP = 32;
 const ROOMY_GAP = 20;
 const CARD_W = 184;
 const CARD_H = 102;
@@ -56,6 +57,9 @@ export interface SceneInput {
   /** Pixels to lay out past each edge, so the drawing can be slid that far before it has to be made again (default 0). What is
    *  on screen comes first: cards out there only take room those on screen leave. */
   pad?: number;
+  /** The drawing before this one, when the graph was moved from it: lines keep their height and cards their place where they can,
+   *  so what is on screen does not hop as it is drawn again. */
+  prev?: { scene: Scene; w0: number; w1: number };
 }
 
 export interface SceneBranch {
@@ -69,11 +73,11 @@ export interface SceneBranch {
   gaps: string;
   hit: string;
   joint: { x: number; y: number } | null;
-  label: { x: number; y: number; tag: string; text: string; small: boolean; weight: number } | null;
+  label: { x: number; y: number; tag: string; text: string; small: boolean; weight: number; at: number } | null;
 }
 export interface SceneDot { e: EventSummary; cx: number; y: number; r: number; fuzzy: boolean; prominent: boolean; planned: boolean; band: { x: number; w: number } | null }
-export interface SceneCard { e: EventSummary; left: number; top: number; leader: { x: number; y1: number; y2: number }; date: string }
-export interface SceneTick { x: number; label: string; major: boolean }
+export interface SceneCard { e: EventSummary; left: number; top: number; leader: { x: number; y1: number; y2: number }; date: string; row: number; /** The moment its leader points at. */ at: number }
+export interface SceneTick { at: number; x: number; label: string; major: boolean }
 
 export interface Scene {
   trunkY: number;
@@ -88,6 +92,9 @@ export interface Scene {
   dots: SceneDot[];
   cards: SceneCard[];
   card: { w: number; h: number };
+  /** Track height, and the first track of each line in view. */
+  gap: number;
+  lines: Map<string, number>;
 }
 
 interface Branch {
@@ -103,7 +110,7 @@ interface Branch {
 }
 interface Dot { e: EventSummary; lo: number; hi: number; fuzzy: boolean; branch: Branch | null; viaOrg?: boolean }
 
-/** Keep a window between two months and 150 years wide, and near the life. */
+/** Keep a window between a week and 150 years wide, and near the life. */
 export function clampWindow(a: number, b: number, birth: number, now: number): [number, number] {
   const span = clamp(b - a, MIN_SPAN, MAX_SPAN);
   const mid = clamp((a + b) / 2, birth - 10 * YEAR, now + 10 * YEAR);
@@ -136,22 +143,36 @@ export function shortDate(e: EventSummary): string {
   return e.ongoing ? `${fmt(s)} – now` : fmt(s);
 }
 
-/** Year ticks across the window, about 64 pixels apart at least, or month ticks once a year is wide. */
+/** Year ticks across the window, about 64 pixels apart at least, month ticks once a year is wide, and days once a month is. */
 export function axisTicks(w0: number, w1: number, W: number, x: (t: number) => number): SceneTick[] {
   const pxPerYear = (W / (w1 - w0)) * YEAR;
   const out: SceneTick[] = [];
   const first = new Date(w0), last = new Date(w1);
   // A year wider than 600px has room for months (the current app's graph shows years only, however far in).
+  const pxPerDay = pxPerYear / 365.25;
+  const dayStep = [1, 2, 7, 14].find((s) => s * pxPerDay >= 58);
+  if (dayStep) {
+    const lastDay = { 1: 31, 2: 29, 7: 22, 14: 15 }[dayStep]!; // so the next month's first is not crowded
+    for (let m = new Date(first.getFullYear(), first.getMonth(), 1); m <= last; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+      for (let day = 1; day <= lastDay; day += dayStep) {
+        const d = new Date(m.getFullYear(), m.getMonth(), day);
+        if (d.getMonth() !== m.getMonth() || d < first || d > last) continue;
+        const month = MONTHS[d.getMonth()];
+        out.push({ at: d.getTime(), x: r1(x(d.getTime())), label: day > 1 ? `${day} ${month}` : `${month} ${d.getFullYear()}`, major: day === 1 });
+      }
+    }
+    return out;
+  }
   const yearStep = pxPerYear >= 600 ? undefined : [1, 2, 5, 10, 20, 50].find((s) => s * pxPerYear >= 64);
   if (yearStep) {
     for (let y = Math.floor(first.getFullYear() / yearStep) * yearStep; y <= last.getFullYear(); y += yearStep) {
-      out.push({ x: r1(x(new Date(y, 0, 1).getTime())), label: String(y), major: y % (yearStep * 5) === 0 || yearStep >= 10 });
+      out.push({ at: new Date(y, 0, 1).getTime(), x: r1(x(new Date(y, 0, 1).getTime())), label: String(y), major: y % (yearStep * 5) === 0 || yearStep >= 10 });
     }
   } else {
     const step = [1, 2, 3, 6].find((s) => (s * pxPerYear) / 12 >= 52) ?? 1;
     for (let d = new Date(first.getFullYear(), Math.floor(first.getMonth() / step) * step, 1); d <= last; d = new Date(d.getFullYear(), d.getMonth() + step, 1)) {
       const jan = d.getMonth() === 0;
-      out.push({ x: r1(x(d.getTime())), label: jan ? String(d.getFullYear()) : MONTHS[d.getMonth()], major: jan });
+      out.push({ at: d.getTime(), x: r1(x(d.getTime())), label: jan ? String(d.getFullYear()) : MONTHS[d.getMonth()], major: jan });
     }
   }
   return out;
@@ -191,14 +212,23 @@ export function buildScene(o: SceneInput): Scene {
   // The size of a card, and how many rows of them there is room for.
   const narrow = W < 560;
   const cw = narrow ? 150 : CARD_W;
-  const described = events.some((e) => e.summary && !e.end && !e.ongoing);
+  const prev = o.prev?.scene;
+  const panned = !!o.prev && Math.abs(o.prev.w1 - o.prev.w0 - span) < span * 1e-6;
+  const described = (prev?.card.h ?? 0) >= CARD_H || events.some((e) => e.summary && !e.end && !e.ongoing);
   const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
   const rowH = ch + 14;
   let maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
-  const linesWithin = (reach: number) => layoutLines(spans.filter((s) => !childSpans.includes(s)), {
+  const lay = (reach: number, keep?: ReadonlyMap<string, number>) => layoutLines(spans.filter((s) => !childSpans.includes(s)), {
     x, split: splitLane, laneRank: rank, chainGap: CHAIN_GAP, minPx: Math.max(MIN_BRANCH_PX, W * 0.03),
-    visible: (a, b) => b >= w0 - reach && a <= w1 + reach,
+    visible: (a, b) => b >= w0 - reach && a <= w1 + reach, keep,
   });
+  const linesWithin = (reach: number) => {
+    const kept = lay(reach, prev?.lines);
+    if (!prev) return kept;
+    // Holes left by lines that went out of view are closed once they waste room.
+    const packed = lay(reach);
+    return kept.tracks > packed.tracks + 3 || (kept.tracks > packed.tracks && kept.tracks * ROOMY_GAP > H - AXIS_H - 40 - (28 + maxRows * rowH)) ? packed : kept;
+  };
   // Lines that are only past the edges join in while there is room for them; they never crowd those on screen.
   let layout = linesWithin(span * Math.max(0.05, pad / W));
   if (pad && layout.tracks * ROOMY_GAP > H - AXIS_H - 40 - (28 + maxRows * rowH)) layout = linesWithin(span * 0.05);
@@ -230,43 +260,58 @@ export function buildScene(o: SceneInput): Scene {
     dots.push({ e, lo: t0, hi: t1, fuzzy: e.start_precision !== "day", branch: own, viaOrg: !!own && own !== parent });
   }
 
-  // Which dots get a card, and in how many rows.
-  const callouts: { d: Dot; cx: number; r: number; a: number }[] = [];
+  // Which dots get a card, and in which row: milestones first, those that had one before the others, then whatever else fits.
+  const callouts: { d: Dot; cx: number; r: number; a: number; at: number }[] = [];
+  const had = new Map(prev?.cards.map((c) => [c.e.id, { row: c.row, off: c.leader.x - c.left, at: c.at }]));
   const rows: { a: number; b: number; cx: number }[][] = Array.from({ length: maxRows }, () => []);
+  const tier = (d: Dot) => (d.e.importance >= MILESTONE && (!d.branch || d.viaOrg) ? 0 : 2) + (had.has(d.e.id) ? 0 : 1);
   const priority = (d: Dot) => -d.e.importance * 10 + (LANE_PRIORITY[d.e.lane] ?? 9);
-  const anyCard = span < ANY_CARD_SPAN;
-  const sorted = [...dots].filter((d) => (!d.branch || d.viaOrg) && (anyCard || d.e.importance >= MILESTONE)).sort((p, q) => priority(p) - priority(q) || p.lo - q.lo);
+  const sorted = [...dots].sort((p, q) => tier(p) - tier(q) || priority(p) - priority(q) || p.lo - q.lo);
   const middle = (d: Dot) => x((d.lo + d.hi) / 2);
   const onScreen = (d: Dot) => { const cx = middle(d); return cx >= 0 && cx <= W; };
-  // Cards on screen first, exactly as with no pad; then those past the edges, in the rows already used.
-  const place = (d: Dot, left: number, right: number, nRows: number) => {
-    const cx = middle(d);
+  // Cards on screen first, exactly as with no pad; then those past the edges.
+  const place = (d: Dot, left: number, right: number, at = (d.lo + d.hi) / 2) => {
+    const cx = x(at);
+    const free = (r: number, a: number) => !rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))
+      && !rows[r].some((c) => a < c.b + 8 && a + cw > c.a - 8) && !rows.slice(r + 1).some((row) => row.some((c) => c.cx > a - 3 && c.cx < a + cw + 3));
+    const put = (r: number, a: number) => { rows[r].push({ a, b: a + cw, cx }); callouts.push({ d, cx, r, a, at }); };
+    const was = had.get(d.e.id);
+    if (was && was.row < maxRows) {
+      const a = cx - was.off;
+      const inView = Math.min(a + cw, right) - Math.max(a, left);
+      if (inView >= cw * 0.6 && free(was.row, a)) return put(was.row, a);
+    }
     const offsets = [cw / 2, 16, cw - 16, 8, cw - 8];
-    for (let r = 0; r < nRows; r++) {
-      if (rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))) return;
+    for (let r = 0; r < maxRows; r++) {
       for (const off of offsets) {
-        const a = clamp(cx - off, left + 4, right - cw - 4), bnd = a + cw;
-        if (cx < a + 3 || cx > bnd - 3) continue;
-        const clash = rows[r].some((c) => a < c.b + 8 && bnd > c.a - 8) || rows.slice(r + 1).some((row) => row.some((c) => c.cx > a - 3 && c.cx < bnd + 3));
-        if (clash) continue;
-        rows[r].push({ a, b: bnd, cx });
-        callouts.push({ d, cx, r, a });
-        return;
+        const a = clamp(cx - off, left + 4, right - cw - 4);
+        if (cx < a + 3 || cx > a + cw - 3) continue;
+        if (free(r, a)) return put(r, a);
       }
     }
   };
-  for (const d of sorted) if (onScreen(d)) place(d, 0, W, maxRows);
-  const usedRows = callouts.reduce((m, c) => Math.max(m, c.r + 1), 0);
-  if (pad) for (const d of sorted) { const cx = middle(d); if (!onScreen(d) && cx > -pad && cx < W + pad) place(d, -pad, W + pad, usedRows); }
+  for (const d of sorted) if (onScreen(d)) place(d, 0, W);
+  if (pad) for (const d of sorted) { const cx = middle(d); if (!onScreen(d) && cx > -pad && cx < W + pad) place(d, -pad, W + pad); }
+  // Only the middle of something long in view: the most important of those gets the card, pointing at the part on screen.
+  if (!callouts.some((c) => Math.min(c.a + cw, W) - Math.max(c.a, 0) >= cw * 0.4)) {
+    const seen = branches.filter((b) => x(b.hi) > 0 && x(b.lo) < W).sort((p, q) => q.e.importance - p.e.importance || p.track - q.track);
+    for (const b of seen) {
+      const lo = Math.max(b.lo, w0), hi = Math.min(b.hi, w1), was = had.get(b.e.id)?.at;
+      const n = callouts.length;
+      place({ e: b.e, lo, hi, fuzzy: false, branch: b }, 0, W, was !== undefined && was > lo && was < hi ? was : (lo + hi) / 2);
+      if (callouts.length > n) break;
+    }
+  }
 
   // Vertical layout: branches above the trunk, cards below it.
   const nTracks = layout.tracks;
-  const below = usedRows ? 28 + usedRows * rowH : 26;
-  let gap = TRACK_GAP;
-  if (nTracks) gap = clamp((H - below - AXIS_H - 40) / nTracks, MIN_TRACK_GAP, 36);
-  let trunkY = Math.min(AXIS_H + 30 + nTracks * gap, H - below);
-  trunkY = Math.max(trunkY, AXIS_H + 60);
-  if (nTracks) gap = Math.max(MIN_TRACK_GAP, Math.min(gap, (trunkY - AXIS_H - 22) / nTracks));
+  const below = 28 + maxRows * rowH;
+  // The trunk stays at one height whatever is in view, unless many lines need it lower.
+  let trunkY = Math.max(AXIS_H + 60, Math.min(H - below, Math.max(H / 2, AXIS_H + 30 + nTracks * TRACK_GAP)));
+  const fits = (g: number, y: number) => nTracks * g <= y - AXIS_H - 22;
+  if (prev && panned && prev.trunkY <= Math.max(H - below, AXIS_H + 60) && fits(MIN_TRACK_GAP, prev.trunkY)) trunkY = prev.trunkY;
+  let gap = clamp((trunkY - AXIS_H - 22) / Math.max(nTracks, 1), MIN_TRACK_GAP, MAX_TRACK_GAP);
+  if (prev && panned && fits(prev.gap, trunkY)) gap = prev.gap;
   const trackY = (k: number) => trunkY - (k + 1) * gap;
 
   const shape = (b: Branch, xs: number, xe: number) => {
@@ -315,6 +360,12 @@ export function buildScene(o: SceneInput): Scene {
   }
   if (pad) for (const b of branches) if (b.line.name && !seenLine.has(b.line)) { seenLine.add(b.line); tagged.add(b); }
 
+  // Zoomed far in, a branch can run for a million pixels: only the part in reach is drawn.
+  const reachL = -60 - pad, reachR = W + 60 + pad;
+  const near = (v: number) => clamp(v, reachL, reachR);
+  const reaches = (a: number, z: number) => z >= reachL && a <= reachR;
+  const wasLabel = new Map(panned ? prev?.branches.map((b) => [b.e.id, b.label?.at]) : []);
+
   const out: SceneBranch[] = [];
   for (const b of [...branches].sort((p, q) => q.track - p.track)) {
     const xs = x(b.lo), xe = b.next ? x(b.next.lo) : x(b.hi);
@@ -323,14 +374,15 @@ export function buildScene(o: SceneInput): Scene {
     const { width, forkW, mergeW, bodyEnd } = shape(b, xs, xe);
     const bodyStart = xs + forkW;
     const curveList: string[] = [];
-    if (!b.chainIn) { const m = xs + forkW / 2; curveList.push(`M${r1(xs)} ${r1(trunkY)}C${r1(m)} ${r1(trunkY)} ${r1(m)} ${r1(y)} ${r1(bodyStart)} ${r1(y)}`); }
+    if (!b.chainIn && reaches(xs, bodyStart)) { const m = xs + forkW / 2; curveList.push(`M${r1(xs)} ${r1(trunkY)}C${r1(m)} ${r1(trunkY)} ${r1(m)} ${r1(y)} ${r1(bodyStart)} ${r1(y)}`); }
     const gaps = gapsPx(b.e, bodyStart, bodyEnd);
     const solid: string[] = [];
-    let at = bodyStart;
-    for (const [ga, gb] of gaps) { if (ga > at) solid.push(`M${r1(at)} ${r1(y)}H${r1(ga)}`); at = gb; }
-    if (bodyEnd > at || !solid.length) solid.push(`M${r1(at)} ${r1(y)}H${r1(Math.max(at, bodyEnd))}`);
-    if (mergeW) { const m = xe - mergeW / 2; curveList.push(`M${r1(bodyEnd)} ${r1(y)}C${r1(m)} ${r1(y)} ${r1(m)} ${r1(trunkY)} ${r1(xe)} ${r1(trunkY)}`); }
-    const hit = `M${r1(xs)} ${r1(b.chainIn ? y : trunkY)}${b.chainIn ? "" : `L${r1(bodyStart)} ${r1(y)}`}H${r1(bodyEnd)}${mergeW ? `L${r1(xe)} ${r1(trunkY)}` : ""}`;
+    let at = near(bodyStart);
+    const end = near(bodyEnd);
+    for (const [ga, gb] of gaps) { if (near(ga) > at) solid.push(`M${r1(at)} ${r1(y)}H${r1(near(ga))}`); at = Math.max(at, near(gb)); }
+    if (end > at || !solid.length) solid.push(`M${r1(at)} ${r1(y)}H${r1(Math.max(at, end))}`);
+    if (mergeW && reaches(bodyEnd, xe)) { const m = xe - mergeW / 2; curveList.push(`M${r1(bodyEnd)} ${r1(y)}C${r1(m)} ${r1(y)} ${r1(m)} ${r1(trunkY)} ${r1(xe)} ${r1(trunkY)}`); }
+    const hit = `${!b.chainIn && reaches(xs, bodyStart) ? `M${r1(xs)} ${r1(trunkY)}L${r1(bodyStart)} ${r1(y)}` : `M${r1(near(bodyStart))} ${r1(y)}`}H${r1(mergeW && reaches(bodyEnd, xe) ? bodyEnd : end)}${mergeW && reaches(bodyEnd, xe) ? `L${r1(xe)} ${r1(trunkY)}` : ""}`;
     const joint = b.prev && width >= 36 && xs - x(b.prev.lo) >= 36 ? { x: r1(xs), y: r1(y) } : null;
 
     // The label runs along the branch, clear of the fork and merge curves of branches above it.
@@ -339,7 +391,10 @@ export function buildScene(o: SceneInput): Scene {
       const crossed = curves.filter((c) => c.b.track > b.track).flatMap((c) => c.iv);
       const small = gap < 16;
       const size = small ? 10 : 12, weight = b.e.importance >= 8 ? 600 : 450;
-      const lx0 = Math.max(bodyStart + (b.chainIn ? 7 : 4), bodyEnd < 20 ? 6 - pad : 6);
+      const first = Math.max(bodyStart + (b.chainIn ? 7 : 4), bodyEnd < 20 ? 6 - pad : 6);
+      // a name on screen stays where it is along its branch
+      const was = wasLabel.get(b.e.id), wasX = was === undefined ? first : x(was);
+      const lx0 = wasX > first && wasX < W * 0.4 ? wasX : first;
       let rx = Math.min(room.get(b)!, b.ongoing ? xNow - 24 : Infinity);
       const tag = b.line.name && tagged.has(b) ? `${b.line.name} · ` : "";
       const full = plain(b.e.title);
@@ -363,22 +418,22 @@ export function buildScene(o: SceneInput): Scene {
       const ty = r1(y - (small ? 3 : 5));
       if (text && (text === tag + full || text.length >= stub)) {
         const cut = Math.min(tag.length, text.length);
-        label = { x: r1(lx), y: ty, tag: text.slice(0, cut), text: text.slice(cut), small, weight };
+        label = { x: r1(lx), y: ty, tag: text.slice(0, cut), text: text.slice(cut), small, weight, at: w0 + (lx / W) * span };
       } else if (tag && rx > lx) {
         const name = fit(measure, b.line.name!, rx - lx, 10.5, 700);
-        if (name) label = { x: r1(lx), y: ty, tag: name, text: "", small, weight: 700 };
+        if (name) label = { x: r1(lx), y: ty, tag: name, text: "", small, weight: 700, at: w0 + (lx / W) * span };
       }
     }
     out.push({
       e: b.e, variant: b.line.variant % VARIANTS, ongoing: b.ongoing, planned: planned(b.e), curves: curveList, body: solid.join(""),
-      gaps: gaps.map(([ga, gb]) => `M${r1(ga)} ${r1(y)}H${r1(gb)}`).join(""), hit, joint, label,
+      gaps: gaps.filter(([ga, gb]) => reaches(ga, gb)).map(([ga, gb]) => `M${r1(near(ga))} ${r1(y)}H${r1(near(gb))}`).join(""), hit, joint, label,
     });
   }
 
   const labeled = new Set(callouts.map((c) => c.d));
   const sceneCards: SceneCard[] = callouts.map((c) => {
     const top = trunkY + 20 + c.r * rowH;
-    return { e: c.d.e, left: Math.round(c.a), top: Math.round(top), date: shortDate(c.d.e), leader: { x: r1(c.cx), y1: r1(c.d.branch ? trackY(c.d.branch.track) + 7 : trunkY + 7), y2: top } };
+    return { e: c.d.e, left: r1(c.a), top: Math.round(top), row: c.r, at: c.at, date: shortDate(c.d.e), leader: { x: r1(c.cx), y1: r1(c.d.branch ? trackY(c.d.branch.track) + 7 : trunkY + 7), y2: top } };
   });
   const sceneDots: SceneDot[] = [];
   for (const d of [...dots].sort((p, q) => Number(labeled.has(p)) - Number(labeled.has(q)))) {
@@ -406,5 +461,7 @@ export function buildScene(o: SceneInput): Scene {
     dots: sceneDots,
     cards: sceneCards,
     card: { w: cw, h: ch },
+    gap,
+    lines: new Map(layout.lines.map((l) => [l.key, l.track0])),
   };
 }

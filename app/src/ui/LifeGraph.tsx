@@ -1,7 +1,7 @@
 // The timeline graph, drawn with react-native-svg from core/graph-scene.ts. It is drawn a little past its edges, and a drag or pinch
 // slides that drawing (core/graph-slide.ts); it is drawn again when the finger lifts or the drawing runs out. Drag to pan; pinch (two fingers) or the mouse wheel
 // to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
-import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Fragment, createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { laneLook } from "../core/lanes";
@@ -61,7 +61,7 @@ const dates = (e: Tipped) => describeDates(e as EventSummary);
 const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
 const keyOf = (w: Win) => `${w[0]}|${w[1]}`;
 
-export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
+export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
   const t = useTheme();
   const reduce = useReducedMotion();
   const measure = useMeasure();
@@ -72,8 +72,22 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   const overlayRows = Math.min(MAX_OVERLAY_ROWS, (overlays?.lanes ?? []).filter((l) => l.added && l.shown).length);
   const band = overlayRows ? OVERLAY_PAD + overlayRows * overlayRowHeight(overlayRows) : 0;
   const H = Math.max(0, box.H - band);
-  const pad = Math.round(box.W / 2);
-  const scene = useMemo(() => (box.W && H ? buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure, pad }) : null),
+  // A whole box on either side: a drag seldom runs out of drawing, and making one holds up the finger for a moment.
+  const pad = box.W;
+  // Events that come in under a finger wait for it to lift, for the same reason; a drawing made anyway takes them along.
+  const down = useRef(false);
+  const [, lifted] = useState(0);
+  const held = useRef({ events: latest, w0, w1 });
+  const events = down.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
+  const mine = useRef(new Set<string>()); // windows asked for from here and not yet drawn; any other new one came from outside
+  const drawn = useRef<{ scene: Scene; w0: number; w1: number; W: number; H: number; laneOrder: string[] } | null>(null); // what is on screen
+  const scene = useMemo(() => {
+    if (!box.W || !H) return null;
+    // Moved by hand, or more events came in: the new drawing keeps to the one on screen. Fit and the like start afresh.
+    const was = drawn.current, key = keyOf([w0, w1]);
+    const prev = was && was.W === box.W && was.H === H && was.laneOrder === laneOrder && (mine.current.has(key) || keyOf([was.w0, was.w1]) === key) ? was : undefined;
+    return buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure, pad, prev });
+  },
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [events, birth, w0, w1, box.W, H, laneOrder, measure]);
@@ -85,37 +99,43 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   const [tip, setTip] = useState<Tip | null>(null);
   useEffect(() => setTip(null), [w0, w1]); // what it points at has moved
 
-  // `live` is the window under the finger. The drawing on screen was made for [w0, w1] and is slid to show `live`.
+  // `live` is the window under the finger. The drawing on screen was made for [w0, w1]. It is laid down, still,
+  // where that window falls in `slide.base`, and the whole is slid from there to `live`. So a new drawing takes the old one's place in
+  // one step, wherever the finger is by then: the slide goes on untouched. Only a move from outside, or a long way, sets a new base.
   const live = useRef<Win>([w0, w1]);
-  const mine = useRef(new Set<string>()); // windows asked for from here and not yet drawn; any other new one came from outside
   const asked = useRef(keyOf([w0, w1]));
-  const slide = useMemo(() => {
-    if (!mine.current.has(keyOf([w0, w1]))) live.current = [w0, w1];
-    const s = slideTo([w0, w1], live.current, box.W);
+  const lastSlide = useRef<SlideNow | null>(null);
+  const slide = useMemo((): SlideNow => {
+    const own = mine.current.has(keyOf([w0, w1])), last = lastSlide.current;
+    if (own && last && last.W === box.W && sameBase(slideTo([w0, w1], last.base, box.W), box.W)) return last;
+    if (!own) live.current = [w0, w1];
+    const base: Win = [w0, w1], s = slideTo(base, live.current, box.W);
     const scale = new Animated.Value(s.scale);
-    return { shift: new Animated.Value(s.shift), scale, unscale: Animated.divide(1, scale), last: s.scale };
+    return { base, W: box.W, shift: new Animated.Value(s.shift), scale, unscale: Animated.divide(1, scale), last: s.scale };
   }, [w0, w1, box.W]);
   const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow });
   // On a phone the system moves the views itself from here on, so a drawing being made never holds up the finger. (There is no
   // call that only says so; an animation of no length does.)
   useLayoutEffect(() => {
     if (Platform.OS === "web") return;
-    for (const [v, to] of [[slide.shift, slideTo([w0, w1], live.current, box.W).shift], [slide.scale, slideTo([w0, w1], live.current, box.W).scale]] as const)
+    for (const [v, to] of [[slide.shift, slideTo(slide.base, live.current, box.W).shift], [slide.scale, slideTo(slide.base, live.current, box.W).scale]] as const)
       Animated.timing(v, { toValue: to, duration: 0, useNativeDriver: true }).start();
   }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
+    lastSlide.current = slide;
+    held.current = { events, w0, w1 };
+    drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder };
     const key = keyOf([w0, w1]);
     if (!mine.current.has(key) || key === asked.current) { mine.current.clear(); asked.current = key; }
     follow(); // the finger may have moved on while this was being drawn
   });
   const place = () => {
-    const { w0: a, w1: b, W, slide: v } = shown.current;
-    const s = slideTo([a, b], live.current, W);
+    const { W, slide: v } = shown.current;
+    const s = slideTo(v.base, live.current, W);
     v.shift.setValue(s.shift);
     // words and cards each follow the scale: left alone in a plain drag
     if (v.last !== s.scale) { v.last = s.scale; v.scale.setValue(s.scale); }
-    return s;
   };
   const settle = () => {
     const [a, b] = live.current, key = keyOf([a, b]);
@@ -126,9 +146,10 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   };
   /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
   function follow() {
-    const { W, pad: room } = shown.current;
+    const { w0: a, w1: b, W, pad: room } = shown.current;
     if (!W) return;
-    if (needsDrawing(place(), W, room) && !mine.current.size) startTransition(settle);
+    place();
+    if (needsDrawing(slideTo([a, b], live.current, W), W, room) && !mine.current.size) startTransition(settle);
   }
   const go = (a: number, b: number) => { live.current = clampWindow(a, b, shown.current.birth, Date.now()); };
   const zoomAt = (px: number, factor: number) => {
@@ -145,12 +166,13 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   // (a touch's locationX is relative to the dot or card under it, not the graph).
   const gesture = useRef({ x: 0, pinch: 0, left: 0, top: 0 });
   const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX, pageY) => { if (Number.isFinite(pageX)) Object.assign(gesture.current, { left: pageX, top: pageY }); });
+  const lift = () => { down.current = false; gesture.current.pinch = 0; settle(); lifted((n) => n + 1); };
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     // Capture: a drag that starts on a dot or card still pans (a tap still opens it).
     onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4 || g.numberActiveTouches === 2,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); setTip(null); },
+    onPanResponderGrant: () => { down.current = true; gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); setTip(null); },
     onPanResponderMove: (e, g) => {
       // Two fingers move the window with the point between them and zoom about it. `x` follows along, so lifting one
       // finger carries on as a drag from where the pinch left off, with no jump.
@@ -166,8 +188,8 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
       } else gesture.current.pinch = 0;
       follow();
     },
-    onPanResponderRelease: () => { gesture.current.pinch = 0; settle(); },
-    onPanResponderTerminate: () => { gesture.current.pinch = 0; settle(); },
+    onPanResponderRelease: lift,
+    onPanResponderTerminate: lift,
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The web's wheel (and trackpad pinch, which arrives as a wheel with ctrl) and keys.
@@ -255,14 +277,15 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
     onMouseLeave: () => setTip(null),
   });
 
+  const laid = slideTo([w0, w1], slide.base, box.W);
   return (
     <View ref={host} onLayout={onLayout} {...responder.panHandlers} focusable aria-label="Timeline graph. Drag to pan; pinch, the wheel, or plus and minus to zoom; arrow keys pan."
       style={[styles.host, { backgroundColor: t.page }]}>
       {over ? <View style={[styles.band, { height: over.height, backgroundColor: t.surface, borderTopColor: t.grid }]} /> : null}
-      <Animated.View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: slide.shift }, { scaleX: slide.scale }] }]}>
-        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} unscale={slide.unscale} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
-        {tip?.mark ? <View style={[styles.picked, { left: centerOf(tip.mark) - 6, top: tip.mark.y - 6, borderColor: t.page, backgroundColor: t.accent }]} /> : null}
-      </Animated.View>
+      <OnSlide.Provider value={<>
+        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} unscale={slide.unscale} shift={laid.shift} scale={laid.scale} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
+        {tip?.mark ? <View style={[styles.picked, { left: box.W / 2 + laid.scale * (centerOf(tip.mark) - box.W / 2) + laid.shift - 6, top: tip.mark.y - 6, borderColor: t.page, backgroundColor: t.accent }]} /> : null}
+      </>}><Sliding slide={slide} /></OnSlide.Provider>
       {over?.rows.map((r) => (
         <Pressable key={r.id} role="button" aria-label={`${r.label}: tap an event to see what it was`} style={[styles.row, { top: r.top, height: over.rowH }]}
           onPress={(ev) => { const next = markAt(r, touched(ev).x); setTip((was) => (Platform.OS !== "web" && was?.mark && was.mark === next?.mark ? null : next)); }}
@@ -291,10 +314,29 @@ export function LifeGraph({ events, lanes, birth, w0, w1, loading, onWindow, onS
   );
 }
 
+type SlideNow = { base: Win; W: number; shift: Animated.Value; scale: Animated.Value; unscale: Animated.AnimatedInterpolation<number>; last: number };
+/** Whether a drawing can still be laid in this base: not so far off or so much wider that the numbers grow coarse. */
+const sameBase = (s: { shift: number; scale: number }, W: number) => Math.abs(s.shift) < W * 30 && s.scale < 12 && s.scale > 1 / 12;
+
+/** The part that moves under the finger. What lies on it comes by context, so that a new drawing does not render this again: that
+ *  would put it back to where the finger was when the drawing was begun. */
+const OnSlide = createContext<ReactNode>(null);
+const SlideContent = () => useContext(OnSlide);
+const Sliding = memo(function Sliding({ slide }: { slide: SlideNow }) {
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: slide.shift }, { scaleX: slide.scale }] }]}>
+      <SlideContent />
+    </Animated.View>
+  );
+});
+
 interface DrawingProps {
   scene: Scene; over: OverlayScene | null; W: number; H: number; pad: number; lanes: LaneDef[]; t: Theme;
   /** One over how far the drawing is stretched: undoes it for what must keep its shape. */
   unscale: Animated.AnimatedInterpolation<number>;
+  /** Where the drawing is laid (see `slide`): the lines are moved there as one, and what lies over them is placed there, so that
+   *  what was there already need not be made again. */
+  shift: number; scale: number;
   /** Where a touch is in the box. */
   place(ev: GestureResponderEvent): { x: number; y: number };
   onOpen(id: string): void;
@@ -303,7 +345,7 @@ interface DrawingProps {
 }
 
 /** The graph itself, reaching `pad` past the box on both sides. Made again only when what it shows changes, never for a move. */
-const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
+const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, scale, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
   const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
   const hover = (e: Tipped) => (Platform.OS !== "web" ? {} : { onMouseEnter: (ev: { clientX: number; clientY: number }) => onPoint(e, ev), onMouseLeave: onBare });
   // only a line still going on fades out at today
@@ -318,14 +360,8 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, 
     q.d += d.fuzzy ? `M${d.cx - r} ${d.y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0` : `M${d.cx} ${d.y}h0.01`;
     return m.set(key, q);
   }, new Map<string, { d: string; color: string; fuzzy: boolean }>())];
-  /** Placed at `left`, `width` wide, and kept from stretching: only its `anchor` moves with the drawing. */
-  const pin: Pin = (anchor, left, width) => {
-    const d = anchor - left - width / 2;
-    return { left, width, transform: [{ translateX: d }, { scaleX: unscale }, { translateX: -d }] };
-  };
-  const dot = (key: string, x: number, y: number, r: number, fill: string, ring = fill, ringW = 0, dashed = false) => (
-    <Animated.View key={key} style={[pin(x, x - r, 2 * r), { position: "absolute", pointerEvents: "none", top: y - r, height: 2 * r, borderRadius: r, backgroundColor: fill, borderColor: ring, borderWidth: ringW, borderStyle: dashed ? "dashed" : "solid" }]} />
-  );
+  const at = (x: number) => W / 2 + scale * (x - W / 2) + shift;
+  const dot = (key: string, x: number, y: number, r: number, fill: string, ring = fill, ringW = 0, dashed = false) => <Dot key={key} unscale={unscale} x={at(x)} y={y} r={r} fill={fill} ring={ring} ringW={ringW} dashed={dashed} />;
   const Ground = Platform.OS === "web" ? View : Pressable;
   const ground = Platform.OS === "web" ? {} : {
     accessible: false,
@@ -338,6 +374,7 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, 
   };
   return (
     <>
+        <View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: shift }, { scaleX: scale }] }]}>
         <Ground {...ground} style={{ position: "absolute", left: from, top: 0, width: W + 2 * pad, height: H }}>
         <Svg width={W + 2 * pad} height={H} viewBox={`${from} 0 ${W + 2 * pad} ${H}`}>
           <Defs>
@@ -414,17 +451,16 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, 
           ) : null}
         </Svg>
         </Ground>
+        </View>
       {/* Words, round marks and cards lie over the lines and are not stretched with them: a pinch moves them apart, no more. */}
-      {scene.ticks.map((k) => <Words key={`t-${k.x}-${k.label}`} pin={pin} x={k.x + 4} y={AXIS_H - 12} size={11} color={k.major ? t.ink2 : t.muted} weight={k.major ? "600" : "400"}>{k.label}</Words>)}
-      {scene.nowX !== null ? <Words pin={pin} x={scene.nowX - 4} y={(over ? over.top : H) - 5} size={11} color={t.accent} end>today</Words> : null}
-      {dot("root", scene.trunk.root, scene.trunkY, 4.5, t.trunk)}
+      {scene.ticks.map((k) => <Words key={`t-${k.at}`} unscale={unscale} x={at(k.x) + 4} y={AXIS_H - 12} size={11} color={k.major ? t.ink2 : t.muted} weight={k.major ? "600" : "400"} text={k.label} />)}
+      {scene.nowX !== null ? <Words unscale={unscale} x={at(scene.nowX) - 4} y={(over ? over.top : H) - 5} size={11} color={t.accent} end text="today" /> : null}
+      {scene.trunk.root < from || scene.trunk.root > to ? null : dot("root", scene.trunk.root, scene.trunkY, 4.5, t.trunk)}
       {scene.branches.map((b) => (b.joint ? dot(`j-${b.e.id}`, b.joint.x, b.joint.y, 3.75, t.page, color(b.e.lane, b.variant), 1.5) : null))}
       {scene.dots.filter((d) => d.prominent).map((d) => dot(`p-${d.e.id}`, d.cx, d.y, d.r, d.fuzzy ? t.page : color(d.e.lane), color(d.e.lane), d.fuzzy ? 2 : 0, d.planned))}
       {scene.branches.map((b) => (b.label ? (
-        <Words key={`n-${b.e.id}`} pin={pin} x={b.label.x} y={b.label.y} size={b.label.small ? 10 : 12} color={t.ink2} weight={b.label.weight >= 600 ? "600" : "400"} halo={t.page}
-          onPress={() => onOpen(b.e.id)} {...(hover(b.e) as object)}>
-          {b.label.tag ? <Text style={{ color: color(b.e.lane, b.variant), fontWeight: "700" }}>{b.label.tag}</Text> : null}{b.label.text}
-        </Words>
+        <Words key={`n-${b.e.id}`} unscale={unscale} x={at(b.label.x)} y={b.label.y} size={b.label.small ? 10 : 12} color={t.ink2} weight={b.label.weight >= 600 ? "600" : "400"} halo={t.page}
+          tag={b.label.tag} tagColor={color(b.e.lane, b.variant)} text={b.label.text} e={b.e} onOpen={onOpen} onPoint={onPoint} onBare={onBare} />
       ) : null))}
       {over?.marks.map((m) => {
         if (!m.name) return null;
@@ -432,43 +468,71 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, lanes, 
         return (
           <Fragment key={key}>
             {m.dot ? dot(key, centerOf(m), m.y, 4, m.e.color ?? over.rows.find((r) => r.id === m.row)?.color ?? t.muted) : null}
-            <Words pin={pin} x={m.name.x} anchor={centerOf(m)} y={m.y - 10} size={11} color={t.ink} weight="500">{m.name.text}</Words>
+            <Words unscale={unscale} x={at(centerOf(m)) + m.name.x - centerOf(m)} anchor={at(centerOf(m))} y={m.y - 10} size={11} color={t.ink} weight="500" text={m.name.text} />
           </Fragment>
         );
       })}
       {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
-      {[...scene.cards].sort((a, b) => a.left - b.left).map((k) => {
-        const summary = plain(k.e.summary ?? "");
-        return (
-          <Animated.View key={`c-${k.e.id}`} style={[{ position: "absolute", top: k.top, height: scene.card.h }, pin(k.leader.x, k.left, scene.card.w)]}>
-          <Pressable role="button" aria-label={label(k.e)} onPress={() => onOpen(k.e.id)} focusable={k.leader.x >= 0 && k.leader.x <= W}
-            style={[styles.card, { borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color(k.e.lane) }]}>
-            <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(k.e.title)}</Text>
-            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{k.date}</Text>
-            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
-          </Pressable>
-          </Animated.View>
-        );
-      })}
+      {[...scene.cards].sort((a, b) => a.left - b.left).map((k) => (
+        <Card key={`c-${k.e.id}`} unscale={unscale} e={k.e} date={k.date} x={at(k.leader.x) + k.left - k.leader.x} anchor={at(k.leader.x)} y={k.top} w={scene.card.w} h={scene.card.h} color={color(k.e.lane)} t={t}
+          focusable={k.leader.x >= 0 && k.leader.x <= W} onOpen={onOpen} />
+      ))}
     </>
   );
 });
 
-type Pin = (anchor: number, left: number, width: number) => object;
-const WORDS_W = 240;
+type Unscale = Animated.AnimatedInterpolation<number>;
+/** Placed at `left`, `width` wide, and kept from stretching: only its `anchor` moves with the drawing. */
+const pin = (unscale: Unscale, anchor: number, left: number, width: number) => {
+  const d = anchor - left - width / 2;
+  return { left, width, transform: [{ translateX: d }, { scaleX: unscale }, { translateX: -d }] };
+};
+/** The same as before, but for a place that differs by less than anyone can see (it is worked out anew for each drawing). */
+const same = <P extends object>(a: P, b: P) => {
+  const p = a as Record<string, unknown>, q = b as Record<string, unknown>;
+  return Object.keys({ ...p, ...q }).every((k) => p[k] === q[k] || (typeof p[k] === "number" && typeof q[k] === "number" && Math.abs(p[k] - q[k]) < 0.3)
+    || (k === "e" && sameEvent(p[k] as EventSummary, q[k] as EventSummary)));
+};
+const sameEvent = (a?: EventSummary, b?: EventSummary) => !!a && !!b && a.id === b.id && a.title === b.title && a.summary === b.summary && a.start === b.start && a.end === b.end && a.ongoing === b.ongoing;
 
-/** A line of text on the graph, its baseline at `y`, starting at `x` (or ending there). It moves with `anchor` (default `x`). */
-function Words({ pin, x, y, anchor = x, size: px, color, weight = "400", halo, end, onPress, children, ...rest }: {
-  pin: Pin; x: number; y: number; anchor?: number; size: number; color: string; weight?: "400" | "500" | "600"; halo?: string; end?: boolean; onPress?: () => void; children: ReactNode;
+const Dot = memo(function Dot({ unscale, x, y, r, fill, ring, ringW, dashed }: { unscale: Unscale; x: number; y: number; r: number; fill: string; ring: string; ringW: number; dashed: boolean }) {
+  return <Animated.View style={[pin(unscale, x, x - r, 2 * r), { position: "absolute", pointerEvents: "none", top: y - r, height: 2 * r, borderRadius: r, backgroundColor: fill, borderColor: ring, borderWidth: ringW, borderStyle: dashed ? "dashed" : "solid" }]} />;
+}, same);
+
+const Card = memo(function Card({ unscale, e, date, x, anchor, y, w, h, color, t, focusable, onOpen }: {
+  unscale: Unscale; e: EventSummary; date: string; x: number; anchor: number; y: number; w: number; h: number; color: string; t: Theme; focusable: boolean; onOpen(id: string): void;
 }) {
-  const line = px + 4;
+  const summary = plain(e.summary ?? "");
   return (
-    <Animated.View style={[{ position: "absolute", top: y - Math.round(px * 0.93 + (line - px * 1.17) / 2), pointerEvents: onPress ? "box-none" : "none", alignItems: end ? "flex-end" : "flex-start" }, pin(anchor, end ? x - WORDS_W : x, WORDS_W)]}>
-      <Text numberOfLines={1} onPress={onPress} accessible={false} {...rest}
-        style={[{ color, fontSize: px, lineHeight: line, fontWeight: weight, includeFontPadding: false }, halo ? { textShadowColor: halo, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } } : null]}>{children}</Text>
+    <Animated.View style={[{ position: "absolute", top: y, height: h }, pin(unscale, anchor, x, w)]}>
+      <Pressable role="button" aria-label={label(e)} onPress={() => onOpen(e.id)} focusable={focusable}
+        style={[styles.card, { borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color }]}>
+        <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(e.title)}</Text>
+        <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{date}</Text>
+        {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
+      </Pressable>
     </Animated.View>
   );
-}
+}, same);
+
+const WORDS_W = 240;
+/** A line of text on the graph, its baseline at `y`, starting at `x` (or ending there). It moves with `anchor` (default `x`). With an
+ *  event `e` it opens it. */
+const Words = memo(function Words({ unscale, x, y, anchor = x, size: px, color, weight = "400", halo, end, tag, tagColor, text, e, onOpen, onPoint, onBare }: {
+  unscale: Unscale; x: number; y: number; anchor?: number; size: number; color: string; weight?: "400" | "500" | "600"; halo?: string; end?: boolean;
+  tag?: string; tagColor?: string; text: string; e?: EventSummary; onOpen?(id: string): void; onPoint?: DrawingProps["onPoint"]; onBare?(): void;
+}) {
+  const line = px + 4;
+  const hover = Platform.OS === "web" && e && onPoint ? { onMouseEnter: (ev: { clientX: number; clientY: number }) => onPoint(e, ev), onMouseLeave: onBare } : {};
+  return (
+    <Animated.View style={[{ position: "absolute", top: y - Math.round(px * 0.93 + (line - px * 1.17) / 2), pointerEvents: e ? "box-none" : "none", alignItems: end ? "flex-end" : "flex-start" }, pin(unscale, anchor, end ? x - WORDS_W : x, WORDS_W)]}>
+      <Text numberOfLines={1} onPress={e && onOpen ? () => onOpen(e.id) : undefined} accessible={false} {...(hover as object)}
+        style={[{ color, fontSize: px, lineHeight: line, fontWeight: weight, includeFontPadding: false }, halo ? { textShadowColor: halo, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } } : null]}>
+        {tag ? <Text style={{ color: tagColor, fontWeight: "700" }}>{tag}</Text> : null}{text}
+      </Text>
+    </Animated.View>
+  );
+}, same);
 
 const batched = (d: SceneDot) => Platform.OS !== "web" && !d.prominent && !d.planned;
 const px = (v: number) => Math.round(v * 10) / 10;
