@@ -28,4 +28,4 @@ export function peopleCounts(all: EntitySummary[]): Record<PeopleKind, number> {
 
 /** Whether the plan lets this kind be added. No plan to go by (self-hosted, or the lookup failed): yes, and the server decides. */
 export const canAddKind = (limits: Limits | null | undefined, kind: PeopleKind): boolean =>
-  !limits || limits.allowed_kinds.includes("all") || limits.allowed_kinds.includes(kind);
+  !limits?.allowed_kinds || limits.allowed_kinds.includes("all") || limits.allowed_kinds.includes(kind);

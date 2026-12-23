@@ -58,3 +58,9 @@ test("pathTo walks from a root down to a page, and is empty for a page not in th
   assert.deepEqual(pathTo(tree, "d"), ["d"]);
   assert.deepEqual(pathTo(tree, "zzz"), []);
 });
+
+test("one type's notes, from any depth, by name", async () => {
+  const { notesOfType } = await import("../src/lib/projects.ts");
+  const tree = nestProjects([{ ...p("a", "Work"), kind: "project" }, { ...p("b", "Zebra", "a"), kind: "topic" }, { ...p("c", "apple"), kind: "topic" }], []);
+  assert.deepEqual(notesOfType(tree, "topic").map((n) => [n.name, n.children.length]), [["apple", 0], ["Zebra", 0]]);
+});

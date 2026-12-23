@@ -1,6 +1,6 @@
 // Small pieces the settings tabs share: a heading, a paragraph, a hint, a result line and a box of text to copy.
 import { useState, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text } from "react-native";
+import { Platform, Pressable, Share, StyleSheet, Text } from "react-native";
 import { radius, size, useTheme } from "../theme";
 
 export function H({ children }: { children: ReactNode }) {
@@ -16,7 +16,7 @@ export function Result({ text, error }: { text: string; error?: boolean }) {
   return text ? <Text role={error ? "alert" : "status"}><P tone={error ? "error" : "ok"}>{text}</P></Text> : null;
 }
 
-/** Text to copy: a tap copies it where the platform lets the app (the web). */
+/** Text to copy: a tap copies it on the web, and on a phone opens the system's share sheet, which copies too. */
 export function Copy({ text, label }: { text: string; label: string }) {
   const t = useTheme();
   const [said, setSaid] = useState("");
@@ -26,7 +26,7 @@ export function Copy({ text, label }: { text: string; label: string }) {
   };
   return (
     <>
-      <Pressable role="button" aria-label={`Copy ${label}`} onPress={Platform.OS === "web" ? () => void copy() : undefined}
+      <Pressable role="button" aria-label={`Copy ${label}`} onPress={Platform.OS === "web" ? () => void copy() : () => void Share.share({ message: text })}
         style={[styles.box, { borderColor: t.grid, backgroundColor: t.surface }]}>
         <Text selectable style={{ color: t.ink, fontFamily: "monospace", fontSize: size.small }}>{text}</Text>
       </Pressable>

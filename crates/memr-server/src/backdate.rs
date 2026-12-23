@@ -1,6 +1,10 @@
 //! Backdated log lines: `update`'s `at` stamps its log, decision and result lines with an earlier date (or date and time,
 //! in UTC) instead of now, and files each line in date order in its note rather than at the end. A work ticket's activity
 //! days (see `tickets`) are read from these stamps, so a backdated line counts for its own day.
+//!
+//! With status done, `at` also backdates the to-do's completion: it is kept as `data.done_at` (the same stamp), a work
+//! ticket's bar ends on that day, and the ticket's activity stops there (see `tickets`). Setting any other status clears
+//! it; done again without `at` keeps the one it has.
 
 use serde_json::Value;
 
@@ -62,7 +66,7 @@ pub(crate) fn stamp_for(at: &Value, now: &str) -> Result<Option<String>, String>
     let stamp = parse(raw).ok_or_else(bad)?;
     if stamp.as_str() > now {
         return Err(format!(
-            "at is in the future ({stamp}; now is {now}): a log line can only be backdated"
+            "at is in the future ({stamp}; now is {now}): it can only be backdated"
         ));
     }
     Ok(Some(stamp))
@@ -86,6 +90,26 @@ fn parse(raw: &str) -> Option<String> {
             && secs.starts_with(':')
             && secs[1..].parse::<u32>().is_ok_and(|s| s < 60));
     secs_ok.then(|| format!("{date} {hhmm} UTC"))
+}
+
+/// Keeps a to-do's backdated completion in step with an update's status: done with `at` sets `data.done_at`, any
+/// other status clears it, and done without `at` leaves it as it is.
+pub(crate) fn mark_done_at(cur: &Value, c: &Value, at: Option<&str>, data: &mut Value) {
+    let Some(status) = c["status"].as_str().filter(|_| cur["type"] == "todo") else {
+        return;
+    };
+    let Some(d) = data.as_object_mut() else {
+        return;
+    };
+    match (status, at) {
+        ("done", Some(at)) => {
+            d.insert("done_at".into(), Value::String(at.to_string()));
+        }
+        ("done", None) => {}
+        _ => {
+            d.shift_remove("done_at");
+        }
+    }
 }
 
 /// `body` with `line` filed in date order: before the first dated line stamped later than it, else at the end. Undated

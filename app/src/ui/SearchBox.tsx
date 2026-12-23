@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { entryPath } from "../core/markdown";
 import { api, describeDates, plain, type FindHit } from "../core/shared";
+import { Marked } from "./Marked";
 import { radius, size, useTheme } from "./theme";
 
 export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function SearchBox(_props, ref) {
@@ -59,6 +60,7 @@ export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function Sea
               style={[styles.item, i === pick && { backgroundColor: t.page }]}>
               <Text numberOfLines={1} style={{ color: t.ink, fontSize: size.body }}>{plain(h.title)}</Text>
               <Text style={{ color: t.muted, fontSize: 12 }}>{h.kind === "event" ? describeDates(h as never) : h.kind}</Text>
+              {h.snippet ? <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12 }}><Marked text={plain(h.snippet)} query={typed} color={t.ink} /></Text> : null}
             </Pressable>
           ))}
         </View>
@@ -69,7 +71,7 @@ export const SearchBox = forwardRef<ComponentRef<typeof TextInput>>(function Sea
 
 const styles = StyleSheet.create({
   wrap: { minWidth: 120, maxWidth: 320, flexShrink: 1, flexGrow: 1, zIndex: 10 },
-  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.body },
+  box: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 10, paddingVertical: 6, fontSize: size.input },
   list: { position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, borderWidth: 1, borderRadius: radius, paddingVertical: 4 },
   item: { paddingHorizontal: 10, paddingVertical: 6, gap: 1 },
 });

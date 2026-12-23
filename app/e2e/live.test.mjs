@@ -26,6 +26,52 @@ test("a change announced by the service shows without a reload", async () => {
   await page.close();
 });
 
+test("a slow refresh shows Updating… with a spinner in the header, and a first load shows Loading…", async () => {
+  const page = await h.open("/todos", { mock: { faults: { "notes:todo": { ms: [1500] } } } });
+  const loading = page.getByTestId("busy");
+  await loading.getByText("Loading…").waitFor({ timeout: 15_000 });
+  assert.equal(await loading.getAttribute("role"), "status");
+  assert.equal(await loading.locator("[role=progressbar]").count(), 1, "a spinner while the list loads");
+  await page.getByRole("link", { name: "Line up 10 beta testers" }).first().waitFor({ timeout: 15_000 });
+  const updating = page.getByTestId("updating");
+  assert.equal(await updating.textContent(), "", "nothing while idle");
+  await page.evaluate(() => { window.__mock.faults["*"] = { ms: [1500, 1500, 1500, 1500, 1500, 1500] }; window.__mock.emit(); });
+  await updating.getByText("Updating…").waitFor({ timeout: 5_000 });
+  assert.equal(await updating.getAttribute("aria-live"), "polite");
+  assert.equal(await updating.locator("[role=progressbar]").count(), 1);
+  await page.waitForFunction(() => document.querySelector("[data-testid=updating]")?.textContent === "", null, { timeout: 10_000 });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("with reduced motion the updating and loading labels show without a spinner", async () => {
+  const page = await h.open("/todos");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await page.getByRole("link", { name: "Line up 10 beta testers" }).first().waitFor({ timeout: 15_000 });
+  await page.evaluate(() => { window.__mock.faults["*"] = { ms: [1500, 1500, 1500, 1500, 1500, 1500] }; window.__mock.emit(); });
+  const updating = page.getByTestId("updating");
+  await updating.getByText("Updating…").waitFor({ timeout: 5_000 });
+  assert.equal(await updating.locator("[role=progressbar]").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone a refresh shows its spinner alone, and the search box stays on the screen", async () => {
+  const page = await h.open("/todos");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByRole("link", { name: "Line up 10 beta testers" }).first().waitFor({ timeout: 15_000 });
+  await page.evaluate(() => { window.__mock.faults["*"] = { ms: [1500, 1500, 1500, 1500, 1500, 1500] }; window.__mock.emit(); });
+  const spinner = page.getByTestId("updating").locator("[role=progressbar]");
+  await spinner.waitFor({ timeout: 5_000 });
+  assert.equal(await spinner.getAttribute("aria-label"), "Updating…", "named for screen readers");
+  assert.equal(await page.getByTestId("updating").textContent(), "");
+  const box = await page.getByLabel("Search events, people and places").boundingBox();
+  assert.ok(box.x + box.width <= 360, `the search box ends at ${box.x + box.width} of 360`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a refresh waits while a form is open, and runs once it closes", async () => {
   const page = await h.open("/entry/todo%3Abeta-list/edit");
   await page.getByLabel("Name", { exact: true }).waitFor({ timeout: 15_000 });

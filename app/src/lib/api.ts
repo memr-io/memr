@@ -183,6 +183,9 @@ export interface FindHit {
   sensitive: boolean;
   score: number;
   match: "keyword" | "meaning" | "both";
+  /** A few words of the entry's text around the first word of the query in it, on one line ("" when its text has none of
+   *  them: a match by meaning, or in the title or summary). Older servers leave it out. */
+  snippet?: string;
 }
 
 export class ApiError extends Error {

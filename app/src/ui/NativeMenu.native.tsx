@@ -17,16 +17,20 @@ export const inExpoGo = isRunningInExpoGo();
 type MenuViewProps = {
   title: string; shouldOpenOnLongPress: boolean; children: ReactNode;
   onPressAction: (e: { nativeEvent: { event: string } }) => void;
-  actions: { id: string; title: string; state: "on" | "off" }[];
+  actions: { id: string; title: string; state?: "on" | "off"; attributes?: { destructive?: boolean } }[];
 };
 const MenuView: ComponentType<MenuViewProps> | null = inExpoGo ? null : require("@react-native-menu/menu").MenuView;
 
 export function NativeMenu(props: Props) {
   const { title, options, onPick, children } = props;
   if (!MenuView) return <PlainMenu {...props} />;
+  // Android draws a box to tick beside every row that has a state, "off" too, as if several could be picked: only the chosen
+  // row gets one there.
+  // and a menu of things to do, with nothing chosen in it, has no such column at all
+  const off = Platform.OS === "android" || !options.some((o) => o.on) ? {} : { state: "off" as const };
   return (
     <MenuView title={title} shouldOpenOnLongPress={false} onPressAction={({ nativeEvent }) => onPick(nativeEvent.event)}
-      actions={options.map((o) => ({ id: o.id, title: o.title, state: o.on ? "on" : "off" }))}>
+      actions={options.map((o) => ({ id: o.id, title: o.title, ...(o.on ? { state: "on" as const } : off), ...(o.danger ? { attributes: { destructive: true } } : {}) }))}>
       {children}
     </MenuView>
   );
@@ -38,7 +42,8 @@ function PlainMenu({ title, options, onPick, children }: Props) {
   const press = () => {
     if (Platform.OS !== "ios") return setOpen(true);
     const labels = options.map((o) => (o.on ? `✓ ${o.title}` : o.title));
-    ActionSheetIOS.showActionSheetWithOptions({ title, options: [...labels, "Cancel"], cancelButtonIndex: labels.length },
+    ActionSheetIOS.showActionSheetWithOptions({ title, options: [...labels, "Cancel"], cancelButtonIndex: labels.length,
+      destructiveButtonIndex: options.flatMap((o, i) => (o.danger ? [i] : [])) },
       (i) => { if (i < options.length) onPick(options[i].id); });
   };
   return (
@@ -51,7 +56,7 @@ function PlainMenu({ title, options, onPick, children }: Props) {
             {options.map((o) => (
               <Pressable key={o.id} role="menuitem" aria-checked={!!o.on} style={styles.row}
                 onPress={() => { setOpen(false); onPick(o.id); }}>
-                <Text style={{ color: o.on ? t.accent : t.ink, fontSize: size.body, fontWeight: o.on ? "600" : "400" }}>{o.title}</Text>
+                <Text style={{ color: o.danger ? t.danger : o.on ? t.accent : t.ink, fontSize: size.body, fontWeight: o.on ? "600" : "400" }}>{o.title}</Text>
                 {o.on ? <Text style={{ color: t.accent, fontSize: size.body }}>✓</Text> : null}
               </Pressable>
             ))}

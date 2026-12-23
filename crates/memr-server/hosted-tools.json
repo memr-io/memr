@@ -15,7 +15,7 @@
  {
   "name": "search",
   "title": "Search and list",
-  "description": "Find events and notes (people, places, orgs, memories, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With a note kind and no query: those notes, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
+  "description": "Find events and notes (people, places, orgs, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With kind todo, or kind note and a type, and no query: those entries, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -24,7 +24,7 @@
      "minLength": 2
     },
     "kind": {
-     "description": "Only this kind. With no query, a note kind lists those notes, most recently edited first (open todos first, by due date)",
+     "description": "Only this kind: todo, event or note (with type; note alone is plain notes). Old names (person, project...) still work; memory means event. With no query, lists those, most recently edited first (open to-dos first, by due date)",
      "type": "string",
      "enum": [
       "event",
@@ -40,8 +40,22 @@
       "scratch"
      ]
     },
+    "type": {
+     "description": "With kind note: only notes of this type",
+     "type": "string",
+     "enum": [
+      "note",
+      "project",
+      "person",
+      "place",
+      "org",
+      "topic",
+      "goal",
+      "scratch"
+     ]
+    },
     "ready": {
-     "description": "With kind=todo: only to-dos that can be started now (open, with nothing unfinished in the way)",
+     "description": "With kind=todo: only to-dos that can be started now (open, with nothing unfinished in the way and no start date after today)",
      "type": "boolean"
     },
     "blocked": {
@@ -168,11 +182,12 @@
  {
   "name": "add",
   "title": "Add an event or note",
-  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): person, place, org, memory, project, topic, goal, note, todo or scratch. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
+  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): kind todo, or kind note with a type (project, person, place, org, topic, goal, scratch; default a plain note). A memory is an event; a lasting fact or preference is a note with subkind rules. Nesting: a to-do can sit inside anything, a note only inside a note, an event only inside an event. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
   "inputSchema": {
    "type": "object",
    "properties": {
     "kind": {
+     "description": "todo, event or note (with type). Old names (person, place, project...) are shorthand for a note of that type; memory is an event (lane life unless given; with no date, this year, flagged needs_date). A lasting fact or preference is a note with subkind rules",
      "type": "string",
      "enum": [
       "event",
@@ -185,6 +200,20 @@
       "goal",
       "note",
       "todo",
+      "scratch"
+     ]
+    },
+    "type": {
+     "description": "With kind note: its type (default note, a plain note). The old kind names (kind person, project...) still work as shorthand",
+     "type": "string",
+     "enum": [
+      "note",
+      "project",
+      "person",
+      "place",
+      "org",
+      "topic",
+      "goal",
       "scratch"
      ]
     },
@@ -205,7 +234,8 @@
     },
     "start": {
      "type": "string",
-     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+     "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+     "description": "An event's start. For a to-do: the day it can start; until then it is not ready"
     },
     "end": {
      "type": "string",
@@ -317,7 +347,7 @@
      }
     },
     "parent_id": {
-     "description": "The page or event this sits inside: for a note, a page id (any page or to-do can have a parent; a to-do can also sit inside an event, as one of its tasks); for an event, an event such as a role or a trip",
+     "description": "What this sits inside: for a to-do, anything (a note, an event or another to-do; inside an event it is one of its tasks); for a note, another note (a project, a topic...); for an event, an event such as a role or a trip",
      "type": "string"
     },
     "confidence": {
@@ -371,9 +401,171 @@
   }
  },
  {
+  "name": "add_events",
+  "title": "Add many events",
+  "description": "Add or update up to 500 events in one call (a lane of public events, an import): each takes the event fields add takes, plus an optional id of your own. All are checked first and saved in one transaction: if any is refused, nothing is saved and every problem is listed. An event whose id exists is updated in place, or left unchanged, so the same list can be sent again safely. Returns how many were added, updated and unchanged, each id with its result, and the range of change numbers. For one event, use add.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "events": {
+     "description": "The events, in order",
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 500,
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "description": "Your own stable id for it, e.g. ev:wd-q1414593 (ev: then lowercase letters, digits, dots, dashes, underscores). An id that exists is updated in place, or left alone if nothing changed. Leave out for a new id from the date and title",
+        "type": "string",
+        "pattern": "^ev:[a-z0-9][a-z0-9._-]{0,199}$"
+       },
+       "title": {
+        "description": "Event title",
+        "type": "string",
+        "minLength": 1
+       },
+       "summary": {
+        "description": "One line",
+        "type": "string"
+       },
+       "detail": {
+        "description": "Markdown",
+        "type": "string"
+       },
+       "lane": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+        "description": "A lane key from the namespace's lanes (the lanes tool lists them; the built-ins are home, career, education, relationship, band, travel, life, other). For a to-do: puts it on the timeline in this lane"
+       },
+       "start": {
+        "type": "string",
+        "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+        "description": "An event's start. For a to-do: the day it can start; until then it is not ready"
+       },
+       "end": {
+        "type": "string",
+        "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+       },
+       "ongoing": {
+        "type": "boolean"
+       },
+       "spans": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "start": {
+           "type": "string",
+           "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+          },
+          "end": {
+           "anyOf": [
+            {
+             "type": "string",
+             "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "start"
+         ],
+         "additionalProperties": false
+        },
+        "description": "For an event that happens in pieces (a band that split up and got back together, a job someone left and returned to): every piece as {start, end}, in order. The event's own start and end become the first start and the last end, and the viewer draws the time in between as a dotted line. Only the last piece may leave its end out (still going). Pass it instead of start, end and ongoing."
+       },
+       "importance": {
+        "description": "1 trivia to 10 defines a life; events default to 5, notes to 6. Also nudges search ranking",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+       },
+       "confidence": {
+        "type": "string",
+        "enum": [
+         "confirmed",
+         "inferred",
+         "unknown"
+        ]
+       },
+       "source": {
+        "type": "string",
+        "minLength": 1,
+        "description": "from-<person>, \"email: <account>, <date>, <subject>\", \"file: <name>\", or a public record"
+       },
+       "sensitive": {
+        "default": false,
+        "type": "boolean"
+       },
+       "private": {
+        "description": "In a shared namespace: true keeps this visible only to the person who wrote it (other members, and admins, cannot see it, its links or its history). Only its author can change it. Entries inside a private page are private too. Only works in a shared namespace (a personal one has a single member already)",
+        "type": "boolean"
+       },
+       "parent_id": {
+        "description": "An event this one sits inside",
+        "type": "string"
+       },
+       "person_ids": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "place_ids": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "org_ids": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "title",
+       "lane",
+       "confidence",
+       "source"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "reason": {
+     "description": "Why, in a few words; shown in recent_changes",
+     "type": "string",
+     "maxLength": 300
+    },
+    "namespace": {
+     "description": "A namespace id from whoami; default: the person's private namespace",
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "events"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
   "name": "update",
   "title": "Update an event or note",
-  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project, lane (puts it on the timeline). To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 14:05 UTC (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing (a to-do with a lane keeps its log and result lines in its own log); by names who is writing (default assistant). at backdates those lines (YYYY-MM-DD, or YYYY-MM-DD HH:MM in UTC; not after now): each is stamped with it and filed in date order. Moving old tickets in: copy each old update as its own update with log and at (its original date), not as text in the detail. needs_detail flags a vague event with the question to ask the person (empty clears it). To delete an entry use the delete tool. A source is required for events and optional for notes.",
+  "description": "Applies at once and returns the change number. New information wins; the old value stays in history. Set only the fields that change. To add to the end of a detail without rewriting it, use append. Keep any viewer links in a detail (or pass drop_links with a reason). For a todo: status done or open (open also releases one claimed with claim_task), due, assignee, blocked_by, project, lane (puts it on the timeline). To record progress in a project in the same call, pass log (one line for the log of the project), decision (plus why), or, when setting a to-do to done, result (one line on how it was done): each is added as a dated, attributed line (\"2026-11-28 14:05 UTC (claude): ...\") to the log or decisions note of the project the entry is or sits in, which is created if missing (a to-do with a lane keeps its log and result lines in its own log); by names who is writing (default assistant). at backdates those lines (YYYY-MM-DD, or YYYY-MM-DD HH:MM in UTC; not after now): each is stamped with it and filed in date order; with status done it is also when the to-do was done (a ticket ends that day). Moving old tickets in: copy each old update as its own update with log and at (its original date), not as text in the detail. needs_detail flags a vague event with the question to ask the person (empty clears it). To delete an entry use the delete tool. A source is required for events and optional for notes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -407,7 +599,8 @@
         {
          "type": "null"
         }
-       ]
+       ],
+       "description": "An event's start. For a to-do: the day it can start; until then it is not ready (null clears it)"
       },
       "end": {
        "anyOf": [
@@ -595,7 +788,7 @@
      "type": "string"
     },
     "at": {
-     "description": "Backdates the log, decision or result lines: YYYY-MM-DD, or YYYY-MM-DD HH:MM in UTC, not after now (default: now). Each line is stamped with it and filed in date order; a work ticket's line counts for that day on the timeline",
+     "description": "Backdates the log, decision or result lines, and with status done when the to-do was done: YYYY-MM-DD, or YYYY-MM-DD HH:MM in UTC, not after now (default: now). Each line is stamped with it and filed in date order; a work ticket's line counts for that day on the timeline, and a done ticket ends on its done day",
      "type": "string"
     },
     "delete": {
@@ -673,7 +866,7 @@
  {
   "name": "claim_task",
   "title": "Claim a to-do",
-  "description": "Take an open to-do before you work on it, so no other assistant starts it too. It becomes in_progress, held by you under an id of the form claude-N, which the answer gives in by (n, if you pass it, says which). Safe to call at the same time as another assistant: exactly one wins. Returns claimed: true, or claimed: false with why: held_by and since (someone else has it: pick another from whats_next), blocked_by (something it waits on is not finished), or done/archived. A claim is a lease of 6 hours: while you work on a long to-do, call claim_task again now and then to renew it (it changes nothing else). A claim nobody renewed for 6 hours is stale (the assistant probably died) and claiming it takes it over, which the answer says (took_over_from). When you finish, update it with status done (and result); if you stop without finishing, update it with status open to hand it back.",
+  "description": "Take an open to-do before you work on it, so no other assistant starts it too. It becomes in_progress, held by you under an id named after your app, such as claude-N or cursor-N, which the answer gives in by (n, if you pass it, says which). Safe to call at the same time as another assistant: exactly one wins. Returns claimed: true, or claimed: false with why: held_by and since (someone else has it: pick another from whats_next), blocked_by (something it waits on is not finished), or done/archived. A claim is a lease of 6 hours: while you work on a long to-do, call claim_task again now and then to renew it (it changes nothing else). A claim nobody renewed for 6 hours is stale (the assistant probably died) and claiming it takes it over, which the answer says (took_over_from). When you finish, update it with status done (and result); if you stop without finishing, update it with status open to hand it back.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -864,7 +1057,7 @@
  {
   "name": "whats_next",
   "title": "What's next",
-  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is in_progress (claimed by an assistant; stale: true when nobody renewed the claim for 6 hours, so it most likely died: claim_task takes a stale one over, and not before), what is ready to start (open, not taken, nothing in the way), events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
+  "description": "What to do now and what needs clearing up. Returns: overdue and due-soon to-dos, what is in_progress (claimed by an assistant; stale: true when nobody renewed the claim for 6 hours, so it most likely died: claim_task takes a stale one over, and not before), what is ready to start (open, not taken, nothing in the way, start date not after today), what starts later, events coming up that have open tasks, and needs_cleanup: tasks whose event has passed and that were never finished (status expired). Nothing is changed or deleted. For needs_cleanup, ask the person what to do with each task (mark done, move its due or its event, archive, or delete); never pick for them.",
   "inputSchema": {
    "type": "object",
    "properties": {

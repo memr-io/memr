@@ -2,30 +2,51 @@
 // link, and its summary. The timeline's list and its calendar both use it. A work ticket (a to-do on the timeline) links to
 // the to-do, says its status, and shows its log in place.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
+import { niceDates } from "../core/nice-dates";
 import { errorText } from "../core/notes";
 import { api, describeDates, localStamps, plain, type EventSummary } from "../core/shared";
-import { Btn, ROW } from "./bits";
+import { Btn, PressRow, ROW } from "./bits";
 import { Markdown } from "./Markdown";
+import { usePhone } from "./phone";
 import { size, useTheme } from "./theme";
 
 const TODO_STATUS: Record<string, string> = { open: "open", in_progress: "in progress", done: "done" };
 
-/** `continuing`: the row stands for a day inside the event, not its start (the calendar's day list): the bar is dashed. */
-export function EventRow({ e, tasks = 0, continuing = false }: { e: EventSummary; tasks?: number; continuing?: boolean }) {
+/** `continuing`: the row stands for a day inside the event, not its start (the calendar's day list): the bar is dashed.
+ *  `inYear`: the year the row is listed under, not said again. */
+export function EventRow({ e, tasks = 0, continuing = false, inYear }: { e: EventSummary; tasks?: number; continuing?: boolean; inYear?: string }) {
+  const router = useRouter();
+  const phone = usePhone();
   const t = useTheme();
   const look = laneLook(useLanes(), e.lane, t);
   const ticket = e.kind === "todo";
   const fuzzy = e.start_precision !== "day" || continuing;
   const [logShown, setLogShown] = useState(false);
   const what = ticket ? `to-do, ${TODO_STATUS[e.todo_status ?? "open"] ?? e.todo_status} · ${describeDates(e)}` : describeDates(e);
+  const counted = tasks ? ` · ${tasks} open task${tasks === 1 ? "" : "s"}` : "";
+  // the phone app: what happened first, then when; the whole row opens it
+  if (phone) {
+    return (
+      <View role="listitem">
+        <PressRow onPress={() => router.push(entryPath(ticket ? "todo" : "event", e.id) as never)} style={{ flexDirection: "row", gap: 12, paddingVertical: 9 }}>
+          <View style={{ width: 0, borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: fuzzy ? "dashed" : "solid", borderRadius: fuzzy ? 0 : 2 }} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ color: t.ink, fontSize: size.body, lineHeight: 21, fontWeight: "600" }}>{plain(e.title)}</Text>
+            <Text style={{ color: t.muted, fontSize: size.small }}>{niceDates(e, inYear)} · {look.label}{ticket ? ` · to-do, ${TODO_STATUS[e.todo_status ?? "open"] ?? e.todo_status}` : ""}{counted}</Text>
+            {e.summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 14, lineHeight: 19 }}>{plain(e.summary)}</Text> : null}
+          </View>
+        </PressRow>
+      </View>
+    );
+  }
   return (
     <View role="listitem" style={{ borderLeftWidth: 3, borderLeftColor: look.color, borderStyle: fuzzy ? "dashed" : "solid", paddingLeft: 10, paddingVertical: 6, marginVertical: 2, gap: 2 }}>
-      <Text style={{ color: t.muted, fontSize: size.small }}>{look.label} · {what}{tasks ? ` · ${tasks} open task${tasks === 1 ? "" : "s"}` : ""}</Text>
+      <Text style={{ color: t.muted, fontSize: size.small }}>{look.label} · {what}{counted}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Link href={entryPath(ticket ? "todo" : "event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body, fontWeight: "500" }}>{plain(e.title)}</Link>
         {ticket && e.log_id ? <Btn text={logShown ? "Hide log" : "Log"} label={`${logShown ? "Hide" : "Show"} the log of ${plain(e.title)}`} onPress={() => setLogShown((x) => !x)} /> : null}

@@ -1,6 +1,6 @@
 // Design tokens (light and dark). Lane colors are the validated categorical palette. The rules behind them (contrast,
 // sizes, motion) are memr's design style guide.
-import { useColorScheme } from "react-native";
+import { Platform, useColorScheme } from "react-native";
 
 // pageAlt and accentSoft are the style guide's --bg-alt and --accent-soft (memr design style guide, section 2).
 const light = {
@@ -25,7 +25,9 @@ const dark: Theme = {
 };
 
 export const radius = 4;
-export const size = { body: 15, small: 13, title: 20 };
+// input: text the person types into a field. 16 or more, or iPhone Safari zooms the page in when a field is tapped (and stays zoomed).
+// A phone app's text is read at arm's length and has no window to widen: its body text and titles are a step larger.
+export const size = Platform.OS === "web" ? { body: 15, small: 13, title: 20, input: 16 } : { body: 16, small: 13, title: 26, input: 16 };
 
 export function useTheme(): Theme { return useColorScheme() === "dark" ? dark : light; }
 

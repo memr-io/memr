@@ -39,6 +39,40 @@ pub enum PgError {
     Internal(String),
 }
 
+/// The nesting rule, with the reason when an entry is put where it can't go: a to-do sits inside anything, a note only
+/// inside a note that is not a to-do (a to-do has its own detail; a note that belongs with one sits beside it, linked),
+/// an event only inside an event. A to-do's own log, which the tools keep inside a work ticket, is the exception. Only a
+/// move is checked: an entry already inside a parent keeps saving. A parent that doesn't exist is the database's to say.
+async fn nesting_problem(tx: &Transaction<'_>, ns: Uuid, row: &Value) -> Result<Option<String>> {
+    let (Some(parent), Some(id)) = (row["parent_id"].as_str(), row["id"].as_str()) else {
+        return Ok(None);
+    };
+    if row["type"] == "todo" || row["data"]["subkind"] == "log" {
+        return Ok(None);
+    }
+    let (parent, id) = (parent.to_string(), id.to_string());
+    let Some(p) = tx
+        .u_opt(
+            "select p.kind, p.type, exists (select 1 from public.entry e where e.namespace_id = $1 and e.id = $3 and e.parent_id = $2)
+               from public.entry p where p.namespace_id = $1 and p.id = $2 and not p.deleted",
+            &[&ns, &parent, &id],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let (pkind, ptype, stays): (String, String, bool) = (p.get(0), p.get(1), p.get(2));
+    if stays {
+        return Ok(None);
+    }
+    Ok(match (row["kind"].as_str(), pkind.as_str(), ptype.as_str()) {
+        (Some("event"), "note", _) => Some("an event can only sit inside another event: link it from the note with [[Title]] instead".into()),
+        (Some("note"), "event", _) => Some("a note can only sit inside another note: link it from the event with [[Title]] instead".into()),
+        (Some("note"), _, "todo") => Some("a note can't sit inside a to-do (only to-dos can): put it beside the to-do (in the to-do's parent, or nowhere) and link it from the to-do with [[Title]]".into()),
+        _ => None,
+    })
+}
+
 impl From<tokio_postgres::Error> for PgError {
     fn from(e: tokio_postgres::Error) -> Self {
         match e.as_db_error() {
@@ -481,6 +515,9 @@ impl Pg {
         reason: Option<&str>,
     ) -> Result<Option<i64>> {
         let tx = self.tx_as(user).await?;
+        if let Some(why) = nesting_problem(&tx, ns, row).await? {
+            return Err(PgError::Db(why));
+        }
         let roles = roles.to_vec();
         // A JSON null means "leave the links as they are": hosted passes SQL NULL there.
         let links: Option<&Value> = (!links.is_null()).then_some(links);
@@ -493,6 +530,43 @@ impl Pg {
             .get(0);
         tx.commit().await?;
         Ok(n)
+    }
+
+    /// [`save_entry`](Self::save_entry) for many rows in one transaction, in order: every row is saved or none is (the
+    /// first refusal rolls all of them back and names the row). Each row goes through the same function and the same
+    /// row-level security as one saved alone. Gives each row's first change number (None where nothing changed).
+    pub async fn save_entries(
+        &mut self,
+        user: Uuid,
+        ns: Uuid,
+        rows: &[(Value, Value)],
+        roles: &[String],
+        reason: Option<&str>,
+    ) -> Result<Vec<Option<i64>>> {
+        let tx = self.tx_as(user).await?;
+        let roles = roles.to_vec();
+        let mut out = Vec::with_capacity(rows.len());
+        for (row, links) in rows {
+            let id = row["id"].as_str().unwrap_or_default();
+            if let Some(why) = nesting_problem(&tx, ns, row).await? {
+                return Err(PgError::Db(format!("{id}: {why}")));
+            }
+            let links: Option<&Value> = (!links.is_null()).then_some(links);
+            let n: Option<i64> = tx
+                .u_one(
+                    "select public.save_entry($1, $2, $3, $4, $5)",
+                    &[&ns, row, &links, &roles, &reason],
+                )
+                .await
+                .map_err(|e| match e {
+                    PgError::Db(why) => PgError::Db(format!("{id}: {why}")),
+                    e => e,
+                })?
+                .get(0);
+            out.push(n);
+        }
+        tx.commit().await?;
+        Ok(out)
     }
 
     /// Keyword (and, once vectors exist, meaning) search, as the hosted `search` tool runs it. Rows come back as the

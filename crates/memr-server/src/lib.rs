@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod on_this_day;
 pub mod pictures;
 mod routes;
+mod snippet;
 mod tickets;
 pub(crate) mod tools;
 pub mod update;

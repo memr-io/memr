@@ -40,6 +40,27 @@ test("search from the header lists matching entries and opens one", async () => 
   await page.close();
 });
 
+test("a search hit shows the words around what matched, and Back from it goes to the search", async () => {
+  const page = await h.open("/notes/project:acme", { viewport: PHONE });
+  await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor({ timeout: 15_000 });
+  const box = page.getByLabel("Search events, people and places");
+  await box.fill("beta");
+  await box.press("Enter");
+  await page.getByRole("heading", { name: "Search: beta" }).waitFor();
+  const hit = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Beta program", exact: true }) });
+  await hit.getByText("Running the private beta.").waitFor(); // its text, not its summary
+  assert.equal(await hit.getByText("beta", { exact: true }).evaluate((el) => getComputedStyle(el).fontWeight), "600", "the word searched for stands out");
+  await page.getByRole("link", { name: "Beta program", exact: true }).click();
+  await page.getByRole("heading", { name: "Beta program", level: 2 }).waitFor();
+  // Back is the search, not the note opened before it (Notes keeps a history of its own)
+  await page.getByRole("button", { name: /Back/ }).click();
+  await page.getByRole("heading", { name: "Search: beta" }).waitFor();
+  await page.getByRole("button", { name: /Back/ }).click();
+  await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("recent changes says when there are none", async () => {
   const page = await h.open("/changes");
   await page.getByText("Nothing yet.").waitFor({ timeout: 15_000 });
