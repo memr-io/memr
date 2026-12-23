@@ -1,26 +1,31 @@
 // The sheet that adds something small: a to-do (with who and when), a note of some kind, or a task of an event. The keyboard is up as it
-// opens; Return or Add saves it. It stays, with what was typed, when saving fails.
+// opens; Return or Add saves it. It stays, with what was typed, when saving fails. A note asks for what its type needs, as the
+// browser's form does (core/new-note.ts).
 //   ?kinds= what may be added, the first one picked   ?parent=, ?into= the entry it goes inside, and its name
 //   ?event= the event a task belongs to, with ?start= and ?end= when it lasts days and the task needs one of them
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { Keyboard, ScrollView, Text, View } from "react-native";
+import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addDays } from "../core/feed";
 import { entryPath } from "../core/markdown";
 import { dueWords, niceDates } from "../core/nice-dates";
+import { EMPTY_NOTE, insideOptions, newNote, noteForm, type NewNoteFields } from "../core/new-note";
 import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
 import { api, cap } from "../core/shared";
 import { today } from "../core/today";
 import { Btn, Chip } from "../ui/bits";
 import { DayPicker } from "../ui/DayPicker";
-import { Input } from "../ui/form";
+import { Choice, Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
 import { size, useTheme } from "../ui/theme";
 import { Sheet } from "./Sheet";
 
+/** A field's name and its example in one line: the sheet has no room for labels over the fields. */
+const hint = (x: { label: string; placeholder: string }) => `${x.label}: ${x.placeholder[0].toLowerCase()}${x.placeholder.slice(1)}`;
 const kindName = (k: string) => (k === "todo" ? "To-do" : cap(k));
 
 export default function AddSheet() {
@@ -42,6 +47,15 @@ export default function AddSheet() {
   const lists = useNotes({ place: "todos", pageId: null, todoView: "open", todoWho: "", treeShowDone: false });
   const whos = lists.data?.whos ?? [];
   const [name, setName] = useState("");
+  // what a note's type asks for besides its name; kept while the type changes, so picking the wrong one first loses nothing
+  const [f, setF] = useState<NewNoteFields>(EMPTY_NOTE);
+  const set = (k: keyof NewNoteFields) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const form = noteForm(kind);
+  const pages = outline.data?.body.type === "pages" ? insideOptions(outline.data.body.nodes) : [];
+  // what is left for the fields between the sheet's title and its button with the keyboard up; more than that scrolls
+  const win = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const room = Math.max(170, win.height * 0.58 - insets.top - 200);
   const [who, setWho] = useState("");
   const [due, setDue] = useState("");
   const [open, setOpen] = useState<"" | "day" | "who">("");
@@ -51,7 +65,7 @@ export default function AddSheet() {
     mutationFn: async () => {
       if (ranged && !due) throw new Error("Pick the day it is due: the event lasts more than one.");
       const meta = todo ? { status: "open", ...(due ? { due } : {}), ...(who.trim() ? { assignee: who.trim().toLowerCase() } : {}) } : undefined;
-      const made = await api.addEntity({ kind, name: name.trim(), ...(p.parent ? { parent_id: p.parent } : {}), ...(meta ? { meta } : {}) });
+      const made = await api.addEntity(anyNote ? newNote(kind, { ...f, name }) : { kind, name: name.trim(), ...(p.parent ? { parent_id: p.parent } : {}), ...(meta ? { meta } : {}) });
       if (p.event) await api.editEntity(made.id, { project: p.event } as never);
       return made.id;
     },
@@ -69,12 +83,26 @@ export default function AddSheet() {
   const strip = (children: React.ReactNode) => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ marginHorizontal: -20, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>{children}</ScrollView>
   );
+  const nameField = <Input label="Name" autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : "Name"} style={{ fontSize: 18 }} />;
   const title = p.event ? "New task" : anyNote ? "New note" : kinds.length > 1 ? "Add inside" : p.parent ? "New step" : "New to-do";
   return (
     <Sheet title={title}>
       {p.into ? <Text numberOfLines={1} style={{ color: t.muted, fontSize: size.small, marginTop: -10 }}>in {p.into}</Text> : null}
-      {kinds.length > 1 ? strip(kinds.map((k) => <Chip key={k} text={kindName(k)} on={k === kind} onPress={() => { haptic.tick(); setPicked(k); }} />)) : null}
-      <Input label="Name" autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : "Name"} style={{ fontSize: 18 }} />
+      {kinds.length > 1 ? strip(kinds.map((k) => <Chip key={k} text={anyNote ? noteForm(k).title : kindName(k)} on={k === kind} onPress={() => { haptic.tick(); setPicked(k); }} />)) : null}
+      {anyNote ? (
+        <ScrollView style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ gap: 12, paddingHorizontal: 20 }} keyboardShouldPersistTaps="handled">
+          {nameField}
+          {form.subkind ? <Input label={form.subkind.label} placeholder={hint(form.subkind)} value={f.subkind} onChangeText={set("subkind")} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" /> : null}
+          {form.tags ? <Input label={form.tags.label} placeholder={hint(form.tags)} value={f.tags} onChangeText={set("tags")} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" autoCapitalize="none" /> : null}
+          {form.inside && pages.length ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Text style={{ color: t.ink2, fontSize: size.body }}>Inside</Text>
+              <View style={{ flexShrink: 1 }}><Choice label="Inside" value={f.inside} options={[["", "Nothing (top level)"], ...pages]} onChange={set("inside")} /></View>
+            </View>
+          ) : null}
+          <Input label={form.detail.label} placeholder={form.detail.placeholder} value={f.detail} onChangeText={set("detail")} multiline style={{ minHeight: 84, textAlignVertical: "top" }} />
+        </ScrollView>
+      ) : nameField}
       {todo ? strip(<>
         {days.map((d) => <Chip key={d} text={ranged ? niceDates({ start: d }) : d === addDays(now, 7) ? "Next week" : dueWords(d, now)} on={due === d} onPress={() => { haptic.tick(); setDue(due === d ? "" : d); setOpen(""); }} />)}
         <Chip text={due && !days.includes(due) ? dueWords(due, now) : "Pick a day"} on={open === "day" || (!!due && !days.includes(due))} onPress={() => { Keyboard.dismiss(); setOpen(open === "day" ? "" : "day"); }} />
