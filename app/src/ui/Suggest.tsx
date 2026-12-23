@@ -77,17 +77,17 @@ export function SuggestInput({ value, onChange, words, many, onSubmit, ...rest }
 }
 
 /** One entry out of many, by name. What is typed only looks for one: the choice changes when one is picked, or None is. */
-export function PickOne({ label, value, options, none, onChange, placeholder }: {
+export function PickOne({ label, value, options, none, onChange, placeholder, onOpen }: {
   label: string; value: string; options: { id: string; name: string }[];
   /** What having none is called (picks ""). */
   none: string;
-  onChange: (id: string) => void; placeholder?: string;
+  onChange: (id: string) => void; placeholder?: string; onOpen?: () => void;
 }) {
   const [typed, setTyped] = useState<string | null>(null); // null: not looking, the field shows the choice
   const chosen = options.find((o) => o.id === value);
   const hits = matchEntries(options.filter((o) => o.id !== value), typed ?? "");
   const items = [...(value && !typed?.trim() ? [{ id: "", text: none }] : []), ...hits.map((o) => ({ id: o.id, text: o.name }))];
-  return <Combo label={label} text={typed ?? chosen?.name.trim() ?? ""} placeholder={placeholder ?? none} selectTextOnFocus
+  return <Combo label={label} text={typed ?? chosen?.name.trim() ?? ""} placeholder={placeholder ?? none} selectTextOnFocus onOpen={onOpen}
     onText={setTyped} items={items} onPick={onChange} onClose={() => setTyped(null)} onEnter={() => { if (typed?.trim() && hits[0]) onChange(hits[0].id); }}
     note={typed?.trim() ? "Nothing matches." : undefined} />;
 }
