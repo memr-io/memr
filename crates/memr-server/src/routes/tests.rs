@@ -388,3 +388,50 @@ async fn the_change_stream_ends_when_the_token_does() {
     let (soon, later, never) = tokio::join!(ends(Some(now + 2)), ends(Some(now + 600)), ends(None));
     assert_eq!((soon, later, never), (true, false, false));
 }
+
+/// A to-do inside an event names that event as an event in its trail, so the app links it to the event page; an event's
+/// type is its lane, and the trail once linked "Christmas" as an entry that "no longer exists".
+#[tokio::test]
+async fn a_to_dos_trail_names_its_event_as_an_event() {
+    let Ok(url) = std::env::var("MEMR_TEST_PG") else {
+        return;
+    };
+    let mut pg = Pg::connect(&url).await.unwrap();
+    let (user, home, other) = two_namespaces(&mut pg).await;
+    let title = format!("Christmas {}", uuid::Uuid::new_v4());
+    let event = memr_core::NewEntry {
+        kind: "event".into(),
+        title: title.clone(),
+        start: Some("2026-12-25".into()),
+        lane: Some("life".into()),
+        source: Some("from-sam".into()),
+        confidence: Some("confirmed".into()),
+        ..Default::default()
+    };
+    let event = pg.add(user, home, &event, None).await.unwrap().id;
+    let todo = memr_core::NewEntry {
+        kind: "todo".into(),
+        title: format!("Wrap presents {}", uuid::Uuid::new_v4()),
+        parent_id: Some(event.clone()),
+        ..Default::default()
+    };
+    let todo = pg.add(user, home, &todo, None).await.unwrap().id;
+    let tenancy = Two {
+        user,
+        home,
+        other,
+        one: false,
+    };
+    let req = Request::get(format!("/api/tree/{}", todo.replace(':', "%3A")))
+        .header(header::AUTHORIZATION, "Bearer ok")
+        .body(Body::empty())
+        .unwrap();
+    let r = app_of(&url, tenancy).oneshot(req).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        v["ancestors"],
+        json!([{"id": event, "kind": "event", "name": title}])
+    );
+}

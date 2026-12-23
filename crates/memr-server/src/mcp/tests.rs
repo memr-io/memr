@@ -46,11 +46,16 @@ fn instructions_are_hosted_words() {
 }
 
 /// Clients cut the instructions off after 2,048 characters, so what an assistant must know to work on a
-/// project has to sit in that first part, not in the detail after it.
+/// project has to sit in that first part (kept under 1,800, for room), not in the detail after it.
 #[test]
 fn project_work_guidance_fits_in_the_part_clients_keep() {
-    let seen: String = INSTRUCTIONS.chars().take(2048).collect();
+    let seen: String = INSTRUCTIONS.chars().take(1800).collect();
     for word in [
+        "kind todo",
+        "kind event",
+        "kind note",
+        "only inside an event",
+        "only inside a note",
         "open_project",
         "whats_next",
         "claim_task",
@@ -69,7 +74,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
     }
     assert!(
         seen.contains("More detail:"),
-        "the core grew past the cut: shorten it"
+        "the core grew past 1,800 characters: shorten it"
     );
 }
 
@@ -434,10 +439,11 @@ async fn add_search_revert_through_the_tools() {
     );
     let (_, who) = call_tool(&mut cx, "whoami", json!({})).await;
     assert_eq!(who["namespaces"][0]["limits"]["seat_cap"], 1);
-    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql), delete and on_this_day
+    // the 17 hosted tools plus usage_report (db/migrations/20261206130000_usage_report.sql), delete, on_this_day and
+    // add_events
     let listed = handle(&mut cx, &rpc("tools/list", json!({}))).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 21);
     let delete = tools.iter().find(|t| t["name"] == "delete").unwrap();
     assert_eq!(delete["annotations"]["destructiveHint"], true);
 }
@@ -649,8 +655,9 @@ async fn the_ported_tools_run_against_the_real_schema() {
         json!({"kind": "org", "name": format!("Acme {tag}")}),
     )
     .await;
-    // a year no other run is likely to use, so a range search finds exactly this run's event
-    let year = format!("{}", 1000 + u32::from_str_radix(&tag, 16).unwrap() % 8000);
+    // a year no other run is likely to use, so a range search finds exactly this run's event; far in the future, because the
+    // app's browser tests use this database next, and the graph starts at the earliest event (one in 1200 left nothing in view)
+    let year = format!("{}", 3000 + u32::from_str_radix(&tag, 16).unwrap() % 6000);
     let (_, ev) = call_tool(&mut cx, "add", json!({"kind": "event", "title": format!("Joined {tag}"), "lane": "career", "confidence": "confirmed", "source": "from-test", "start": year})).await;
     let (e, v) = call_tool(
         &mut cx,
@@ -783,7 +790,8 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
         embedder: None,
         extras: None,
         resolver: None,
-        session: None,
+        // a Claude client: it connected as claude (see session_for)
+        session: Some("claude.0b6f6a4e-0000-4000-8000-000000000000".into()),
     };
     let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
     let (_, proj) = call_tool(
@@ -898,6 +906,35 @@ async fn a_claim_without_a_number_is_given_one_and_keeps_it() {
     .await;
     let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t7["id"]})).await;
     assert!(num(v["by"].as_str().unwrap_or("")) > num(&by6), "{v}");
+    // another client is named after itself, from the same counter; one that gave no name is agent
+    let (_, t8) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Eight", "parent_id": proj["id"]}),
+    )
+    .await;
+    cx.session = Some(session_for(
+        &json!({"params": {"clientInfo": {"name": "Cursor"}}}),
+    ));
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t8["id"]})).await;
+    let by8 = v["by"].as_str().unwrap_or("").to_string();
+    let cursor_n = by8
+        .strip_prefix("cursor-")
+        .and_then(|k| k.parse::<i64>().ok());
+    assert!(v["claimed"] == true && cursor_n.is_some(), "{v}");
+    let (_, t9) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": "Nine", "parent_id": proj["id"]}),
+    )
+    .await;
+    cx.session = None;
+    let (_, v) = call_tool(&mut cx, "claim_task", json!({"id": t9["id"]})).await;
+    let agent_n = v["by"]
+        .as_str()
+        .and_then(|b| b.strip_prefix("agent-"))
+        .and_then(|k| k.parse::<i64>().ok());
+    assert!(v["claimed"] == true && agent_n > cursor_n, "{v}");
     // a name the agent picks itself is refused
     let (e, v) = call_tool(&mut cx, "claim_task", json!({"id": ids[0], "by": "mine"})).await;
     assert!(
@@ -920,7 +957,8 @@ async fn two_assistants_share_a_list_by_claiming() {
         embedder: None,
         extras: None,
         resolver: None,
-        session: None,
+        // a Claude client: it connected as claude (see session_for)
+        session: Some("claude.0b6f6a4e-0000-4000-8000-000000000000".into()),
     };
     let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
     let (_, proj) = call_tool(
@@ -2255,10 +2293,28 @@ async fn a_todo_with_a_lane_is_a_ticket_with_its_own_log() {
     let (err, r) = call_tool(
         &mut cx,
         "add",
-        json!({"kind": "memory", "name": format!("Memory {tag}"), "lane": "career"}),
+        json!({"kind": "topic", "name": format!("Topic {tag}"), "lane": "career"}),
     )
     .await;
     assert!(!err, "{r}");
+    // a memory is an event: this year when no date is given, needing a better one, in life unless a lane is given
+    let (err, r) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "memory", "name": format!("Memory {tag}"), "source": "from-sam", "confidence": "confirmed"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let (_, m) = call_tool(&mut cx, "get", json!({"id": r["id"]})).await;
+    assert_eq!(
+        (
+            m["id"].as_str().map(|id| id.starts_with("ev:")),
+            m["lane"].as_str(),
+            m["date_status"].as_str()
+        ),
+        (Some(true), Some("life"), Some("needs_date")),
+        "{m}"
+    );
 }
 
 /// A to-do inside a project with no lane still logs to the project, as before.
@@ -2364,4 +2420,417 @@ async fn a_backdated_log_line_is_filed_in_order_and_counts_for_its_day() {
         .filter_map(Value::as_str)
         .collect();
     assert_eq!(days[..2], ["2025-12-31", "2026-01-05"], "{row}");
+}
+
+/// update's `at` with status done backdates the completion: kept as done_at, the result line stamped with it, the ticket's
+/// bar and activity ending on that day (the edit itself, today, does not count). Reopening clears it.
+#[tokio::test]
+async fn a_backdated_completion_ends_the_ticket_on_its_day() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let name = format!("Old done ticket {tag}");
+    let (_, t) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "todo", "name": name, "lane": "career"}),
+    )
+    .await;
+    let id = t["id"].clone();
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "done"}, "at": "2999-01-01"}),
+    )
+    .await;
+    assert!(err && r.as_str().unwrap_or("").contains("future"), "{r}");
+    let (err, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "log": "began", "at": "2025-12-31"}),
+    )
+    .await;
+    assert!(!err);
+    let (err, r) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "done"}, "result": "shipped", "at": "2026-01-10 08:00"}),
+    )
+    .await;
+    assert!(!err, "{r}");
+    let (_, todo) = call_tool(&mut cx, "get", json!({"id": id})).await;
+    assert_eq!(todo["meta"]["done_at"], "2026-01-10 08:00 UTC", "{todo}");
+    let (_, log) = call_tool(&mut cx, "get", json!({"id": r["logged"][0]["id"]})).await;
+    let want = format!("2026-01-10 08:00 UTC (assistant): Done: {name}: shipped");
+    assert_eq!(
+        log["detail"].as_str().unwrap().lines().last(),
+        Some(want.as_str()),
+        "{log}"
+    );
+    let ticket = |rows: Vec<Value>| rows.into_iter().find(|r| r["id"] == id).expect("listed");
+    let row = ticket(crate::tickets::rows(cx.pg, user, ns).await.unwrap());
+    assert_eq!(
+        (row["start"].as_str(), row["end"].as_str()),
+        (Some("2025-12-31"), Some("2026-01-10")),
+        "{row}"
+    );
+    assert_eq!(
+        row["activity"],
+        json!(["2025-12-31", "2026-01-10"]),
+        "{row}"
+    );
+    // reopened: done_at is gone and the ticket is going on again, with today's edit counted
+    let (err, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"status": "open"}}),
+    )
+    .await;
+    assert!(!err);
+    let (_, todo) = call_tool(&mut cx, "get", json!({"id": id})).await;
+    assert!(todo["meta"].get("done_at").is_none(), "{todo}");
+    let row = ticket(crate::tickets::rows(cx.pg, user, ns).await.unwrap());
+    assert_eq!(row["ongoing"], true, "{row}");
+    assert!(row["activity"].as_array().unwrap().len() > 2, "{row}");
+}
+
+#[test]
+fn a_session_id_carries_the_clients_name() {
+    assert_eq!(client_word("Cursor").as_deref(), Some("cursor"));
+    assert_eq!(client_word("cursor-vscode").as_deref(), Some("cursor"));
+    assert_eq!(client_word("Claude Code").as_deref(), Some("claude"));
+    assert_eq!(client_word("claude-ai").as_deref(), Some("claude"));
+    assert_eq!(client_word("  9lives"), None);
+    assert_eq!(
+        client_word("abcdefghijklmnopqrstuvwxyz").as_deref(),
+        Some("abcdefghijklmnop")
+    );
+    let s = session_for(&json!({"params": {"clientInfo": {"name": "Cursor"}}}));
+    assert!(s.starts_with("cursor."), "{s}");
+    assert_eq!(session_client(Some(&s)), Some("cursor"));
+    let bare = session_for(&json!({"params": {}}));
+    assert!(Uuid::parse_str(&bare).is_ok(), "{bare}");
+    assert_eq!(session_client(Some(&bare)), None);
+    assert_eq!(session_client(None), None);
+    assert_eq!(session_client(Some("Evil-Name.x")), None);
+    assert_eq!(session_client(Some("cursor.")), None);
+}
+
+#[tokio::test]
+async fn a_todo_that_starts_later_is_not_ready_until_then() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = Uuid::new_v4().simple().to_string()[..6].to_string();
+    let (_, proj) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "project", "name": format!("Starts {tag}")}),
+    )
+    .await;
+    let todo = |name: &str, start: Option<&str>| {
+        let mut t = json!({"kind": "todo", "name": name, "parent_id": proj["id"]});
+        if let Some(s) = start {
+            t["start"] = json!(s);
+        }
+        t
+    };
+    let (_, later) = call_tool(&mut cx, "add", todo("Later", Some("2999-01-01"))).await;
+    let (_, month) = call_tool(&mut cx, "add", todo("Later month", Some("2999-02"))).await;
+    let (_, past) = call_tool(&mut cx, "add", todo("Past", Some("2000-01-01"))).await;
+    let (_, this_month) =
+        call_tool(&mut cx, "add", todo("This month", Some(&today_utc()[..7]))).await;
+    let (_, today) = call_tool(&mut cx, "add", todo("Today", Some(&today_utc()))).await;
+    let (_, none) = call_tool(&mut cx, "add", todo("None", None)).await;
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| a.iter().map(|t| t_str(&t["id"]).to_string()).collect())
+            .unwrap_or_default()
+    };
+    let not_yet = [later["id"].clone(), month["id"].clone()];
+    let now = [
+        past["id"].clone(),
+        this_month["id"].clone(),
+        today["id"].clone(),
+        none["id"].clone(),
+    ];
+
+    // get shows the start
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": later["id"]})).await;
+    assert_eq!(g["meta"]["start"], "2999-01-01", "{g}");
+
+    // search ready: only what can start today; the plain list still has all six, with the start shown
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "ready": true, "parent": proj["id"]}),
+    )
+    .await;
+    let got = ids(&v["notes"]);
+    assert!(
+        now.iter().all(|i| got.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    assert!(
+        not_yet.iter().all(|i| !got.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "parent": proj["id"]}),
+    )
+    .await;
+    assert_eq!(ids(&v["notes"]).len(), 6, "{v}");
+
+    // open_project: ready leaves them out and starts_later lists them
+    let (_, v) = call_tool(&mut cx, "open_project", json!({"project": proj["id"]})).await;
+    let got = ids(&v["ready"]);
+    assert_eq!(got.len(), 4, "{v}");
+    assert_eq!(
+        ids(&v["starts_later"]),
+        vec![
+            t_str(&later["id"]).to_string(),
+            t_str(&month["id"]).to_string()
+        ],
+        "{v}"
+    );
+    assert_eq!(v["starts_later"][0]["start"], "2999-01-01", "{v}");
+
+    // whats_next: the same, soonest start first
+    let (_, v) = call_tool(&mut cx, "whats_next", json!({"limit": 50})).await;
+    let ready = ids(&v["ready_now"]);
+    assert!(
+        not_yet
+            .iter()
+            .all(|i| !ready.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+    let later_ids = ids(&v["starts_later"]);
+    assert!(
+        not_yet
+            .iter()
+            .all(|i| later_ids.contains(&t_str(i).to_string())),
+        "{v}"
+    );
+
+    // update moves the start to today (ready), then clears it; a start on a plain note is refused
+    let (e, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": later["id"], "changes": {"start": today_utc()}}),
+    )
+    .await;
+    assert!(!e);
+    let (_, v) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "todo", "ready": true, "parent": proj["id"]}),
+    )
+    .await;
+    assert!(
+        ids(&v["notes"]).contains(&t_str(&later["id"]).to_string()),
+        "{v}"
+    );
+    let (e, _) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": month["id"], "changes": {"start": null}}),
+    )
+    .await;
+    assert!(!e);
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": month["id"]})).await;
+    assert!(g["meta"]["start"].is_null(), "{g}");
+    let (e, v) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": proj["id"], "changes": {"start": "2999-01-01"}}),
+    )
+    .await;
+    assert!(e, "{v}");
+}
+
+fn t_str(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// Today in UTC, as the tools count days.
+fn today_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    // civil from days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[tokio::test]
+async fn add_events_saves_a_list_once_and_all_or_nothing() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let tag = &Uuid::new_v4().simple().to_string()[..8];
+    let (a, b) = (format!("ev:wd-a{tag}"), format!("ev:wd-b{tag}"));
+    let ev = |id: &str, title: &str, start: &str| {
+        json!({"id": id, "title": title, "summary": "a line", "lane": "life", "start": start,
+               "importance": 6, "confidence": "confirmed", "source": "a public record"})
+    };
+    let first = json!({"events": [ev(&a, "Alpha launch", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20"),
+        {"title": format!("Gamma {tag}"), "lane": "life", "start": "1990", "confidence": "confirmed", "source": "a public record"}]});
+    let (err, out) = call_tool(&mut cx, "add_events", first.clone()).await;
+    assert!(!err, "{out}");
+    assert_eq!(
+        (
+            out["added"].clone(),
+            out["updated"].clone(),
+            out["unchanged"].clone()
+        ),
+        (json!(3), json!(0), json!(0))
+    );
+    assert_eq!(out["ids"][0], json!({"id": a, "result": "added"}));
+    assert!(
+        out["ids"][2]["id"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("ev:1990-gamma-")
+    );
+    assert!(
+        out["changes"].as_str().is_some_and(|c| c.contains('-')),
+        "{out}"
+    );
+    let (_, got) = call_tool(&mut cx, "get", json!({"id": a})).await;
+    assert_eq!(got["title"], "Alpha launch");
+
+    // the same list again (with its own ids) changes nothing
+    let again = json!({"events": [ev(&a, "Alpha launch", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20")]});
+    let (err, out) = call_tool(&mut cx, "add_events", again).await;
+    assert!(!err, "{out}");
+    assert_eq!(
+        (out["added"].clone(), out["unchanged"].clone()),
+        (json!(0), json!(2))
+    );
+    assert!(out.get("changes").is_none(), "{out}");
+
+    // a new title updates in place
+    let renamed = json!({"events": [ev(&a, "Alpha lifts off", "1981-04-12"), ev(&b, "Beta landing", "1969-07-20")]});
+    let (_, out) = call_tool(&mut cx, "add_events", renamed).await;
+    assert_eq!(
+        (out["updated"].clone(), out["unchanged"].clone()),
+        (json!(1), json!(1)),
+        "{out}"
+    );
+    let (_, got) = call_tool(&mut cx, "get", json!({"id": a})).await;
+    assert_eq!(got["title"], "Alpha lifts off");
+
+    // a missing field is refused before anything runs, as for add
+    let (err, msg) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [{"title": "No source", "lane": "life", "confidence": "confirmed"}]}),
+    )
+    .await;
+    assert!(
+        err && msg.as_str().unwrap().contains("events.0.source"),
+        "{msg}"
+    );
+
+    // one bad event: nothing is saved, and every problem is named
+    let c = format!("ev:wd-c{tag}");
+    let bad = json!({"events": [ev(&c, "Gamma", "1977-09-05"), ev(&b, "Bad month", "1977-13-01"),
+        ev(&c, "Twice", "1977")]});
+    let (err, msg) = call_tool(&mut cx, "add_events", bad).await;
+    assert!(err);
+    let msg = msg.as_str().unwrap().to_string();
+    assert!(msg.starts_with("Nothing was saved."), "{msg}");
+    assert!(
+        msg.contains("event 2") && msg.contains("given twice"),
+        "{msg}"
+    );
+    let (err, _) = call_tool(&mut cx, "get", json!({"id": c})).await;
+    assert!(err, "a refused list saved its first event");
+
+    // the database refusing a later event rolls back the earlier ones too
+    let mut orphan = ev(&format!("ev:wd-d{tag}"), "Orphan", "1980");
+    orphan["parent_id"] = json!("ev:no-such-parent");
+    let (err, msg) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [ev(&c, "Gamma", "1977-09-05"), orphan]}),
+    )
+    .await;
+    assert!(err, "{msg}");
+    let (err, _) = call_tool(&mut cx, "get", json!({"id": c})).await;
+    assert!(err, "the first event stayed after the second was refused");
+
+    // a bad id, and an id that belongs to a note
+    let (_, note) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "note", "name": format!("Note {tag}")}),
+    )
+    .await;
+    let (err, msg) = call_tool(&mut cx, "add_events", json!({"events": [ev("ev:Bad Id", "X", "1980"), ev(note["id"].as_str().unwrap_or(""), "Y", "1980")]})).await;
+    assert!(err);
+    let msg = msg.as_str().unwrap().to_string();
+    assert!(
+        msg.contains("id must be ev:") || msg.contains("Invalid string"),
+        "{msg}"
+    );
+
+    // a deleted event comes back when its id is sent again
+    let (err, _) = call_tool(&mut cx, "delete", json!({"id": b})).await;
+    assert!(!err);
+    let (_, out) = call_tool(
+        &mut cx,
+        "add_events",
+        json!({"events": [ev(&b, "Beta landing", "1969-07-20")]}),
+    )
+    .await;
+    assert_eq!(out["updated"], 1, "{out}");
+    let (err, got) = call_tool(&mut cx, "get", json!({"id": b})).await;
+    assert!(!err && got["title"] == "Beta landing", "{got}");
 }

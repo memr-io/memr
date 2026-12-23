@@ -152,6 +152,9 @@ fn task_row(r: &Value) -> Value {
     for k in ["snippet", "tags", "updated", "importance"] {
         o.remove(k);
     }
+    if o.get("start").is_some_and(|v| !truthy(v)) {
+        o.remove("start");
+    }
     if let Some(c) = claimed.filter(truthy) {
         o.insert("claimed".into(), c);
     }
@@ -631,11 +634,63 @@ fn each_id(a: &mut Value, f: &mut impl FnMut(&mut String)) {
 
 pub(crate) async fn call(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R> {
     match name {
-        "get" | "add" | "update" | "search" | "link" | "lanes" => {
-            Some(call_entry_tool(cx, name, a).await)
-        }
+        "add" | "search" => Some(match three_kinds(a) {
+            Ok(a) if a.get("kind").and_then(Value::as_str) == Some("memory") => {
+                let year = match name {
+                    "add" => match cx.today().await {
+                        Ok(d) => d.get(..4).unwrap_or_default().to_string(),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    _ => String::new(),
+                };
+                call_entry_tool(cx, name, &memory_is_an_event(a, &year)).await
+            }
+            Ok(a) => call_entry_tool(cx, name, &a).await,
+            Err(e) => Err(e),
+        }),
+        "get" | "update" | "link" | "lanes" => Some(call_entry_tool(cx, name, a).await),
         _ => call_project_tool(cx, name, a).await,
     }
+}
+
+/// The three kinds the tools present (todo, event, note with a type) as the kinds stored: `kind: note, type: place` is
+/// `kind: place`, as the old names still say. A type with another kind is refused rather than guessed.
+pub(crate) fn three_kinds(a: &Value) -> R {
+    let Some(ty) = a.get("type").and_then(Value::as_str) else {
+        return Ok(a.clone());
+    };
+    let mut a = a.clone();
+    match a.get("kind").and_then(Value::as_str) {
+        None | Some("note") => a["kind"] = json!(ty),
+        Some(k) if k == ty => {}
+        Some(k) => {
+            return Err(format!(
+                "type is for notes: give kind note with type {ty}, or kind {k} with no type. Nothing was done."
+            ));
+        }
+    }
+    a.as_object_mut().unwrap().remove("type");
+    Ok(a)
+}
+
+/// A memory is an event: `kind memory` (or `kind note, type memory`) adds or finds events. A new one's name is its title,
+/// its lane `life` unless one is given, and with no date it gets this year, flagged as needing a better one. (A lasting
+/// fact or preference is a note with subkind rules.)
+pub(crate) fn memory_is_an_event(mut a: Value, year: &str) -> Value {
+    let o = a.as_object_mut().unwrap();
+    o.insert("kind".into(), json!("event"));
+    if year.is_empty() {
+        return a;
+    }
+    if let Some(name) = o.remove("name") {
+        o.entry("title").or_insert(name);
+    }
+    o.entry("lane").or_insert(json!("life"));
+    o.remove("subkind");
+    if !o.contains_key("start") && !o.contains_key("spans") {
+        o.insert("start".into(), json!(year));
+    }
+    a
 }
 
 /// The tools that read and write entries.
@@ -659,6 +714,7 @@ async fn call_project_tool(cx: &mut Ctx<'_>, name: &str, a: &Value) -> Option<R>
         "set_picture" => set_picture(cx, a).await,
         "remove_picture" => remove_picture(cx, a).await,
         "delete" => delete(cx, a).await,
+        "add_events" => add_events(cx, a).await,
         "on_this_day" => crate::on_this_day::on_this_day(cx, a).await,
         _ => return None,
     })
@@ -1501,6 +1557,7 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
         )
         .await?;
     let log_chars = n(a, "log_chars").unwrap_or(2500) as usize;
+    let today = cx.today().await?;
     let todos = cx
         .notes_of(
             "todo",
@@ -1516,12 +1573,21 @@ async fn open_project(cx: &mut Ctx<'_>, a: &Value) -> R {
     let mut out = json!({
         "project": project_card(&proj, &chain),
         "rules": if rules.is_empty() { json!("none yet") } else { json!(rules.iter().map(|r| json!({"id": r["id"], "from": r["from"], "rules": r["detail"]})).collect::<Vec<_>>()) },
-        "ready": open_todo_rows(&todos, false),
-        "blocked": open_todo_rows(&todos, true),
+        "ready": open_todo_rows(&todos, false, &today),
+        "blocked": open_todo_rows(&todos, true, &today),
         "log": tail_notes(&with_role(&kids, "log"), log_chars),
         "decisions": tail_notes(&with_role(&kids, "decisions"), log_chars),
     });
     add_project_extras(&mut out, &proj, &kids, &todos, log_chars);
+    let mut later: Vec<Value> = todos
+        .iter()
+        .filter(|t| t["status"] == "open" && !is_blocked(t) && starts_after(t, &today))
+        .map(task_row)
+        .collect();
+    later.sort_by(|x, y| txt(&x["start"]).cmp(txt(&y["start"])));
+    if !later.is_empty() {
+        out["starts_later"] = json!(later);
+    }
     Ok(out)
 }
 
@@ -1562,10 +1628,12 @@ fn tail_notes(rows: &[&Value], log_chars: usize) -> Vec<Value> {
 }
 
 /// The open to-dos that are ready (`blocked` false) or wait on others (`blocked` true).
-fn open_todo_rows(todos: &[Value], blocked: bool) -> Vec<Value> {
+/// Open to-dos that wait on another (blocked), or that can be started today (not blocked, no start date after today).
+fn open_todo_rows(todos: &[Value], blocked: bool, today: &str) -> Vec<Value> {
     todos
         .iter()
         .filter(|t| t["status"] == "open" && is_blocked(t) == blocked)
+        .filter(|t| blocked || !starts_after(t, today))
         .map(task_row)
         .collect()
 }
@@ -1628,7 +1696,12 @@ async fn claim_task(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     let id = s(a, "id").unwrap_or("");
     let ns = cx.ns;
-    let by = n(a, "n").map(|k| format!("claude-{k}"));
+    // named after the client that connected (cursor-3, claude-5); agent-N when it did not say
+    let word = crate::mcp::session_client(cx.session.as_deref()).unwrap_or("agent");
+    let by = Some(match n(a, "n") {
+        Some(k) => format!("{word}-{k}"),
+        None => format!("{word}-"),
+    });
     let reason = s(a, "reason");
     let r = cx
         .q(
@@ -1668,10 +1741,13 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
         .iter()
         .filter(|r| due_of(r).is_some_and(|d| bounds(&d).1 >= today && bounds(&d).0 <= horizon))
         .collect();
-    let ready: Vec<&Value> = open
+    let free: Vec<&Value> = open
         .iter()
         .filter(|r| r["blocked_by"].as_array().is_none_or(|x| x.is_empty()))
         .collect();
+    let (mut later, ready): (Vec<&Value>, Vec<&Value>) =
+        free.into_iter().partition(|r| starts_after(r, &today));
+    later.sort_by(|x, y| txt(&x["start"]).cmp(txt(&y["start"])));
     let mut out = json!({"today": today});
     if !overdue.is_empty() {
         out["overdue"] = json!(first_tasks(&overdue, limit));
@@ -1681,6 +1757,9 @@ async fn whats_next(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     out["due_soon"] = json!(first_tasks(&soon, limit));
     out["ready_now"] = json!(first_tasks(&ready, limit));
+    if !later.is_empty() {
+        out["starts_later"] = json!(first_tasks(&later, limit));
+    }
     out["coming_up"] = json!(coming_up(&open, limit));
     out["needs_cleanup"] = needs_cleanup(&expired);
     out["totals"] = json!({"open": open.len(), "in_progress": taken.len(), "ready": ready.len(), "expired": expired.len()});
@@ -1720,6 +1799,13 @@ impl Ctx<'_> {
             .await?[0])
         .to_string())
     }
+}
+
+/// True when a to-do has a start date after `today` (a start of only a year or a month counts from its first day).
+fn starts_after(r: &Value, today: &str) -> bool {
+    r["start"]
+        .as_str()
+        .is_some_and(|st| !st.is_empty() && st > today)
 }
 
 /// A to-do's due date, when it has one.
@@ -1945,15 +2031,15 @@ impl Ctx<'_> {
         .to_string())
     }
 
-    /// The stamp an update's `at` asks for its lines (see [`crate::backdate`]): None without one; refused when there
-    /// are no lines to stamp, when it is not a date or a date and time, or when it is after now.
-    async fn log_at(&mut self, a: &Value, has_lines: bool) -> Result<Option<String>, String> {
+    /// The stamp an update's `at` asks for its lines and a to-do's completion (see [`crate::backdate`]): None without
+    /// one; refused when there is nothing to stamp, when it is not a date or a date and time, or when it is after now.
+    async fn log_at(&mut self, a: &Value, stamps: bool) -> Result<Option<String>, String> {
         if !truthy(&a["at"]) {
             return Ok(None);
         }
-        if !has_lines {
+        if !stamps {
             return Err(problems_err(vec![
-                "at goes with log, decision or result".into(),
+                "at goes with log, decision, result or status done".into(),
             ]));
         }
         let now = self.stamp().await?;
@@ -2249,6 +2335,10 @@ fn new_note_data(a: &Value, kind: &str) -> Map<String, Value> {
     if let Some(v) = s(a, "due").filter(|v| !v.is_empty()) {
         data.insert("due".into(), json!(v));
     }
+    // a to-do's start: the day it can be started (not ready before then)
+    if let Some(v) = s(a, "start").filter(|v| !v.is_empty() && kind == "todo") {
+        data.insert("start".into(), json!(v));
+    }
     if let Some(v) = s(a, "assignee").filter(|v| !v.is_empty()) {
         data.insert("assignee".into(), json!(v.trim().to_lowercase()));
     }
@@ -2262,12 +2352,234 @@ fn new_note_data(a: &Value, kind: &str) -> Map<String, Value> {
 }
 
 async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
+    use memr_core::text::slug;
+    let reason = s(a, "reason");
+    let (mut row, links) = event_row(a).map_err(problems_err)?;
+    let title = txt(&row["title"]).to_string();
+    let ns = cx.ns;
+    let similar = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, 'event', null, null, null, null, null, 3, null) r", &[&ns, &title]).await?;
+    let id = cx
+        .free(&format!(
+            "ev:{}",
+            slug(&format!("{} {title}", s(a, "start").unwrap_or("undated")))
+        ))
+        .await?;
+    row["id"] = json!(id);
+    let roles: Vec<String> = LINK_ROLES.iter().map(|r| r.to_string()).collect();
+    let change = cx.save(&row, &json!(links), &roles, reason).await?;
+    let extra = if similar.is_empty() {
+        json!({})
+    } else {
+        json!({"similar": similar.iter().map(|e| json!({"id": e["id"], "title": e["title"], "start": e["start"]})).collect::<Vec<_>>()})
+    };
+    cx.done_with_links(&id, change, extra).await
+}
+
+/// The most events one add_events call takes.
+const MAX_EVENTS: usize = 500;
+
+/// Event fields an update compares: when none of them differ (and no links are given), the event is left as it is.
+const EVENT_FIELDS: [&str; 17] = [
+    "type",
+    "lane",
+    "title",
+    "summary",
+    "body",
+    "importance",
+    "start_date",
+    "start_prec",
+    "end_date",
+    "end_prec",
+    "ongoing",
+    "date_status",
+    "parent_id",
+    "confidence",
+    "source",
+    "sensitive",
+    "data",
+];
+
+/// A caller's own id for an event: ev: and then lowercase letters, digits, dots, dashes and underscores.
+fn good_event_id(id: &str) -> bool {
+    id.strip_prefix("ev:").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest.len() <= 200
+            && rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && rest.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_')
+            })
+    })
+}
+
+/// One event of an add_events list, ready to save: its row (id set), its links (null: leave them as they are), and
+/// whether it is added, updated or unchanged.
+struct Listed {
+    row: Value,
+    links: Value,
+    verdict: &'static str,
+}
+
+/// Many events in one call and one transaction: each is checked as add checks one, and if any is refused nothing is
+/// saved. An event may bring its own id (ev:...): an id that exists is updated in place, or left alone when nothing
+/// changed, so running the same list again adds nothing twice.
+async fn add_events(cx: &mut Ctx<'_>, a: &Value) -> R {
+    let list = a
+        .get("events")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if list.is_empty() || list.len() > MAX_EVENTS {
+        return Err(problems_err(vec![format!(
+            "events must list 1 to {MAX_EVENTS} events"
+        )]));
+    }
+    if !cx.plan_allows("event").await? {
+        return Err(NOT_ON_PLAN.into());
+    }
+    let mut problems: Vec<String> = vec![];
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut listed: Vec<Listed> = vec![];
+    for (i, e) in list.iter().enumerate() {
+        let label = match s(e, "id") {
+            Some(id) => format!("event {} ({id})", i + 1),
+            None => format!("event {}", i + 1),
+        };
+        match list_event(cx, e, &taken).await? {
+            Ok(l) => {
+                taken.insert(txt(&l.row["id"]).to_string());
+                listed.push(l);
+            }
+            Err(p) => problems.push(format!("{label}: {p}")),
+        }
+    }
+    if !problems.is_empty() {
+        let n = problems.len();
+        problems.truncate(20);
+        if n > 20 {
+            problems.push(format!("and {} more", n - 20));
+        }
+        return Err(format!("Nothing was saved. {}", problems.join("; ")));
+    }
+    let saves: Vec<(Value, Value)> = listed
+        .iter()
+        .filter(|l| l.verdict != "unchanged")
+        .map(|l| (l.row.clone(), l.links.clone()))
+        .collect();
+    let roles: Vec<String> = LINK_ROLES.iter().map(|r| r.to_string()).collect();
+    let changes = cx
+        .pg
+        .save_entries(cx.user, cx.ns, &saves, &roles, s(a, "reason"))
+        .await
+        .map_err(|e| format!("Nothing was saved. {e}"))?;
+    let count = |v: &str| listed.iter().filter(|l| l.verdict == v).count();
+    let numbers: Vec<i64> = changes.iter().flatten().copied().collect();
+    let mut out = json!({
+        "added": count("added"), "updated": count("updated"), "unchanged": count("unchanged"),
+        "ids": listed.iter().map(|l| json!({"id": l.row["id"], "result": l.verdict})).collect::<Vec<_>>(),
+    });
+    if let (Some(first), Some(last)) = (numbers.iter().min(), numbers.iter().max()) {
+        out["changes"] = json!(format!("{first}-{last}"));
+    }
+    Ok(out)
+}
+
+/// One event of the list as it would be saved, or (inner error) the problem with it.
+async fn list_event(
+    cx: &mut Ctx<'_>,
+    e: &Value,
+    taken: &std::collections::HashSet<String>,
+) -> Result<Result<Listed, String>, String> {
+    use memr_core::text::slug;
+    let (mut row, links) = match event_row(e) {
+        Ok(r) => r,
+        Err(p) => return Ok(Err(p.join("; "))),
+    };
+    let given_links = ["person_ids", "place_ids", "org_ids"]
+        .iter()
+        .any(|k| e.get(*k).is_some());
+    let links = if given_links {
+        json!(links)
+    } else {
+        Value::Null
+    };
+    let (id, verdict) = match s(e, "id") {
+        Some(id) if !good_event_id(id) => {
+            return Ok(Err(
+                "id must be ev: then lowercase letters, digits, dots, dashes or underscores".into(),
+            ));
+        }
+        Some(id) if taken.contains(id) => return Ok(Err("the id is given twice".into())),
+        Some(id) => match cx.raw(id, true).await? {
+            Some(cur) if cur["kind"] != "event" => {
+                return Ok(Err("the id belongs to a note, not an event".into()));
+            }
+            Some(cur) => {
+                let same =
+                    merge_kept_data(&cur, &mut row) && !given_links && e.get("private").is_none();
+                (id.to_string(), if same { "unchanged" } else { "updated" })
+            }
+            None => {
+                let now = cx.current_id(id).await?;
+                if now != id {
+                    return Ok(Err(format!("the id was renamed; use {now}")));
+                }
+                (id.to_string(), "added")
+            }
+        },
+        None => {
+            let base = format!(
+                "ev:{}",
+                slug(&format!(
+                    "{} {}",
+                    s(e, "start").unwrap_or("undated"),
+                    txt(&row["title"])
+                ))
+            );
+            let mut id = cx.free(&base).await?;
+            while taken.contains(&id) {
+                id = cx.free(&format!("{base}-{}", taken.len())).await?;
+            }
+            (id, "added")
+        }
+    };
+    row["id"] = json!(id);
+    Ok(Ok(Listed {
+        row,
+        links,
+        verdict,
+    }))
+}
+
+/// Give an update what the stored event keeps beside its spans (a picture, say), and say whether nothing differs.
+fn merge_kept_data(cur: &Value, row: &mut Value) -> bool {
+    let mut data = obj(&cur["data"]);
+    data.shift_remove("spans");
+    for (k, v) in obj(&row["data"]) {
+        data.insert(k, v);
+    }
+    row["data"] = Value::Object(data);
+    cur["deleted"] != json!(true) && EVENT_FIELDS.iter().all(|f| same_value(&cur[*f], &row[*f]))
+}
+
+/// Two stored values that mean the same: null and an empty text, or numbers of either type.
+fn same_value(a: &Value, b: &Value) -> bool {
+    let empty = |v: &Value| v.is_null() || v == "" || v == &json!({});
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        _ => a == b || (empty(a) && empty(b)),
+    }
+}
+
+/// A new event's row (all but its id) and links, from add's arguments, or every problem with them.
+fn event_row(a: &Value) -> Result<(Value, Vec<Value>), Vec<String>> {
     use memr_core::date::{date_status, normalize_dates};
     use memr_core::spans::normalize_spans;
-    use memr_core::text::{common_problems, slug};
+    use memr_core::text::common_problems;
     let sensitive = b(a, "sensitive").unwrap_or(false);
-    let reason = s(a, "reason");
-    let (title, lane, source, confidence) = required_event_fields(a)?;
+    let (title, lane, source, confidence) = required_event_fields(a).map_err(|e| vec![e])?;
     let mut problems = common_problems(
         Some(sensitive),
         None,
@@ -2290,18 +2602,10 @@ async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
     };
     let links = new_event_links(a, &mut problems);
     if !problems.is_empty() {
-        return Err(problems_err(problems));
+        return Err(problems);
     }
-    let ns = cx.ns;
-    let similar = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, 'event', null, null, null, null, null, 3, null) r", &[&ns, &title]).await?;
-    let id = cx
-        .free(&format!(
-            "ev:{}",
-            slug(&format!("{} {title}", s(a, "start").unwrap_or("undated")))
-        ))
-        .await?;
     let mut row = json!({
-        "id": id, "kind": "event", "type": lane, "lane": lane, "title": title.trim(), "summary": s(a, "summary").unwrap_or(""), "body": s(a, "detail").unwrap_or(""),
+        "kind": "event", "type": lane, "lane": lane, "title": title.trim(), "summary": s(a, "summary").unwrap_or(""), "body": s(a, "detail").unwrap_or(""),
         "data": match &sp.spans { Some(l) => json!({"spans": l}), None => json!({}) },
         "importance": n(a, "importance").unwrap_or(5), "start_date": dates.start, "start_prec": dates.start_precision, "end_date": dates.end,
         "end_prec": dates.end_precision, "ongoing": dates.ongoing, "sort_start": dates.sort_start, "sort_end": dates.sort_end,
@@ -2311,35 +2615,24 @@ async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
     if let Some(p) = b(a, "private") {
         row["private"] = json!(p);
     }
-    let roles: Vec<String> = LINK_ROLES.iter().map(|r| r.to_string()).collect();
-    let change = cx.save(&row, &json!(links), &roles, reason).await?;
-    let extra = if similar.is_empty() {
-        json!({})
-    } else {
-        json!({"similar": similar.iter().map(|e| json!({"id": e["id"], "title": e["title"], "start": e["start"]})).collect::<Vec<_>>()})
-    };
-    cx.done_with_links(&id, change, extra).await
+    Ok((row, links))
 }
 
-/// A new event's title, lane, source and confidence, which it can't be added without.
+/// A new event's title, lane, source and confidence, which it can't be added without (else the problem).
 fn required_event_fields(a: &Value) -> Result<(&str, &str, &str, &str), String> {
     let (title, lane) = (
         s(a, "title").filter(|x| !x.is_empty()),
         s(a, "lane").filter(|x| !x.is_empty()),
     );
     let (Some(title), Some(lane)) = (title, lane) else {
-        return Err(problems_err(vec![
-            "title and lane are required for an event".into(),
-        ]));
+        return Err("title and lane are required for an event".into());
     };
     let (source, confidence) = (
         s(a, "source").filter(|x| !x.is_empty()),
         s(a, "confidence").filter(|x| !x.is_empty()),
     );
     let (Some(source), Some(confidence)) = (source, confidence) else {
-        return Err(problems_err(vec![
-            "source and confidence are required for an event".into(),
-        ]));
+        return Err("source and confidence are required for an event".into());
     };
     Ok((title, lane, source, confidence))
 }
@@ -2388,6 +2681,7 @@ pub(crate) async fn update(cx: &mut Ctx<'_>, a: &Value) -> R {
     if !problems.is_empty() {
         return Err(problems_err(problems));
     }
+    crate::backdate::mark_done_at(&cur, &c, at.as_deref(), &mut row["data"]);
     // Only the roles given are replaced (save_entry leaves the others alone).
     let (links, roles) = note_links(blocked_by);
     let change = cx.save(&row, &links, &roles, reason).await?;
@@ -2477,9 +2771,9 @@ fn check_update_fits(
     blocked_by: Option<&[String]>,
 ) -> Result<(), String> {
     let is_note = cur["kind"] == "note";
-    // a to-do takes a lane (it is then drawn on the timeline); no other note does
+    // a to-do takes a lane (it is then drawn on the timeline) and a start (the day it can be started); no other note does
     let c_fit = if cur["type"] == "todo" {
-        without(c.clone(), &["lane"])
+        without(c.clone(), &["lane", "start"])
     } else {
         c.clone()
     };
@@ -2582,8 +2876,9 @@ impl Ctx<'_> {
             (vec![], lines)
         };
         let project = self.project_for_lines(id, &lines).await?;
+        let done = cur["type"] == "todo" && c["status"] == "done";
         let at = self
-            .log_at(a, !(lines.is_empty() && own.is_empty()))
+            .log_at(a, done || !(lines.is_empty() && own.is_empty()))
             .await?;
         Ok((own, lines, project, at))
     }
@@ -2813,7 +3108,7 @@ async fn edit_note(
     Ok(())
 }
 
-/// The note data fields an update changes: subkind, status (which ends a claim), due, assignee, tags and embed.
+/// The note data fields an update changes: subkind, status (which ends a claim), due, start, assignee, tags and embed.
 fn edit_note_data(c: &Value, data: &mut Map<String, Value>) {
     if let Some(sk) = c.get("subkind") {
         if truthy(sk) {
@@ -2829,11 +3124,13 @@ fn edit_note_data(c: &Value, data: &mut Map<String, Value>) {
         data.shift_remove("claimed_at");
         data.shift_remove("claimed_seen");
     }
-    if let Some(d) = c.get("due") {
-        if d.is_null() {
-            data.remove("due");
-        } else {
-            data.insert("due".into(), d.clone());
+    for k in ["due", "start"] {
+        if let Some(d) = c.get(k) {
+            if d.is_null() || d == "" {
+                data.remove(k);
+            } else {
+                data.insert(k.into(), d.clone());
+            }
         }
     }
     edit_note_tail(c, data);
@@ -2968,5 +3265,33 @@ fn set_event_dates(
         ("date_status", json!(st.as_str())),
     ] {
         row[k] = v;
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::memory_is_an_event;
+    use serde_json::json;
+
+    #[test]
+    fn a_memory_is_an_event() {
+        let m = json!({"kind": "memory", "name": "First gig", "subkind": "x", "source": "from-sam", "confidence": "confirmed"});
+        assert_eq!(
+            memory_is_an_event(m, "2026"),
+            json!({"kind": "event", "title": "First gig", "lane": "life", "start": "2026", "source": "from-sam", "confidence": "confirmed"})
+        );
+        let dated = memory_is_an_event(
+            json!({"kind": "memory", "title": "Tour", "lane": "band", "start": "1999-06"}),
+            "2026",
+        );
+        assert_eq!(
+            dated,
+            json!({"kind": "event", "title": "Tour", "lane": "band", "start": "1999-06"})
+        );
+        // searching: only the kind changes
+        assert_eq!(
+            memory_is_an_event(json!({"kind": "memory", "query": "gig"}), ""),
+            json!({"kind": "event", "query": "gig"})
+        );
     }
 }

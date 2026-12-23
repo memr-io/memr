@@ -8,7 +8,7 @@ before(async () => { h = await start("dist-mock"); });
 after(async () => { await h?.close(); });
 
 test("a page's write-up is drawn as markdown, not shown as source", async () => {
-  const page = await h.open("/pages/project%3Aacme");
+  const page = await h.open("/notes/project%3Aacme");
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor({ timeout: 15_000 });
   const body = await page.innerText("main, body");
   assert.ok(body.includes("Pages:"), "bold text is there");
@@ -21,7 +21,7 @@ test("a page's write-up is drawn as markdown, not shown as source", async () => 
 });
 
 test("a page lists what mentions it", async () => {
-  const page = await h.open("/pages/project%3Alaunch");
+  const page = await h.open("/notes/project%3Alaunch");
   await page.getByRole("heading", { name: /Mentioned in/ }).waitFor({ timeout: 15_000 });
   await page.getByRole("link", { name: "Acme Notes" }).last().click();
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor();
@@ -55,7 +55,7 @@ test("a to-do that waits on another says what to finish first", async () => {
 
 test("a page asked for as an entry opens as a page", async () => {
   const page = await h.open("/entry/project%3Abacklog");
-  await page.waitForURL(/\/pages\/project(%3A|:)backlog$/, { timeout: 15_000 });
+  await page.waitForURL(/\/notes\/project(%3A|:)backlog$/, { timeout: 15_000 });
   await page.getByRole("heading", { name: "Backlog", level: 2 }).waitFor();
   await page.close();
 });
@@ -161,6 +161,31 @@ test("a field offers the deployment's suggestions as the person types; picking o
   assert.equal(await options.count(), 0, "none to offer: a plain field");
   await field.press("Enter");
   await page.getByRole("button", { name: "Use zzz top one" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the events of a person, place or org, and those inside an event, turn newest first, and each list remembers", async () => {
+  const at = { links: [{ entity_id: "place:lisbon", role: "place" }] };
+  const page = await h.open("/entry/place%3Alisbon", { mock: { notes: [{ id: "place:lisbon", kind: "place", name: "Lisbon" }], events: [
+    { id: "ev:summer", title: "Summer trip", start: "2019-07-01", ...at },
+    { id: "ev:visit", title: "Second visit", start: "2023-03-04", ...at },
+    { id: "ev:someday", title: "Someday", start: null, ...at },
+    { id: "ev:out", title: "Flight out", start: "2019-07-01", parent_id: "ev:summer" },
+    { id: "ev:back", title: "Flight back", start: "2019-07-09", parent_id: "ev:summer" },
+  ] } });
+  const titles = (list) => page.getByRole("list", { name: list }).getByRole("link").allInnerTexts();
+  await page.getByRole("heading", { name: "On the timeline" }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(await titles("On the timeline"), ["Summer trip", "Second visit", "Someday"]);
+  await page.getByRole("button", { name: /Oldest first/ }).click();
+  await page.getByRole("button", { name: /Newest first/ }).waitFor();
+  assert.deepEqual(await titles("On the timeline"), ["Second visit", "Summer trip", "Someday"], "no date stays last");
+  await page.reload();
+  await page.getByRole("button", { name: /Newest first/ }).waitFor({ timeout: 15_000 });
+  assert.deepEqual(await titles("On the timeline"), ["Second visit", "Summer trip", "Someday"], "kept after a reload");
+  await page.getByRole("link", { name: "Summer trip" }).click();
+  await page.getByRole("heading", { name: "Inside this" }).waitFor();
+  assert.deepEqual(await titles("Inside this"), ["Flight out", "Flight back"], "the other kind of list keeps its own order");
   assert.deepEqual(page.errors, []);
   await page.close();
 });

@@ -809,10 +809,21 @@ async fn find(St(s): St<State>, h: HeaderMap, Query(q): Query<FindQ>) -> Res {
     let limit = q.limit.unwrap_or(10).clamp(1, 100);
     let qv = crate::embedding::query_vector_for_call(s.svc.embedder.as_deref(), &q.q).await;
     let got = rows(&mut pg, u, "select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, null, null, null, null, null, null, $3::int, $4::text) r", &[&ns, &q.q, &limit, &qv]).await?;
+    // each hit's text, for a few words around what matched (snippet.rs)
+    let ids: Vec<String> = got.iter().map(|h| text(&h["id"]).to_string()).collect();
+    let bodies = rows(&mut pg, u, "select jsonb_build_object('id', id, 'body', body) from public.entry where namespace_id = $1 and id = any($2::text[])", &[&ns, &ids]).await?;
+    let body_of = |id: &Value| {
+        bodies
+            .iter()
+            .find(|b| b["id"] == *id)
+            .map(|b| text(&b["body"]))
+            .unwrap_or("")
+    };
     Ok(Json(json!(got.iter().map(|h| json!({
         "id": h["id"], "kind": h["kind"], "title": h["title"], "summary": or(&h["summary"], json!("")), "lane": h["lane"],
         "importance": h["importance"], "start": h["start"], "end": h["end"], "ongoing": h["ongoing"], "sensitive": h["sensitive"],
         "score": h["score"], "match": or(&h["match"], json!("keyword")),
+        "snippet": if h["sensitive"] == true { String::new() } else { crate::snippet::snippet(body_of(&h["id"]), &q.q) },
     })).collect::<Vec<_>>())))
 }
 
@@ -1161,7 +1172,8 @@ async fn tree(St(s): St<State>, h: HeaderMap, Path(root): Path<String>) -> Res {
             break;
         }
         seen.push(id.clone());
-        let p = rows(&mut pg, u, "select to_jsonb(e) from (select id, title, type, parent_id from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &id]).await?;
+        // an event's type is its lane, so its kind is "event" (the trail links it to the event page, not an entry page)
+        let p = rows(&mut pg, u, "select to_jsonb(e) from (select id, title, case when kind = 'event' then 'event' else type end as type, parent_id from public.entry where namespace_id = $1 and id = $2 and deleted = false) e", &[&ns, &id]).await?;
         let Some(p) = p.into_iter().next() else { break };
         ancestors.insert(
             0,

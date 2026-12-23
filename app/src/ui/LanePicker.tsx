@@ -31,13 +31,21 @@ export function useLanesOff(): Set<string> {
   return useSyncExternalStore(subscribe, current, current);
 }
 
+export const setLanesOff = setOff;
+export const switchLane = (key: string) => setOff(toggleLane(current(), key));
+
+/** The lanes to offer: those with events, in order. */
+export function usePickerLanes(lanes: LaneDef[], seen: Iterable<string> = []): LaneDef[] {
+  const m = useQuery({ queryKey: ["manifest"], queryFn: () => api.manifest(), staleTime: 60_000 });
+  return pickerLanes(lanes, [...(m.data?.lanes ?? []).filter((l) => l.count > 0).map((l) => l.lane), ...seen]);
+}
+
 /** The row of lane chips. `seen`: the lanes of the events the view has loaded, offered even before the namespace's own list
  * of lanes with events has come (or when it is behind). */
 export function LanePicker({ lanes, seen = [] }: { lanes: LaneDef[]; seen?: Iterable<string> }) {
   const t = useTheme();
   const offNow = useLanesOff();
-  const m = useQuery({ queryKey: ["manifest"], queryFn: () => api.manifest(), staleTime: 60_000 });
-  const shown = pickerLanes(lanes, [...(m.data?.lanes ?? []).filter((l) => l.count > 0).map((l) => l.lane), ...seen]);
+  const shown = usePickerLanes(lanes, seen);
   if (!shown.length) return null;
   const anyOff = shown.some((l) => offNow.has(l.key));
   return (
@@ -47,12 +55,12 @@ export function LanePicker({ lanes, seen = [] }: { lanes: LaneDef[]; seen?: Iter
         const on = !offNow.has(l.key);
         return (
           <Pressable key={l.key} role="checkbox" aria-checked={on} aria-label={look.label} hitSlop={4}
-            onPress={() => setOff(toggleLane(current(), l.key))}
+            onPress={() => switchLane(l.key)}
             // react-native-web presses only buttons with Space; a checkbox takes it too (Enter works already)
             {...({ onKeyDown: (e: { key: string; repeat?: boolean; preventDefault(): void }) => {
               if (e.key !== " " && e.key !== "Spacebar") return;
               e.preventDefault();
-              if (!e.repeat) setOff(toggleLane(current(), l.key));
+              if (!e.repeat) switchLane(l.key);
             } } as object)}
             style={(({ focused }: { focused?: boolean }) => ({
               flexDirection: "row", alignItems: "center", gap: 6, minHeight: 30, paddingLeft: 8, paddingRight: 10,

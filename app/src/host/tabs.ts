@@ -9,6 +9,10 @@ export interface HostTab {
   Body: ComponentType;
   /** Show the tab only when this resolves true (asked once a session, e.g. "is this person an admin?"); no `when`: always shown. */
   when?: () => Promise<boolean>;
+  /** The phone app's version of the section, where it has one: a whole screen with its own header, which opens the rest of its pages as
+   *  /section/<id>?… and its sheets as /section-sheet/<id>?…, both drawn by these two. */
+  Page?: ComponentType;
+  Sheet?: ComponentType;
 }
 
 export const hostTabs: HostTab[] = [];

@@ -23,6 +23,7 @@ test("one kind at a time, by name: case and accents ignored, numbers in order", 
 test("the add form follows the plan's allowed kinds", () => {
   const lim = (allowed_kinds: string[]) => ({ allowed_kinds } as Limits);
   assert.equal(canAddKind(null, "person"), true);
+  assert.equal(canAddKind({}, "person"), true, "a plan answer without kinds leaves it to the server");
   assert.equal(canAddKind(lim(["all"]), "org"), true);
   assert.equal(canAddKind(lim(["person", "todo"]), "person"), true);
   assert.equal(canAddKind(lim(["todo"]), "place"), false);

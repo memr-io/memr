@@ -74,3 +74,14 @@ test("dates take digits and the day picker opens on the nearest day", () => {
   assert.equal(pickerDay("2007-06"), "2007-06-01");
   assert.equal(pickerDay("20"), "");
 });
+
+test("pickTodos: nothing until typed, best match first, chosen ones and the to-do itself left out, at most eight", async () => {
+  const { pickTodos } = await import("../src/lib/editor-data.ts");
+  const all = [{ id: "a", name: "Paint the hall" }, { id: "b", name: "Buy paint" }, { id: "c", name: "Hang drywall" }, { id: "d", name: "Paint" }];
+  assert.deepEqual(pickTodos(all, "", [], "x"), []);
+  assert.deepEqual(pickTodos(all, "  ", [], "x"), []);
+  assert.deepEqual(pickTodos(all, "paint", [], "x").map((o) => o.id), ["d", "a", "b"]);
+  assert.deepEqual(pickTodos(all, "PAINT", ["a"], "d").map((o) => o.id), ["b"]);
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: `t${i}`, name: `Task ${i}` }));
+  assert.equal(pickTodos(many, "task", [], "x").length, 8);
+});

@@ -4,6 +4,10 @@
 //! backdated with `update`'s `at` counts for its own day, see `backdate`), in UTC days. Done ones stay, as history;
 //! archived ones are left out.
 //!
+//! A to-do done on a backdated day (`data.done_at`) ends on that day: it counts as activity, and nothing later does. The
+//! edits after it, including the one that set the date, are bookkeeping on finished work, not work on the ticket, so they
+//! neither stretch the bar nor list the ticket on the calendar for the day of the edit.
+//!
 //! The rows have the shape of the app's event summaries, with `kind: "todo"`, the to-do's `todo_status`, its `activity`
 //! days and the id of its `log` note (if it has one), so every timeline view can draw them as they draw events.
 
@@ -46,15 +50,26 @@ pub(crate) async fn rows(
 
 /// One to-do as a timeline row.
 pub(crate) fn row(r: &Value) -> Option<Value> {
-    let days: Vec<&str> = r["activity"]
+    let status = r["data"]["status"].as_str().unwrap_or("open");
+    let done = status == "done";
+    // a backdated completion: its day, when it is a day
+    let done_on = r["data"]["done_at"]
+        .as_str()
+        .filter(|_| done)
+        .and_then(|d| d.get(..10))
+        .filter(|d| crate::backdate::stamp_of(d).is_some());
+    let mut days: Vec<&str> = r["activity"]
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
         .filter(|d| crate::backdate::stamp_of(d).is_some())
+        .filter(|d| done_on.is_none_or(|on| *d <= on))
         .collect();
+    if let Some(on) = done_on.filter(|on| !days.contains(on)) {
+        days.push(on);
+        days.sort_unstable();
+    }
     let (first, last) = (*days.first()?, *days.last()?);
-    let status = r["data"]["status"].as_str().unwrap_or("open");
-    let done = status == "done";
     let importance = r["importance"].as_i64().unwrap_or(6);
     let mut o = json!({
         "id": r["id"], "kind": "todo", "parent_id": null, "lane": r["lane"], "level": level_for(importance),
@@ -111,5 +126,38 @@ mod tests {
         );
         r["activity"] = json!([]);
         assert!(row(&r).is_none());
+    }
+
+    #[test]
+    fn a_backdated_completion_ends_the_bar_and_the_activity_on_its_day() {
+        let mut r = json!({"id": "todo:x", "title": "X", "lane": "work", "importance": 6,
+            "data": {"status": "done", "done_at": "2026-11-09 17:30 UTC"}, "visibility": "private", "sensitive": false,
+            "private_to": null, "log_id": null, "activity": ["2026-11-02", "2026-11-05", "2026-12-15"]});
+        let done = row(&r).unwrap();
+        assert_eq!(done["end"], "2026-11-09");
+        assert_eq!(
+            done["activity"],
+            json!(["2026-11-02", "2026-11-05", "2026-11-09"]),
+            "its day counts; the edit that backdated it (today) does not"
+        );
+        // moved in today with old log lines: the bar runs from the first line to the day it was done
+        r["data"]["done_at"] = json!("2026-10-20");
+        r["activity"] = json!(["2026-10-01", "2026-12-15"]);
+        let moved = row(&r).unwrap();
+        assert_eq!(
+            (moved["start"].as_str(), moved["end"].as_str()),
+            (Some("2026-10-01"), Some("2026-10-20"))
+        );
+        // nothing before it: just that day
+        r["activity"] = json!(["2026-12-15"]);
+        let one = row(&r).unwrap();
+        assert_eq!(
+            (one["start"].as_str(), one["end"].as_str()),
+            (Some("2026-10-20"), None)
+        );
+        assert_eq!(one["activity"], json!(["2026-10-20"]));
+        // reopened (done_at is cleared then, but a stale one is ignored anyway): today counts again
+        r["data"] = json!({"status": "open", "done_at": "2026-10-20"});
+        assert_eq!(row(&r).unwrap()["activity"], json!(["2026-12-15"]));
     }
 }

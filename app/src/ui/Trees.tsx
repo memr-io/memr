@@ -1,11 +1,16 @@
-// Folding outlines: every page (the Pages outline), the page tree beside one page, and everything inside one page (its Inside view).
-import { Link } from "expo-router";
-import { useEffect, useState } from "react";
+// Folding outlines: every page (the Pages outline) and everything inside one page (its Inside view). The tree beside a page is the explorer (Explorer.tsx).
+import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { pathTo, plain, withoutRoles, type ProjectNode, type TreeNode } from "../core/shared";
-import { useNotes, type useTodoActions } from "../core/notes";
-import { Btn, EntryLink, Meta, Tag, WhoTag } from "./bits";
+import { cap, plain, whoColor, withoutRoles, type ProjectNode, type TreeNode } from "../core/shared";
+import type { useTodoActions } from "../core/notes";
+import { useRouter } from "expo-router";
+import { entryPath } from "../core/markdown";
+import { dueWords } from "../core/nice-dates";
+import { Btn, EntryLink, Meta, PressRow, Tag, WhoTag } from "./bits";
 import { Check } from "./Check";
+import { Chevron } from "./icons";
+import { touch, usePhone } from "./phone";
+import { PhoneTodo } from "./TodoRow";
 import { size, useTheme } from "./theme";
 
 function useFolds() {
@@ -20,6 +25,17 @@ function Fold({ id, name, kids, folded, toggle }: { id: string; name: string; ki
   return (
     <Pressable role="button" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${plain(name)}`} onPress={() => toggle(id)} hitSlop={6} style={styles.gap}>
       <Text style={{ color: t.muted, transform: [{ rotate: folded ? "0deg" : "90deg" }] }}>›</Text>
+    </Pressable>
+  );
+}
+
+/** The phone app's: at the row's end, where a thumb reaches it, and tall as the row. */
+export function PhoneFold({ id, name, folded, toggle }: { id: string; name: string; folded: boolean; toggle: (id: string) => void }) {
+  const t = useTheme();
+  return (
+    <Pressable role="button" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${plain(name)}`} onPress={() => toggle(id)}
+      style={({ pressed }) => [styles.phoneFold, { opacity: pressed ? 0.4 : 1 }]}>
+      <View style={{ transform: [{ rotate: folded ? "0deg" : "90deg" }] }}><Chevron size={20} color={t.muted} /></View>
     </Pressable>
   );
 }
@@ -54,46 +70,10 @@ export function PageOutline({ nodes }: { nodes: ProjectNode[] }) {
   return <View style={styles.tree}><FoldAll ids={allIds(nodes)} setFolded={setFolded} /><View role="list">{nodes.map((n) => item(n, 0))}</View></View>;
 }
 
-/** The same query as the Pages outline, so the two share what was loaded. */
-const OUTLINE = { place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false } as const;
-
-/**
- * Every page, with the one being read marked: the branch it sits in is open (its parents, its siblings, its own pages), the
- * rest folded. Opening another page opens its branch too, and what the reader opened or folded stays as it was.
- */
-export function PageTree({ currentId }: { currentId: string }) {
-  const t = useTheme();
-  const q = useNotes(OUTLINE);
-  const nodes = q.data?.body.type === "pages" ? q.data.body.nodes : [];
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const path = pathTo(nodes, currentId).join("\n");
-  useEffect(() => {
-    if (path) setOpen((o) => { const add = path.split("\n").filter((id) => !o.has(id)); return add.length ? new Set([...o, ...add]) : o; });
-  }, [path]);
-  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const item = (n: ProjectNode, depth: number) => {
-    const here = n.id === currentId;
-    return (
-      <View key={n.id} role="listitem">
-        <View style={[styles.treeLine, { paddingLeft: depth * 14 }, here && { backgroundColor: t.page, borderLeftColor: t.accent }]}>
-          <Fold id={n.id} name={n.name} kids={n.children.length} folded={!open.has(n.id)} toggle={toggle} />
-          <Link href={`/pages/${encodeURIComponent(n.id)}`} aria-current={here ? "page" : undefined} numberOfLines={2}
-            style={{ flex: 1, color: here ? t.accent : t.ink, fontSize: size.small + 1, fontWeight: here ? "600" : "400" }}>{plain(n.name)}</Link>
-        </View>
-        {n.children.length && open.has(n.id) ? <View role="list">{n.children.map((c) => item(c, depth + 1))}</View> : null}
-      </View>
-    );
-  };
-  return (
-    <View role="navigation" aria-label="Page tree" style={styles.pageTree}>
-      {q.isPending ? <Meta>Loading…</Meta> : null}
-      {nodes.length ? <View role="list">{nodes.map((n) => item(n, 0))}</View> : null}
-    </View>
-  );
-}
-
 export function InsideTree({ nodes, today, showDone, onShowDone, act }: { nodes: TreeNode[]; today: string; showDone: boolean; onShowDone: (v: boolean) => void; act: ReturnType<typeof useTodoActions> }) {
   const t = useTheme();
+  const phone = usePhone();
+  const router = useRouter();
   const { folded, toggle, setFolded } = useFolds();
   const children = withoutRoles(nodes);
   const isDone = (n: TreeNode) => n.kind === "todo" && n.status !== "open" && n.status !== "in_progress";
@@ -106,6 +86,30 @@ export function InsideTree({ nodes, today, showDone, onShowDone, act }: { nodes:
     const done = isDone(n);
     const todo = n.kind === "todo";
     const late = !done && !!n.due && n.due < today;
+    if (phone) {
+      const fold = kids.length ? <PhoneFold id={n.id} name={n.name} folded={folded.has(n.id)} toggle={toggle} /> : null;
+      const open = openIn(n);
+      return (
+        <View key={n.id}>
+          {todo ? (
+            <PhoneTodo id={n.id} name={n.name} done={done} indent={depth * 20} right={fold} onDone={(d) => act.setDone(n, d)} facts={[
+              n.status === "in_progress" && { text: "In progress", color: t.accent },
+              n.due && { text: dueWords(n.due, today), color: late ? t.danger : undefined },
+              n.assignee && { text: cap(n.assignee), color: t.who[whoColor(n.assignee)] },
+            ]} />
+          ) : (
+            <View role="listitem" style={[styles.phoneRow, { borderBottomColor: t.grid }]}>
+              <PressRow onPress={() => router.push(entryPath(n.kind, n.id) as never)} style={{ flex: 1, marginHorizontal: 0, paddingLeft: touch.pad + depth * 20, justifyContent: "center" }}>
+                <Text style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>{plain(n.name)}</Text>
+                <Text style={{ color: t.muted, fontSize: size.small }}>{n.kind === "project" ? "Project" : cap(n.kind)}{open ? ` · ${open} open` : ""}</Text>
+              </PressRow>
+              {fold}
+            </View>
+          )}
+          {kids.length && !folded.has(n.id) ? kids.map((c) => item(c, depth + 1)) : null}
+        </View>
+      );
+    }
     return (
       <View key={n.id} role="listitem">
         <View style={[styles.line, { paddingLeft: depth * 18 }]}>
@@ -126,17 +130,17 @@ export function InsideTree({ nodes, today, showDone, onShowDone, act }: { nodes:
     <View style={styles.tree}>
       <View style={styles.line}>
         {hidden ? <Btn text={`${showDone ? "Hide" : "Show"} ${hidden} finished`} onPress={() => onShowDone(!showDone)} /> : null}
-        <FoldAll ids={allIds(shown)} setFolded={setFolded} />
+        {phone ? null : <FoldAll ids={allIds(shown)} setFolded={setFolded} />}
       </View>
-      {shown.length ? <View role="list">{shown.map((n) => item(n, 0))}</View> : <Meta>Nothing {hidden ? "open " : ""}inside this page yet. Add a to-do or a page above.</Meta>}
+      {shown.length ? <View role="list">{shown.map((n) => item(n, 0))}</View> : <Meta>Nothing {hidden ? "open " : ""}inside this page yet. {phone ? "Add a to-do or a note with +." : "Add a to-do or a page above."}</Meta>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  phoneRow: { flexDirection: "row", marginHorizontal: -touch.pad, borderBottomWidth: StyleSheet.hairlineWidth },
+  phoneFold: { width: 48, minHeight: touch.target, alignItems: "center", justifyContent: "center" },
   tree: { gap: 6 },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingVertical: 3 },
   gap: { width: 18, alignItems: "center" },
-  pageTree: { gap: 2 },
-  treeLine: { flexDirection: "row", alignItems: "flex-start", gap: 2, paddingVertical: 3, paddingRight: 6, borderLeftWidth: 2, borderLeftColor: "transparent", borderRadius: 4 },
 });

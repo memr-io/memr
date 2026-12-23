@@ -14,7 +14,7 @@ const mermaidFetched = (page) => {
 };
 
 test("a ```mermaid block is drawn as an SVG diagram in a sandboxed frame", async () => {
-  const page = await h.open("/pages/project%3Adecisions");
+  const page = await h.open("/notes/project%3Adecisions");
   const frame = page.locator('iframe[title="Diagram"]').first();
   await frame.waitFor({ timeout: 15_000 });
   assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
@@ -34,7 +34,7 @@ test("a ```mermaid block is drawn as an SVG diagram in a sandboxed frame", async
 });
 
 test("a diagram Mermaid cannot read shows its text and why", async () => {
-  const page = await h.open("/pages/project%3Adecisions");
+  const page = await h.open("/notes/project%3Adecisions");
   await page.getByRole("alert").filter({ hasText: "Diagram not drawn" }).waitFor({ timeout: 15_000 });
   assert.ok((await page.innerText("body")).includes("this is not --> a [ diagram"), "the text is shown instead");
   await page.close();
@@ -43,7 +43,7 @@ test("a diagram Mermaid cannot read shows its text and why", async () => {
 test("a page without a diagram never loads Mermaid", async () => {
   const page = await h.browser.newPage();
   const seen = mermaidFetched(page);
-  await page.goto(h.base + "/pages/project%3Aacme");
+  await page.goto(h.base + "/notes/project%3Aacme");
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor({ timeout: 15_000 });
   await page.waitForTimeout(500);
   assert.equal(await page.locator("iframe").count(), 0);
@@ -52,7 +52,7 @@ test("a page without a diagram never loads Mermaid", async () => {
 });
 
 test("a diagram wider than the page keeps body-size labels and scrolls sideways instead of shrinking them", async () => {
-  const page = await h.open("/pages/project%3Adecisions", { viewport: PHONE });
+  const page = await h.open("/notes/project%3Adecisions", { viewport: PHONE });
   const frame = page.locator('iframe[title="Diagram"]').first();
   const inner = frame.contentFrame();
   await inner.locator("#diagram svg").waitFor({ timeout: 15_000 });
@@ -75,7 +75,7 @@ test("a diagram wider than the page keeps body-size labels and scrolls sideways 
 });
 
 test("the text column is centered, and a wide diagram grows out evenly from it to the screen's edges, and no further", async () => {
-  const page = await h.open("/pages/project%3Abacklog", { viewport: { width: 1700, height: 900 } });
+  const page = await h.open("/notes/project%3Abacklog", { viewport: { width: 1700, height: 900 } });
   const frame = page.locator('iframe[title="Diagram"]').first();
   await frame.contentFrame().locator("#diagram svg").waitFor({ timeout: 15_000 });
   await page.waitForFunction(() => document.querySelector('iframe[title="Diagram"]').getBoundingClientRect().width > 920);
@@ -101,7 +101,7 @@ test("the text column is centered, and a wide diagram grows out evenly from it t
 });
 
 test("a middle-button drag grabs the diagram: it pans sideways, and up and down scrolls the page", async () => {
-  const page = await h.open("/pages/project%3Abacklog", { viewport: { width: 700, height: 420 } });
+  const page = await h.open("/notes/project%3Abacklog", { viewport: { width: 700, height: 420 } });
   const frame = page.locator('iframe[title="Diagram"]').first();
   const root = frame.contentFrame().locator("#diagram");
   await root.locator("svg").waitFor({ timeout: 15_000 });

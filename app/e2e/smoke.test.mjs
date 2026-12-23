@@ -35,9 +35,9 @@ test("wide screens get a sidebar; following it changes the address and lights th
   const page = await openPage("/todos");
   const side = page.getByTestId("sidebar");
   await side.waitFor({ timeout: 15_000 });
-  await side.getByRole("tab", { name: /Pages/ }).click();
-  await page.waitForURL(/\/pages$/);
-  assert.equal(await side.getByRole("tab", { name: /Pages/ }).getAttribute("aria-selected"), "true");
+  await side.getByRole("tab", { name: /Notes/ }).click();
+  await page.waitForURL(/\/notes$/);
+  assert.equal(await side.getByRole("tab", { name: /Notes/ }).getAttribute("aria-selected"), "true");
   assert.equal(await page.getByTestId("tabbar").count(), 0);
   // a narrow rail: each label under its icon
   const rail = await side.boundingBox();
@@ -69,7 +69,7 @@ test("an unknown address still loads the app", async () => {
 });
 
 test("the app is installable: a manifest, icons and the service worker at the base path", async () => {
-  const page = await h.open("/pages/project%3Aacme");
+  const page = await h.open("/notes/project%3Aacme");
   await page.waitForFunction(() => document.querySelector('link[rel="manifest"]'), null, { timeout: 15_000 });
   const links = await page.evaluate(() => [...document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"]')].map((l) => l.getAttribute("href")));
   assert.deepEqual(links, ["/manifest.webmanifest", "/apple-touch-icon.png"]);

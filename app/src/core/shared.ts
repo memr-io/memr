@@ -6,7 +6,7 @@ export { configureHost, host, caps, ext, type Host, type Capabilities, type Exte
 export { DEFAULT_LANES, type LaneDef } from "../lib/lanes.js";
 export * from "../lib/notes-data.js";
 export { PAGE_KINDS, isPageKind, type TodoView, type Place } from "../lib/nav.js";
-export { SHOWN_ROLES, lastLines, localStamps, pathTo, withoutRoles, type ProjectNode, type ShownRole } from "../lib/projects.js";
+export { SHOWN_ROLES, lastLines, localStamps, notesOfType, pathTo, withoutRoles, type ProjectNode, type ShownRole } from "../lib/projects.js";
 export { plain } from "../lib/plain.js";
 export { describeDates, bounds, formatDigits } from "../lib/dates.js";
 export * as mdops from "../lib/mdedit-ops.js";

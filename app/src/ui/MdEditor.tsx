@@ -1,12 +1,13 @@
 // The markdown editor: a text box with a toolbar, list continuation on Enter, Write / Preview (and Split when wide), and a
 // word count. The edits themselves are lib/mdedit-ops.ts.
 import { useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { mdops } from "../core/shared";
 import { Seg } from "./bits";
 import { useInputStyle } from "./form";
 import { WIDE } from "./layout";
 import { Markdown } from "./Markdown";
+import { usePhone } from "./phone";
 import { radius, size, useTheme } from "./theme";
 
 type State = mdops.State;
@@ -33,6 +34,7 @@ type Mode = "write" | "preview" | "split";
 export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; value: string; onChange: (v: string) => void; rows?: number }) {
   const t = useTheme();
   const look = useInputStyle();
+  const phone = usePhone();
   const wide = useWindowDimensions().width >= WIDE;
   const [mode, setMode] = useState<Mode>("write");
   const [sel, setSel] = useState({ start: value.length, end: value.length });
@@ -74,24 +76,36 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
   const editor = (
     <TextInput ref={box} aria-label={label} multiline value={value} onChangeText={changed} selection={sel}
       onSelectionChange={(e) => setSel(e.nativeEvent.selection)} onKeyPress={key as never}
-      style={[look, { minHeight: rows * 22, textAlignVertical: "top", fontFamily: "monospace", flex: 1 }]} />
+      style={[look, { minHeight: rows * 22, textAlignVertical: "top", flex: 1 }, phone ? { lineHeight: 23 } : { fontFamily: "monospace" }]} />
   );
   const preview = (
     <View aria-label={`${label} preview`} style={[styles.preview, { borderColor: t.grid, minHeight: rows * 22 }]}>
       {value.trim() ? <Markdown text={value} /> : <Text style={{ color: t.muted }}>Nothing to preview.</Text>}
     </View>
   );
+  // beside the tools; on a line of its own in the phone app, where the tools need the width
+  const view = (
+    <Seg label={`${label} view`} value={shown} onChange={setMode}
+      options={wide ? [["write", "Write"], ["preview", "Preview"], ["split", "Split"]] : [["write", "Write"], ["preview", "Preview"]]} />
+  );
   return (
-    <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
-        {shown !== "preview" ? TOOLS.map((x) => (
-          <Pressable key={x.id} role="button" aria-label={x.label} onPress={() => run(x)} style={[styles.tool, { borderColor: t.grid }]}>
-            <Text style={{ color: t.ink2, fontSize: size.small, fontWeight: x.id === "bold" ? "700" : "400", fontStyle: x.id === "italic" ? "italic" : "normal" }}>{x.glyph}</Text>
-          </Pressable>
-        )) : null}
-        <View style={{ flex: 1 }} />
-        <Seg label={`${label} view`} value={shown} onChange={setMode}
-          options={wide ? [["write", "Write"], ["preview", "Preview"], ["split", "Split"]] : [["write", "Write"], ["preview", "Preview"]]} />
+    <View style={{ gap: phone ? 8 : 6 }}>
+      {phone ? view : null}
+      <View style={{ flexDirection: "row", flexWrap: wide ? "wrap" : "nowrap", gap: 4, alignItems: "center" }}>
+        {shown !== "preview" ? (
+          // On a narrow screen the tools stay on one line and scroll sideways, beside Write/Preview.
+          <ScrollView horizontal={!wide} scrollEnabled={!wide} showsHorizontalScrollIndicator={false} style={wide ? undefined : { flex: 1 }}
+            contentContainerStyle={{ flexDirection: "row", flexWrap: wide ? "wrap" : "nowrap", gap: 4, alignItems: "center" }}>
+            {TOOLS.map((x) => (
+              <Pressable key={x.id} role="button" aria-label={x.label} onPress={() => run(x)} hitSlop={phone ? 4 : undefined}
+                style={({ pressed }) => (phone ? [styles.phoneTool, { backgroundColor: pressed ? t.grid : t.pageAlt }] : [styles.tool, { borderColor: t.grid }])}>
+                <Text style={{ color: t.ink2, fontSize: phone ? 15 : size.small, fontWeight: x.id === "bold" ? "700" : "400", fontStyle: x.id === "italic" ? "italic" : "normal" }}>{x.glyph}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        {!phone && (wide || shown === "preview") ? <View style={{ flex: 1 }} /> : null}
+        {phone ? null : view}
       </View>
       {shown === "split" ? <View style={{ flexDirection: "row", gap: 8 }}>{editor}<View style={{ flex: 1 }}>{preview}</View></View> : shown === "preview" ? preview : editor}
       <Text style={{ color: t.muted, fontSize: 12 }}>{words} {words === 1 ? "word" : "words"} · {chars} characters · markdown; [[Title]] links to another entry</Text>
@@ -100,6 +114,7 @@ export function MdEditor({ label, value, onChange, rows = 8 }: { label: string; 
 }
 
 const styles = StyleSheet.create({
+  phoneTool: { minWidth: 40, height: 36, borderRadius: 8, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
   tool: { borderWidth: 1, borderRadius: radius, paddingHorizontal: 8, paddingVertical: 3 },
   preview: { borderWidth: 1, borderRadius: radius, padding: 10 },
 });

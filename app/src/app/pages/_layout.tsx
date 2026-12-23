@@ -1,4 +1,4 @@
-// Keeps everything under /pages/ in one screen of the tab navigator (see app/_layout.tsx), so the view stays lit inside it.
+// Keeps the old /pages/ addresses (they redirect to /notes) in one hidden screen of the tab navigator.
 import { Slot } from "expo-router";
 
 export default function Layout() { return <Slot />; }

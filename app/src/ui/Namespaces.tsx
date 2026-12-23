@@ -3,6 +3,7 @@
 // button showing the current namespace (the system menu), so the header fits beside the search box, and adding one opens a
 // small sheet instead of a form in the header.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { createElement, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { errorText } from "../core/notes";
@@ -15,15 +16,13 @@ import { radius, size, useTheme } from "./theme";
 
 const ADD = "__add";
 
-export function NamespaceSwitcher() {
+/** The namespaces to pick from, and what picking or adding one does; `null` when there is nothing to switch. */
+export function useNamespaces() {
   const ns = ext().namespaces;
-  const t = useTheme();
   const qc = useQueryClient();
   const say = useSay();
   const list = useQuery({ queryKey: ["namespaces"], enabled: !!ns, queryFn: () => ns!.list(), staleTime: 60_000 });
   const allowance = useQuery({ queryKey: ["namespace-allowance"], enabled: !!ns?.allowance, queryFn: () => ns!.allowance!().catch(() => null), staleTime: 60_000 });
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const all = list.data ?? [];
   const canAdd = !!allowance.data?.canAdd && !!ns?.create;
@@ -36,21 +35,44 @@ export function NamespaceSwitcher() {
     ext().invalidate?.();
     await qc.resetQueries();
   };
-  const choose = async (id: string) => {
-    if (id === ADD) { setAdding(true); return; }
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
-    try { await ns.choose(id); await afterSwitch(); }
-    catch (e) { say(errorText(e), true); setBusy(false); }
+    try { await f(); await afterSwitch(); return true; }
+    catch (e) { say(errorText(e), true); setBusy(false); return false; }
+    // a web page is on its way out by now, and stays busy until it goes
+    finally { if (Platform.OS !== "web") setBusy(false); }
   };
-  const create = async () => {
-    if (!name.trim()) return;
-    setBusy(true);
-    try { await ns.create!(name.trim()); await afterSwitch(); }
-    catch (e) { say(errorText(e), true); setBusy(false); }
-  };
+  const active = all.find((n) => n.active)?.id ?? all[0]?.id ?? "";
+  return { all, active, canAdd, busy, note: allowance.data?.note, choose: (id: string) => run(() => ns.choose(id)), create: (name: string) => run(() => ns.create!(name)) };
+}
+
+/** The phone app's: the name of the namespace shown, in a tab's header, opening the sheet of them all (native/NamespacesSheet.tsx). */
+export function NamespaceButton({ small }: { small?: boolean }) {
+  const t = useTheme();
+  const router = useRouter();
+  const ns = useNamespaces();
+  if (!ns) return null;
+  const current = ns.all.find((n) => n.id === ns.active)?.name ?? "Namespace";
+  return (
+    <Pressable role="button" aria-label={`Namespace: ${current}`} hitSlop={12} onPress={() => router.push("/namespaces" as never)}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 150, minHeight: small ? 18 : 36, paddingHorizontal: small ? 0 : 6, opacity: pressed ? 0.5 : 1 })}>
+      <Text numberOfLines={1} style={{ color: small ? t.muted : t.accent, fontSize: small ? size.small : size.body, flexShrink: 1 }}>{current}</Text>
+      <Disclosure open color={small ? t.muted : t.accent} />
+    </Pressable>
+  );
+}
+
+export function NamespaceSwitcher() {
+  const t = useTheme();
+  const ns = useNamespaces();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  if (!ns) return null;
+  const { all, active, canAdd, busy } = ns;
+  const choose = async (id: string) => { if (id === ADD) setAdding(true); else await ns.choose(id); };
+  const create = async () => { if (name.trim()) await ns.create(name.trim()); };
   const input = [styles.box, { color: t.ink, borderColor: t.grid, backgroundColor: t.page }];
 
-  const active = all.find((n) => n.active)?.id ?? all[0]?.id ?? "";
   const options: [string, string][] = [...all.map((n) => [n.id, n.name] as [string, string]), ...(canAdd ? [[ADD, "Add a namespace…"] as [string, string]] : [])];
   const cancel = () => { setAdding(false); setName(""); };
   const addForm = (
@@ -65,7 +87,7 @@ export function NamespaceSwitcher() {
   if (Platform.OS === "web") {
     if (adding) return addForm;
     return createElement("select", {
-      "aria-label": "Namespace", value: active, disabled: busy, title: allowance.data?.note,
+      "aria-label": "Namespace", value: active, disabled: busy, title: ns.note,
       onChange: (e: { target: { value: string } }) => void choose(e.target.value),
       style: { ...webSelectStyle(input as never, size.small, "5px 8px"), maxWidth: 200, flexShrink: 1 },
     }, options.map(([v, text]) => createElement("option", { key: v, value: v }, text)));
