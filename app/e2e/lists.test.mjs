@@ -219,6 +219,44 @@ test("/people opens Notes' People folder; added people are listed in it by name,
   await page.close();
 });
 
+test("New note asks for what its type needs, and saves only that", async () => {
+  const page = await h.open("/notes");
+  const tree = page.getByRole("navigation", { name: "Note tree" });
+  await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "New note" }).click();
+  const form = page.getByRole("dialog", { name: "New note" });
+  const type = form.getByRole("combobox", { name: "Type" });
+  assert.deepEqual(await type.locator("option").allInnerTexts(), ["Project", "Note", "Topic", "Goal", "Person", "Place", "Organization"]);
+  // a project: where it goes and what it is for
+  await form.getByRole("textbox", { name: "Name" }).fill("Sam Reed");
+  await form.getByRole("combobox", { name: "Inside" }).selectOption("project:acme");
+  assert.equal(await form.getByRole("textbox", { name: "Relationship" }).count(), 0);
+  // a person: who they are to you; what was typed stays, and Inside is gone
+  await type.selectOption("person");
+  assert.equal(await form.getByRole("textbox", { name: "Name" }).inputValue(), "Sam Reed");
+  assert.equal(await form.getByRole("combobox", { name: "Inside" }).count(), 0);
+  await form.getByRole("textbox", { name: "Relationship" }).fill("friend");
+  await form.getByRole("textbox", { name: "Write-up" }).fill("Plays bass.");
+  await form.getByRole("button", { name: "Create" }).click();
+  await page.waitForURL(/\/notes\/entry\/person(%3A|:)sam-reed$/);
+  await page.getByText("Plays bass.").waitFor();
+  await page.getByText("person · friend").waitFor();
+  // a note inside a project, on a short window: the form scrolls and Create stays in reach
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await page.getByRole("button", { name: "New note" }).click();
+  await type.selectOption("note");
+  await form.getByRole("textbox", { name: "Name" }).fill("Pricing");
+  assert.equal(await form.getByRole("textbox", { name: "Detail" }).inputValue(), "", "the form starts empty again");
+  await form.getByRole("combobox", { name: "Inside" }).selectOption("project:acme");
+  const box = await form.getByRole("button", { name: "Create" }).boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 360, `Create is on screen: ${JSON.stringify(box)}`);
+  await form.getByRole("button", { name: "Create" }).click();
+  await page.waitForURL(/\/notes\/note(%3A|:)pricing$/);
+  await tree.getByRole("link", { name: "Pricing" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the Notes tab is an explorer: top-level projects and notes, then type folders with counts, and it works from the keyboard", async () => {
   const old = await h.open("/pages/project%3Alaunch");
   await old.waitForURL(/\/notes\/project(%3A|:)launch$/, { timeout: 15_000 });
