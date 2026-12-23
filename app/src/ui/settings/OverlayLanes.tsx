@@ -43,7 +43,7 @@ export function OverlayLanes() {
   return (
     <View role="region" aria-label="Overlay lanes" style={{ gap: 8, marginTop: 16 }}>
       <Text role="heading" aria-level={3} style={{ color: t.ink, fontSize: 16, fontWeight: "600" }}>Overlay lanes</Text>
-      <P tone="hint">Lanes from outside this namespace that you can lay over its timeline. They are read-only: they show under your own lanes and change nothing here.</P>
+      <P tone="hint">Lanes from outside this space that you can lay over its timeline. They are read-only: they show under your own lanes and change nothing here.</P>
       <Result text={error} error />
       {added.length ? (
         <View role="list" aria-label="Overlay lanes added" style={{ gap: 6 }}>

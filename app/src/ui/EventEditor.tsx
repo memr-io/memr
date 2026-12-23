@@ -165,7 +165,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
           <Field label="Visibility"><Choice label="Visibility" value={f.visibility} options={VISIBILITY as [EventDetail["visibility"], string][]} onChange={set("visibility")} /></Field>
         </View>
         <CheckField label="Sensitive" value={f.sensitive} onChange={set("sensitive")} />
-        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared namespace" value={f.private} onChange={set("private")} /> : null}
+        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared space" value={f.private} onChange={set("private")} /> : null}
         <Field label="Source"><Input label="Source" value={f.source} onChangeText={set("source")} placeholder={event ? "" : "from you, if left empty"} /></Field>
         {event ? <Meta>Leave it as it is and you're added to the sources.</Meta> : null}
         {event ? <View style={{ alignSelf: "flex-start" }}><Btn text="Remove this event…" tone="danger" onPress={() => void remove()} /></View> : null}

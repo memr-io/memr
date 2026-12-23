@@ -59,40 +59,40 @@ function hostWithNamespaces() {
 
 test("on a phone the switcher leaves the search box on the screen", async () => {
   const page = await h.open("/todos", { init: hostWithNamespaces, viewport: { width: 375, height: 800 }, phone: true });
-  await page.getByLabel("Namespace", { exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByLabel("Space", { exact: true }).waitFor({ timeout: 15_000 });
   const box = await page.getByLabel("Search events, people and places").boundingBox();
   assert.ok(box && box.x + box.width <= 375, `search box ends at ${box && box.x + box.width}`);
   // and the two sit side by side, not over each other
-  const ns = await page.getByLabel("Namespace", { exact: true }).boundingBox();
+  const ns = await page.getByLabel("Space", { exact: true }).boundingBox();
   assert.ok(ns && ns.x + ns.width <= box.x, `switcher ends at ${ns && ns.x + ns.width}, search starts at ${box.x}`);
   await page.close();
 });
 
-test("the namespace switcher shows the namespaces, switches, and adds one", async () => {
+test("the space switcher shows the spaces, switches, and adds one", async () => {
   const page = await h.open("/todos", { init: hostWithNamespaces });
-  const pick = page.getByLabel("Namespace", { exact: true });
+  const pick = page.getByLabel("Space", { exact: true });
   await pick.waitFor({ timeout: 15_000 });
   assert.equal(await pick.evaluate((s) => s.selectedOptions[0].textContent), "Personal");
   // it is styled like the rest of the header, not the h1's 32px serif it would inherit
   assert.equal(await pick.evaluate((s) => getComputedStyle(s).fontSize), "13px");
   await pick.selectOption({ label: "Family" });
-  await page.waitForFunction(() => document.querySelector('select[aria-label="Namespace"]')?.selectedOptions[0]?.textContent === "Family", null, { timeout: 10_000 });
-  await page.getByLabel("Namespace", { exact: true }).selectOption({ label: "Add a namespace…" });
-  await page.getByLabel("New namespace name").fill("Work");
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Space"]')?.selectedOptions[0]?.textContent === "Family", null, { timeout: 10_000 });
+  await page.getByLabel("Space", { exact: true }).selectOption({ label: "Add a space…" });
+  await page.getByLabel("New space name").fill("Work");
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('select[aria-label="Namespace"]')?.selectedOptions[0]?.textContent === "Work", null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Space"]')?.selectedOptions[0]?.textContent === "Work", null, { timeout: 10_000 });
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
-test("with one namespace and no room for another, there is no switcher", async () => {
+test("with one space and no room for another, there is no switcher", async () => {
   const page = await h.open("/todos", { init: () => {
     const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
     window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { namespaces: { list: async () => [{ id: "n1", name: "Personal", active: true }], choose: async () => {}, allowance: async () => ({ canAdd: false }) } } });
   } });
   await page.getByRole("heading", { name: "To-dos" }).first().waitFor({ timeout: 15_000 });
   await page.waitForTimeout(500);
-  assert.equal(await page.getByLabel("Namespace", { exact: true }).count(), 0);
+  assert.equal(await page.getByLabel("Space", { exact: true }).count(), 0);
   await page.close();
 });
 
@@ -114,7 +114,7 @@ test("a deployment's own links (ext.links) show in the navigation, on a wide scr
   }
 });
 
-test("the tab title follows the screen in view, with the namespace and the host's name", async () => {
+test("the tab title follows the screen in view, with the space and the host's name", async () => {
   const init = () => {
     const api = new Proxy({}, { get: (_t, name) => name === "then" ? undefined : async () => (name === "todoGraph" ? { nodes: [], edges: [] } : []) });
     const namespaces = { list: async () => [{ id: "a", name: "Private", active: false }, { id: "b", name: "Home", active: true }], choose: async () => {} };

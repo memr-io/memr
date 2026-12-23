@@ -257,7 +257,7 @@ export function EntityEditor({ en }: { en: EntityDetail }) {
           <Field label="Visibility"><Choice label="Visibility" value={f.visibility} options={VISIBILITY as [EntityDetail["visibility"], string][]} onChange={set("visibility")} /></Field>
         </View>
         <CheckField label="Sensitive" value={f.sensitive} onChange={set("sensitive")} />
-        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared namespace" value={f.private} onChange={set("private")} /> : null}
+        {privateAllowed() ? <CheckField label="Private" hint="only you can see it, even in a shared space" value={f.private} onChange={set("private")} /> : null}
         <Field label="Importance" hint="1 to 10. More important people and notes come first among similar search matches">
           <Choice label="Importance" value={f.importance} options={IMPORTANCE} onChange={set("importance")} />
         </Field>

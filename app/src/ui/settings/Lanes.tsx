@@ -62,7 +62,7 @@ export function LanesTab() {
   return (
     <View style={{ gap: 8 }}>
       {scope.data ? <P>{scope.data}</P> : null}
-      <P tone="hint">Lanes group the events in the namespace you are viewing. Hiding a lane keeps it out of the graph, feed and pickers; its events stay. A lane with events can't be deleted{deletable ? "" : ", and the built-in lanes can only be hidden"}.</P>
+      <P tone="hint">Lanes group the events in the space you are viewing. Hiding a lane keeps it out of the graph, feed and pickers; its events stay. A lane with events can't be deleted{deletable ? "" : ", and the built-in lanes can only be hidden"}.</P>
       <Result text={error} error />
       <View role="list" aria-label="Lanes" style={{ gap: 6 }}>
         {lanes.map((l, i) => {
