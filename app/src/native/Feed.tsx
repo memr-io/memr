@@ -13,15 +13,15 @@ import { useRefresh } from "../ui/PhoneScreen.native";
 import { useTheme } from "../ui/theme";
 import type { FeedProps } from "../ui/PhoneFeed";
 
-export function PhoneFeed({ past, upcoming, counts, oldestFirst, loading, error, onRetry }: FeedProps) {
+export function PhoneFeed({ past, upcoming, counts, loading, error, onRetry }: FeedProps) {
   const t = useTheme();
   const list = useRef<ComponentRef<typeof SectionList>>(null);
   useScrollToTop(list as never);
   const refresh = useRefresh();
   const sections = useMemo(() => {
-    const years = byYear(oldestFirst ? past : [...past].reverse()).map((g) => ({ title: g.year, year: g.year as string | undefined, data: g.events }));
+    const years = byYear(past).map((g) => ({ title: g.year, year: g.year as string | undefined, data: g.events }));
     return upcoming.length ? [{ title: "Coming up", year: undefined, data: upcoming }, ...years] : years;
-  }, [past, upcoming, oldestFirst]);
+  }, [past, upcoming]);
   return (
       <SectionList ref={list as never} sections={sections} keyExtractor={(e: EventSummary) => e.id} contentInsetAdjustmentBehavior="automatic" refreshControl={refresh as never}
         initialNumToRender={12} windowSize={11} stickySectionHeadersEnabled contentContainerStyle={{ paddingHorizontal: touch.pad, paddingBottom: 24 }}

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { addDays, byYear } from "../../core/feed";
+import { addDays, byYear, feedOrder } from "../../core/feed";
 import { shownEvents } from "../../core/lane-filter";
 import { useLanes } from "../../core/lanes";
 import { api } from "../../core/shared";
@@ -49,11 +49,11 @@ export default function Timeline() {
   const off = useLanesOff();
   const loaded = q.data;
   // the lanes hidden in Settings and those turned off in the picker stay out
-  const d = loaded && { ...loaded, past: shownEvents(loaded.past, lanes, off), upcoming: shownEvents(loaded.upcoming, lanes, off) };
+  const d = loaded && { ...loaded, ...feedOrder({ past: shownEvents(loaded.past, lanes, off), upcoming: shownEvents(loaded.upcoming, lanes, off) }, oldestFirst) };
   if (phone) {
-    return <PhoneFeed past={d?.past ?? []} upcoming={d?.upcoming ?? []} counts={d?.counts ?? {}} oldestFirst={oldestFirst} loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />;
+    return <PhoneFeed past={d?.past ?? []} upcoming={d?.upcoming ?? []} counts={d?.counts ?? {}} loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />;
   }
-  const list = d ? (oldestFirst ? d.past : [...d.past].reverse()) : [];
+  const list = d ? d.past : [];
   return (
     <Screen title="Timeline">
       <TimelineViews at="list" />
@@ -74,7 +74,7 @@ export default function Timeline() {
             <View>
               <Group title="Coming up" />
               <View role="list" aria-label="Coming up" style={{ opacity: 0.7 }}>
-                {(oldestFirst ? d.upcoming : [...d.upcoming].reverse()).map((e) => <Item key={e.id} e={e} tasks={d.counts[e.id] ?? 0} />)}
+                {d.upcoming.map((e) => <Item key={e.id} e={e} tasks={d.counts[e.id] ?? 0} />)}
               </View>
             </View>
           ) : null}

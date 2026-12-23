@@ -29,7 +29,14 @@ test("the graph draws the shown overlay lanes apart, and their events open nowhe
   await tip.waitFor({ state: "detached", timeout: 5_000 });
   // and so does a zoom from its button
   await page.getByRole("button", { name: "Fit" }).click();
-  const again = await final.boundingBox();
+  // once the graph has come to rest there: a click on where it was a moment ago hits nothing
+  let again = await final.boundingBox();
+  for (let still = 0; still < 3;) {
+    await page.waitForTimeout(100);
+    const next = await final.boundingBox();
+    still = next.x === again.x && next.y === again.y ? still + 1 : 0;
+    again = next;
+  }
   await page.mouse.click(again.x + 6, again.y + again.height - 4);
   await tip.getByText("The final").waitFor({ timeout: 5_000 });
   await page.getByRole("button", { name: "Zoom out" }).focus();

@@ -23,3 +23,14 @@ export const addDays = (iso: string, days: number): string => {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 };
+
+/** The timeline's list in the order it is shown, given oldest first. What is coming up runs the same way as the years under it, so
+ *  newest first reads down from the furthest ahead to the longest ago. The web's list and the phone's both take it from here. */
+export function feedOrder<T>(feed: { past: T[]; upcoming: T[] }, oldestFirst: boolean): { past: T[]; upcoming: T[] } {
+  return oldestFirst ? feed : { past: [...feed.past].reverse(), upcoming: [...feed.upcoming].reverse() };
+}
+
+/** Events to load: from one day to another, down to an importance. */
+export type Ask = { from: string; to: string; min: number };
+/** Whether what `a` loads has all of `b` in it, at the same detail. */
+export const covers = (a: Ask, b: Ask) => a.min === b.min && a.from <= b.from && a.to >= b.to;

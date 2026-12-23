@@ -1,12 +1,12 @@
 // The timeline graph, drawn with react-native-svg from core/graph-scene.ts. It is drawn a little past its edges, and a drag or pinch
-// slides that drawing (core/graph-slide.ts); it is drawn again when the finger lifts or the drawing runs out. Drag to pan; pinch (two fingers) or the mouse wheel
-// to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
+// slides that drawing (core/graph-slide.ts); it is drawn again when it comes to rest or the drawing runs out. Drag to pan, and a
+// swipe glides on and slows down like any page; pinch (two fingers) or the mouse wheel to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
 import { Fragment, createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { laneLook } from "../core/lanes";
 import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene, type SceneDot } from "../core/graph-scene";
-import { nearestDot, needsDrawing, slideTo, type Win } from "../core/graph-slide";
+import { DECELERATION, flingSpeed, glideAhead, nearestDot, needsDrawing, sameWin, slideTo, type Moved, type Win } from "../core/graph-slide";
 import { MAX_OVERLAY_ROWS, OVERLAY_PAD, centerOf, nearestMark, overlayRowHeight, overlayScene, type OverlayMark, type OverlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
 import { useReducedMotion } from "./motion";
@@ -50,6 +50,8 @@ export interface GraphProps {
   loading: boolean;
   /** Pan or zoom: the window is now [a, b], kept near the life (clampWindow). Called when a move settles, not at every step of it. */
   onWindow(a: number, b: number): void;
+  /** A swipe has set off, and will come to rest on [a, b] if it is left alone. */
+  onGlide?(a: number, b: number): void;
   onSelect(id: string): void;
   /** Lanes laid over the graph from elsewhere (ext().overlays): drawn read-only in their own rows under it. */
   overlays?: { lanes: OverlayLane[]; events: OverlayEvent[] };
@@ -59,9 +61,8 @@ type Tipped = Pick<EventSummary, "title" | "summary" | "start" | "start_precisio
 type Tip = { e: Tipped; x: number; y: number; note?: string; mark?: OverlayMark };
 const dates = (e: Tipped) => describeDates(e as EventSummary);
 const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
-const keyOf = (w: Win) => `${w[0]}|${w[1]}`;
 
-export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onSelect, overlays }: GraphProps) {
+export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onGlide, onSelect, overlays }: GraphProps) {
   const t = useTheme();
   const reduce = useReducedMotion();
   const measure = useMeasure();
@@ -78,14 +79,17 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const down = useRef(false);
   const [, lifted] = useState(0);
   const held = useRef({ events: latest, w0, w1 });
-  const events = down.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
-  const mine = useRef(new Set<string>()); // windows asked for from here and not yet drawn; any other new one came from outside
+  // (A glide takes them: it can come to years not loaded when it began.)
+  const glide = useRef<Animated.CompositeAnimation | null>(null);
+  const events = down.current && !glide.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
+  const mine = useRef<Win[]>([]); // windows asked for from here and not yet drawn; any other new one came from outside
+  const isMine = (w: Win) => mine.current.some((m) => sameWin(m, w));
   const drawn = useRef<{ scene: Scene; w0: number; w1: number; W: number; H: number; laneOrder: string[] } | null>(null); // what is on screen
   const scene = useMemo(() => {
     if (!box.W || !H) return null;
     // Moved by hand, or more events came in: the new drawing keeps to the one on screen. Fit and the like start afresh.
-    const was = drawn.current, key = keyOf([w0, w1]);
-    const prev = was && was.W === box.W && was.H === H && was.laneOrder === laneOrder && (mine.current.has(key) || keyOf([was.w0, was.w1]) === key) ? was : undefined;
+    const was = drawn.current;
+    const prev = was && was.W === box.W && was.H === H && was.laneOrder === laneOrder && (isMine([w0, w1]) || sameWin([was.w0, was.w1], [w0, w1])) ? was : undefined;
     return buildScene({ events, birth, w0, w1, W: box.W, H, now, laneOrder, measure, pad, prev });
   },
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
@@ -103,17 +107,18 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   // where that window falls in `slide.base`, and the whole is slid from there to `live`. So a new drawing takes the old one's place in
   // one step, wherever the finger is by then: the slide goes on untouched. Only a move from outside, or a long way, sets a new base.
   const live = useRef<Win>([w0, w1]);
-  const asked = useRef(keyOf([w0, w1]));
+  const asked = useRef<Win>([w0, w1]);
+  const committed = useRef<Win>([w0, w1]); // the window of the drawing on screen
   const lastSlide = useRef<SlideNow | null>(null);
   const slide = useMemo((): SlideNow => {
-    const own = mine.current.has(keyOf([w0, w1])), last = lastSlide.current;
+    const own = isMine([w0, w1]), last = lastSlide.current;
     if (own && last && last.W === box.W && sameBase(slideTo([w0, w1], last.base, box.W), box.W)) return last;
     if (!own) live.current = [w0, w1];
     const base: Win = [w0, w1], s = slideTo(base, live.current, box.W);
     const scale = new Animated.Value(s.scale);
     return { base, W: box.W, shift: new Animated.Value(s.shift), scale, unscale: Animated.divide(1, scale), last: s.scale };
   }, [w0, w1, box.W]);
-  const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow });
+  const shown = useRef({ w0, w1, W: box.W, pad, birth, slide, onWindow, onGlide });
   // On a phone the system moves the views itself from here on, so a drawing being made never holds up the finger. (There is no
   // call that only says so; an animation of no length does.)
   useLayoutEffect(() => {
@@ -122,12 +127,15 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       Animated.timing(v, { toValue: to, duration: 0, useNativeDriver: true }).start();
   }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow };
+    shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow, onGlide };
     lastSlide.current = slide;
     held.current = { events, w0, w1 };
     drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder };
-    const key = keyOf([w0, w1]);
-    if (!mine.current.has(key) || key === asked.current) { mine.current.clear(); asked.current = key; }
+    // Rendered again with the window it had (more events, say) says nothing about the ones asked for and still being drawn.
+    const w: Win = [w0, w1], moved = w0 !== committed.current[0] || w1 !== committed.current[1];
+    committed.current = w;
+    if (sameWin(w, asked.current)) mine.current = [];
+    else if (moved && !isMine(w)) { halt(); mine.current = []; asked.current = w; } // moved from outside (Fit, say)
     follow(); // the finger may have moved on while this was being drawn
   });
   const place = () => {
@@ -137,19 +145,31 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     // words and cards each follow the scale: left alone in a plain drag
     if (v.last !== s.scale) { v.last = s.scale; v.scale.setValue(s.scale); }
   };
-  const settle = () => {
-    const [a, b] = live.current, key = keyOf([a, b]);
-    if (key === asked.current) return;
-    asked.current = key;
-    mine.current.add(key);
-    shown.current.onWindow(a, b);
+  /** The window `px` further along a glide. */
+  const further = (px: number): Win => {
+    const [a, b] = live.current, d = (px / (shown.current.W || 1)) * (b - a);
+    return clampWindow(a - d, b - d, shown.current.birth, Date.now());
   };
+  /** Asks for the drawing of the live window, or of one `ahead` pixels further along a glide. */
+  const settle = (ahead = 0) => {
+    const next = ahead ? further(ahead) : live.current;
+    if (sameWin(next, asked.current)) return;
+    asked.current = next;
+    mine.current.push(next);
+    shown.current.onWindow(next[0], next[1]);
+  };
+  const left = useRef(0); // how much further the glide goes, in pixels
   /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
   function follow() {
     const { w0: a, w1: b, W, pad: room } = shown.current;
     if (!W) return;
     place();
-    if (needsDrawing(slideTo([a, b], live.current, W), W, room) && !mine.current.size) startTransition(settle);
+    if (mine.current.length) return;
+    const s = slideTo([a, b], live.current, W);
+    if (glide.current) {
+      const ahead = glideAhead(s, W, room, left.current);
+      if (ahead) startTransition(() => settle(ahead));
+    } else if (needsDrawing(s, W, room)) startTransition(() => settle());
   }
   const go = (a: number, b: number) => { live.current = clampWindow(a, b, shown.current.birth, Date.now()); };
   const zoomAt = (px: number, factor: number) => {
@@ -166,13 +186,50 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   // (a touch's locationX is relative to the dot or card under it, not the graph).
   const gesture = useRef({ x: 0, pinch: 0, left: 0, top: 0 });
   const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX, pageY) => { if (Number.isFinite(pageX)) Object.assign(gesture.current, { left: pageX, top: pageY }); });
-  const lift = () => { down.current = false; gesture.current.pinch = 0; settle(); lifted((n) => n + 1); };
+  const rest = () => { down.current = false; settle(); lifted((n) => n + 1); };
+  // A swipe carries on after the finger lifts and slows down, with React Native's own decay at the rate its scroll views use.
+  // While it does, the graph counts as held (`down`), so nothing is drawn that a drag would have put off.
+  const stopGlide = () => { const g = glide.current; glide.current = null; g?.stop(); return !!g; };
+  const halt = () => { if (stopGlide()) { down.current = false; lifted((n) => n + 1); } };
+  useEffect(() => () => { stopGlide(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const coast = (velocity: number) => {
+    const x = new Animated.Value(0);
+    const run = Animated.decay(x, { velocity, deceleration: DECELERATION, useNativeDriver: false });
+    const end = velocity / (1 - DECELERATION);
+    let was = 0;
+    x.addListener(({ value }) => {
+      const step = value - was;
+      if (glide.current !== run || !step) return;
+      was = value;
+      left.current = end - value;
+      const [a, b] = live.current;
+      panBy(-step);
+      follow();
+      if (Math.abs(live.current[0] - a) * shown.current.W < Math.abs(step) * (b - a) * 0.01) run.stop(); // as far as it goes
+    });
+    glide.current = run;
+    left.current = end;
+    shown.current.onGlide?.(...further(end));
+    follow();
+    run.start(({ finished }) => {
+      if (glide.current !== run) return;
+      glide.current = null;
+      // It takes two steps to the same place for the end, and after a slow drawing two can fall in one millisecond: then it goes on.
+      if (finished && Math.abs(left.current) > 5) coast(left.current * (1 - DECELERATION));
+      else rest();
+    });
+  };
+  const moves = useRef<Moved[]>([]);
+  const liftedAt = useRef(-Infinity);
+  const lift = (velocity = 0) => { liftedAt.current = Date.now(); gesture.current.pinch = 0; moves.current = []; if (velocity) coast(velocity); else rest(); };
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
+    // A finger put down on a gliding graph stops it, and opens nothing.
+    onStartShouldSetPanResponderCapture: () => stopGlide(),
     // Capture: a drag that starts on a dot or card still pans (a tap still opens it).
     onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) + Math.abs(g.dy) > 4 || g.numberActiveTouches === 2,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { down.current = true; gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); setTip(null); },
+    onPanResponderGrant: () => { stopGlide(); down.current = true; moves.current = []; gesture.current.x = 0; gesture.current.pinch = 0; findLeft(); setTip(null); },
     onPanResponderMove: (e, g) => {
       // Two fingers move the window with the point between them and zoom about it. `x` follows along, so lifting one
       // finger carries on as a drag from where the pinch left off, with no jump.
@@ -185,11 +242,15 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
         const mid = (p.pageX + q.pageX) / 2 - gesture.current.left;
         if (gesture.current.pinch && d > 0) zoomAt(mid, gesture.current.pinch / d);
         gesture.current.pinch = d;
-      } else gesture.current.pinch = 0;
+        moves.current = []; // a pinch does not throw the graph
+      } else {
+        gesture.current.pinch = 0;
+        moves.current = [...moves.current.slice(-19), { t: e.nativeEvent.timestamp, x: g.dx }];
+      }
       follow();
     },
-    onPanResponderRelease: lift,
-    onPanResponderTerminate: lift,
+    onPanResponderRelease: (e) => lift(flingSpeed(moves.current, e.nativeEvent.timestamp, shown.current.W)),
+    onPanResponderTerminate: () => lift(),
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The web's wheel (and trackpad pinch, which arrives as a wheel with ctrl) and keys.
@@ -200,6 +261,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     let still: ReturnType<typeof setTimeout> | undefined;
     const wheel = (ev: WheelEvent) => {
       ev.preventDefault();
+      halt();
       const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1;
       const dx = ev.deltaX * unit, dy = ev.deltaY * unit;
       const px = ev.clientX - el.getBoundingClientRect().left;
@@ -212,6 +274,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     };
     const key = (ev: KeyboardEvent) => {
       const W = el.clientWidth;
+      if (["ArrowLeft", "ArrowRight", "+", "=", "-", "_"].includes(ev.key)) halt();
       if (ev.key === "ArrowLeft") panBy(-W * 0.15);
       else if (ev.key === "ArrowRight") panBy(W * 0.15);
       else if (ev.key === "+" || ev.key === "=") zoomAt(W / 2, 1 / 1.5);
@@ -238,11 +301,15 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     const doc: [string, EventListener][] = [["touchstart", touchStart as EventListener], ["touchmove", touchMove as EventListener],
       ["touchend", touchEnd as EventListener], ["touchcancel", touchEnd as EventListener], ["gesturestart", safariGesture], ["gesturechange", safariGesture]];
     for (const [type, fn] of doc) document.addEventListener(type, fn, { passive: false });
+    // The click a browser sends after a drag, or after a tap that stopped a glide, is not a press on the card under it.
+    // (PanResponder means to stop it with onClickCapture, which react-native-web's View does not pass on.)
+    const click = (ev: MouseEvent) => { if (Date.now() - liftedAt.current < 250) { ev.stopPropagation(); ev.preventDefault(); } };
+    el.addEventListener("click", click, true);
     el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("keydown", key);
     return () => {
       clearTimeout(still);
-      el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key);
+      el.removeEventListener("click", click, true); el.removeEventListener("wheel", wheel); el.removeEventListener("keydown", key);
       for (const [type, fn] of doc) document.removeEventListener(type, fn);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -301,7 +368,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
           {tip.e.summary ? <Text numberOfLines={3} style={{ color: t.ink2, fontSize: 12 }}>{plain(tip.e.summary)}</Text> : null}
         </Pressable>
       ) : null}
-      {scene && !events.length ? (
+      {scene && !events.length && !down.current ? (
         <View role="status" style={styles.empty} pointerEvents="none">
           {loading ? (
             <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>
