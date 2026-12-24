@@ -4,7 +4,7 @@
 //! entitlement to write: a lapsed license answers 403 and everything stays readable.
 
 use crate::api::{ApiErr, entity_detail, event_detail, who};
-use crate::{Shared, State};
+use crate::{Shared, State, journal};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State as St};
@@ -456,8 +456,25 @@ fn event_links(e: &Map<String, Value>) -> (Value, Vec<String>) {
     }
 }
 
+/// A journal entry from the app (`kind: "journal"` and its text) as the event it is stored as, as the assistants' `add` does.
+async fn journal_event(pg: &mut Pg, u: Uuid, ns: Uuid, mut body: Value) -> Result<Value, ApiErr> {
+    object(&body)?;
+    let err = |e| ApiErr::one(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let today = crate::on_this_day::today(pg, u).await.map_err(err)?.0.iso();
+    let shared = journal::is_shared(pg, u, ns).await.map_err(err)?;
+    if !truthy(body.get("source")) {
+        body["source"] = json!("from-web-app");
+    }
+    Ok(journal::as_event(body, &today, shared))
+}
+
 async fn add_event(St(s): St<State>, h: HeaderMap, Json(body): Json<Value>) -> Res {
     let (mut pg, u, ns) = who_w(&s, &h).await?;
+    let body = if body["kind"] == "journal" {
+        journal_event(&mut pg, u, ns, body).await?
+    } else {
+        body
+    };
     let id = write_event(&mut pg, u, ns, None, object(&body)?).await?;
     Ok(Json(json!({"id": id})))
 }

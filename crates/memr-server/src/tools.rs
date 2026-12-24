@@ -697,7 +697,7 @@ pub(crate) fn memory_is_an_event(mut a: Value, year: &str) -> Value {
 /// A journal entry, dated today where the person is unless it brings a date (see [`crate::journal`]).
 async fn add_journal(cx: &mut Ctx<'_>, a: Value) -> R {
     let today = journal::today(cx).await?;
-    let shared = journal::is_shared(cx).await?;
+    let shared = journal::is_shared(cx.pg, cx.user, cx.ns).await?;
     add(cx, &journal::as_event(a, &today, shared)).await
 }
 
@@ -998,7 +998,13 @@ async fn list_range(cx: &mut Ctx<'_>, a: &Value, paging: &Paging) -> R {
         .range(s(a, "from"), s(a, "to"), read_from, s(a, "lane"))
         .await?;
     if min == 0 && !only_journal {
-        return Ok(paging.page(rows));
+        // a day or a week, asked about without a level of detail: what happened then comes before what was going on
+        let day = s(a, "from").filter(|_| !given);
+        let from = day.map(|f| memr_core::date::bounds(f).0);
+        return Ok(paging.page(match from {
+            Some(f) => journal::begun_first(rows, &f),
+            None => rows,
+        }));
     }
     let (events, mut daily) = journal::split(rows);
     if only_journal {

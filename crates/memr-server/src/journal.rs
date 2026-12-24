@@ -5,7 +5,9 @@
 use crate::mcp::Ctx;
 use crate::tools::{SUMMARY_COLS, s, to_summary};
 use memr_core::date::{bounds, parse_date};
+use memr_pg::Pg;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 /// The longest range, in days, that shows journal entries without being asked to.
 const SHOWN_DAYS: i64 = 7;
@@ -19,6 +21,16 @@ pub(crate) fn is_journal(e: &Value) -> bool {
 /// Split events into (ordinary ones, journal entries), each in the order given.
 pub(crate) fn split(events: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
     events.into_iter().partition(|e| !is_journal(e))
+}
+
+/// What began in the range first, then what was already going on (a job, a home), each in the order given: a question about
+/// a day is about what happened on it.
+pub(crate) fn begun_first(events: Vec<Value>, from: &str) -> Vec<Value> {
+    let (mut begun, on): (Vec<_>, Vec<_>) = events
+        .into_iter()
+        .partition(|e| s(e, "start").is_some_and(|x| x >= from));
+    begun.extend(on);
+    begun
 }
 
 /// What an answer says about the journal entries it left out.
@@ -121,14 +133,15 @@ pub(crate) async fn min_importance(cx: &mut Ctx<'_>, a: &Value) -> Result<i64, S
 }
 
 /// Whether the namespace has (or may have) other people in it: a journal entry there is private to its author.
-pub(crate) async fn is_shared(cx: &mut Ctx<'_>) -> Result<bool, String> {
-    let ns = cx.ns;
-    let got = cx
-        .q(
+pub(crate) async fn is_shared(pg: &mut Pg, user: Uuid, ns: Uuid) -> Result<bool, String> {
+    let got = pg
+        .json_rows(
+            user,
             "select to_jsonb(n.kind) from public.namespaces n where n.id = $1",
             &[&ns],
         )
-        .await?;
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(got.first().is_some_and(|k| k != "private"))
 }
 
@@ -182,6 +195,21 @@ mod tests {
             as_event(json!({"kind": "journal"}), "2026-12-24", false)["title"],
             ""
         );
+    }
+
+    #[test]
+    fn what_began_in_the_range_comes_first() {
+        let e = |id: &str, start: &str| json!({"id": id, "start": start});
+        let got = begun_first(
+            vec![
+                e("job", "2020-05-18"),
+                e("year", "2026"),
+                e("pool", "2026-12-24"),
+            ],
+            "2026-12-24",
+        );
+        let ids: Vec<&str> = got.iter().map(|x| x["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["pool", "job", "year"]);
     }
 
     #[test]

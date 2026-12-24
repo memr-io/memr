@@ -1,7 +1,7 @@
 // The timeline as a calendar: one month at a time (?m=YYYY-MM), a day picked (?d=YYYY-MM-DD) and its events listed under the
 // grid. Events known to the day sit on the days they cover; those known only to the month are listed above the grid. On a wide
 // screen each day shows its first titles, on a phone a dot per event in its lane's color. A day that continues an event begun
-// earlier (and today, for any event still going on) draws its lane line dashed. The arrow keys move between days.
+// earlier (and today, for any event still going on) draws its lane line dashed. Journal entries are listed under the picked day only. The arrow keys move between days.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
@@ -9,6 +9,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { continues, monthGrid, parseMonth, placeMonth, shiftMonth, type MonthEvents } from "../../core/calendar";
 import { addDays } from "../../core/feed";
 import { shownEvents } from "../../core/lane-filter";
+import { daySections, isJournal } from "../../core/journal";
 import { laneLook, useLanes } from "../../core/lanes";
 import { errorText } from "../../core/notes";
 import { api, plain, type LaneDef } from "../../core/shared";
@@ -16,6 +17,7 @@ import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
 import { NotLoaded } from "../../ui/NotLoaded";
 import { Chevron } from "../../ui/icons";
+import { JournalBox, JournalRow } from "../../ui/Journal";
 import { MonthSwipe } from "../../ui/MonthSwipe";
 import { touch, usePhone } from "../../ui/phone";
 import { EventRow } from "../../ui/EventRow";
@@ -54,13 +56,13 @@ export default function Calendar() {
   const lanes = useLanes();
   const q = useQuery({
     queryKey: ["calendar", first, last],
-    queryFn: () => api.range({ from: first, to: last, min_importance: 1, lanes: [] }),
+    queryFn: () => api.range({ from: first, to: last, min_importance: 0, lanes: [] }),
     placeholderData: keepPreviousData,
   });
   const off = useLanesOff();
   const placed = placeMonth(shownEvents(q.data ?? [], lanes, off), grid, ym, now);
   // The picked day: the address's, else today in today's month, else the month's first day with something on it.
-  const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].length);
+  const busy = grid.flat().find((d) => d.startsWith(ym) && placed.days[d].some((x) => !isJournal(x.e)));
   const picked = p.d && DAY.test(p.d) && p.d >= first && p.d <= last ? p.d : now.startsWith(ym) ? now : busy ?? `${ym}-01`;
   const go = (m: string, d?: string) => show({ m, d });
   const pick = (d: string) => show({ m: d.startsWith(ym) ? ym : d.slice(0, 7), d });
@@ -69,7 +71,7 @@ export default function Calendar() {
   const wide = width >= WIDE;
   const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
   const sometime = placed.sometime.length ? (
-    <View><Group title={`Sometime in ${monthName(ym)}`} count={placed.sometime.length} />{placed.sometime.map((e) => <EventRow key={e.id} e={e} />)}</View>
+    <View><Group title={`Sometime in ${monthName(ym)}`} count={placed.sometime.length} />{placed.sometime.map((e) => (isJournal(e) ? <JournalRow key={e.id} e={e} /> : <EventRow key={e.id} e={e} />))}</View>
   ) : null;
   // The phone app: the month's name and its arrows over a grid that also turns with a swipe; the picked day's events come right under it.
   if (phone) {
@@ -89,7 +91,7 @@ export default function Calendar() {
             <Month grid={grid} ym={ym} now={now} picked={picked} placed={placed} lanes={lanes} wide={wide} t={t} onPick={pick} loading={q.isPending} bare />
           </View>
         </MonthSwipe>
-        {q.data ? <DayList day={picked} items={placed.days[picked] ?? []} /> : null}
+        {q.data ? <DayList day={picked} now={now} items={placed.days[picked] ?? []} /> : null}
         {sometime}
       </Screen>
     );
@@ -111,7 +113,7 @@ export default function Calendar() {
       <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         <Month grid={grid} ym={ym} now={now} picked={picked} placed={placed} lanes={lanes} wide={wide} t={t} onPick={pick} loading={q.isPending} />
       </View>
-      <DayList day={picked} items={placed.days[picked] ?? []} />
+      <DayList day={picked} now={now} items={placed.days[picked] ?? []} />
     </Screen>
   );
 }
@@ -168,11 +170,14 @@ function Month({ grid, ym, now, picked, placed, lanes, wide, t, onPick, loading,
   );
 }
 
-function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick, bare }: {
+function Day({ d, ym, now, picked, items: all, lanes, wide, t, first, onPick, bare }: {
   d: string; ym: string; now: string; picked: boolean; items: MonthEvents["days"][string]; lanes: LaneDef[]; wide: boolean; t: Theme;
   first: boolean; onPick: (d: string) => void; bare?: boolean;
 }) {
   const inMonth = d.startsWith(ym);
+  // what happened that day first; the journal would fill the grid, so it is only under the picked day
+  const { happened, goingOn } = daySections(all);
+  const items = [...happened, ...goingOn];
   const isToday = d === now;
   const n = items.length;
   const label = `${dayName(d)}${isToday ? ", today" : ""}, ${n ? `${n} ${n === 1 ? "event" : "events"}: ${items.slice(0, MAX_TITLES).map((x) => plain(x.e.title)).join(", ")}${n > MAX_TITLES ? ", and more" : ""}` : "nothing"}`;
@@ -220,11 +225,21 @@ function Day({ d, ym, now, picked, items, lanes, wide, t, first, onPick, bare }:
   );
 }
 
-function DayList({ day, items }: { day: string; items: MonthEvents["days"][string] }) {
+/** The picked day: what happened on it, its journal (with a box to add to it, unless it is still to come), then what was going on. */
+function DayList({ day, now, items }: { day: string; now: string; items: MonthEvents["days"][string] }) {
+  const { happened, journal, goingOn } = daySections(items);
+  const row = ({ e, part }: MonthEvents["days"][string][number]) => <EventRow key={e.id} e={e} continuing={continues(part)} />;
   return (
-    <View role="list" aria-label={`Events on ${dayName(day)}`}>
-      <Group title={dayName(day)} count={items.length} />
-      {items.length ? items.map(({ e, part }) => <EventRow key={e.id} e={e} continuing={continues(part)} />) : <Meta>Nothing on this day.</Meta>}
+    <View>
+      <View role="list" aria-label={`Events on ${dayName(day)}`}>
+        <Group title={dayName(day)} count={happened.length + goingOn.length} />
+        {happened.map(row)}
+        {goingOn.map(row)}
+        {items.length ? null : <Meta>Nothing on this day.</Meta>}
+      </View>
+      {journal.length || day <= now ? <Group title="Journal" count={journal.length || undefined} /> : null}
+      {journal.length ? <View role="list" aria-label={`Journal, ${dayName(day)}`}>{journal.map((e) => <JournalRow key={e.id} e={e} />)}</View> : null}
+      {day <= now ? <JournalBox key={day} day={day} placeholder={day === now ? "What happened today?" : "What happened that day?"} /> : null}
     </View>
   );
 }

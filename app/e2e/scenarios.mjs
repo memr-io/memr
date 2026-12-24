@@ -302,6 +302,28 @@ export const scenarios = [
     },
   },
   {
+    name: "a line added to the journal is listed there, stays out of the timeline's list, and joins it when made important",
+    async run(d, { tag }) {
+      const page = await d.open(DESKTOP, "/timeline/journal");
+      const box = page.getByRole("textbox", { name: "What happened" });
+      await box.waitFor(T);
+      await box.fill(`${tag} Took Daisy to the pool`);
+      await box.press("Enter");
+      const entry = page.getByRole("list", { name: "Journal, Today" }).getByRole("link", { name: `${tag} Took Daisy to the pool` });
+      await entry.waitFor(T);
+      const views = page.getByRole("group", { name: "Timeline view" });
+      await views.getByRole("button", { name: "List" }).click();
+      await page.getByRole("button", { name: "Add event" }).waitFor(T);
+      assert.equal(await page.getByRole("link", { name: `${tag} Took Daisy to the pool` }).count(), 0, "not in the timeline's list");
+      await views.getByRole("button", { name: "Journal" }).click();
+      await page.getByRole("button", { name: `Make ${tag} Took Daisy to the pool important` }).click(T);
+      await entry.waitFor({ state: "detached" });
+      await views.getByRole("button", { name: "List" }).click();
+      await page.getByRole("link", { name: `${tag} Took Daisy to the pool` }).waitFor(T);
+      assert.deepEqual(page.errors, []);
+    },
+  },
+  {
     name: "Recent changes lists an edit, and Undo (where offered) puts it back",
     async run(d, { tag }) {
       const e = await d.api("POST", "events", { title: `${tag} Moved house`, start: "2012", lane: "life", importance: 6, source: "from-test" });
