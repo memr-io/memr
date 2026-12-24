@@ -5,6 +5,7 @@ import type { EntityDetail, EntitySummary, EventDetail, EventInput, FieldSuggest
 export const IMPORTANCE: [number, string][] = [
   [10, "10 · defines a life"], [9, "9 · life chapter"], [8, "8 · major milestone"], [7, "7 · milestone"],
   [6, "6 · notable"], [5, "5 · notable"], [4, "4 · detail"], [3, "3 · detail"], [2, "2 · trivia"], [1, "1 · trivia"],
+  [0, "0 · journal entry"],
 ];
 export const KINDS: [string, string][] = [["place", "Place"], ["person", "Person"], ["org", "Org"]];
 export const CONFIDENCE: [string, string][] = [["confirmed", "Confirmed"], ["inferred", "Inferred"], ["unknown", "Unknown"]];

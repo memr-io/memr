@@ -2,6 +2,7 @@
 //! error words). Like hosted, a tool only validates, reads and shapes: the rules are the hosted SQL functions. Results are
 //! compared against recorded transcripts of the real hosted tools (kept with the hosted service).
 
+use crate::journal;
 use crate::mcp::Ctx;
 use memr_core::date::bounds;
 use memr_core::kinds::PROJECT_ROLES;
@@ -693,10 +694,18 @@ pub(crate) fn memory_is_an_event(mut a: Value, year: &str) -> Value {
     a
 }
 
+/// A journal entry, dated today where the person is unless it brings a date (see [`crate::journal`]).
+async fn add_journal(cx: &mut Ctx<'_>, a: Value) -> R {
+    let today = journal::today(cx).await?;
+    let shared = journal::is_shared(cx).await?;
+    add(cx, &journal::as_event(a, &today, shared)).await
+}
+
 /// The tools that read and write entries.
 async fn call_entry_tool(cx: &mut Ctx<'_>, name: &str, a: &Value) -> R {
     match name {
         "get" => get(cx, a).await,
+        "add" if s(a, "kind") == Some("journal") => add_journal(cx, a.clone()).await,
         "add" => add(cx, a).await,
         "update" => update(cx, a).await,
         "search" => search(cx, a).await,
@@ -743,9 +752,10 @@ async fn get(cx: &mut Ctx<'_>, a: &Value) -> R {
 
 async fn get_note(cx: &mut Ctx<'_>, id: &str, r: &Value) -> R {
     let eff = task_in_event(cx, id, r).await?;
-    let events: Vec<Value> = cx.events_for(id).await?.iter().map(brief).collect();
+    let (events, _) = journal::split(cx.events_for(id).await?);
     let mut out = merge(to_note(r), eff);
-    out["events"] = json!(events);
+    out["events"] = json!(events.iter().map(brief).collect::<Vec<_>>());
+    journal::count_on_page(cx, id, &mut out).await?;
     if r["type"] == "todo" {
         out = merge(out, cx.todo_links(id).await?);
         if truthy(&r["lane"]) {
@@ -930,18 +940,18 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
     let query = s(a, "query");
     let lane = s(a, "lane");
     let timeline = cx.plan_allows("event").await?;
-    let filtered = kind == Some("event")
+    let filtered = matches!(kind, Some("event" | "journal"))
         || b(a, "needs_detail") == Some(true)
         || b(a, "needs_date") == Some(true)
         || truthy(&a["linked_to"])
         || truthy(&a["from"])
         || truthy(&a["to"])
         || truthy(&a["lane"])
-        || truthy(&a["min_importance"]);
+        || a["min_importance"].is_i64();
     if !timeline && filtered {
         return Ok(json!({"events": [], "note": NOT_ON_PLAN}));
     }
-    if let Some(k) = kind.filter(|k| *k != "event") {
+    if let Some(k) = kind.filter(|k| !matches!(*k, "event" | "journal")) {
         if !cx.plan_allows(k).await? {
             return Ok(json!({"notes": [], "note": NOT_ON_PLAN}));
         }
@@ -954,28 +964,72 @@ async fn search(cx: &mut Ctx<'_>, a: &Value) -> R {
         return list_flagged(cx, needs_detail, lane, &paging).await;
     }
     if let Some(l) = s(a, "linked_to") {
-        return Ok(paging.page(cx.events_for(l).await?));
+        return linked_events(cx, a, l, &paging).await;
     }
     if let Some(q) = query {
         return search_text(cx, a, q, paging.limit).await;
     }
-    if truthy(&a["from"]) || truthy(&a["to"]) || truthy(&a["min_importance"]) || truthy(&a["lane"])
+    if truthy(&a["from"])
+        || truthy(&a["to"])
+        || a["min_importance"].is_i64()
+        || truthy(&a["lane"])
+        || kind == Some("journal")
     {
-        // Everything unless min_importance is given: detail-level events are importance 3 or less.
-        let rows = cx
-            .range(
-                s(a, "from"),
-                s(a, "to"),
-                n(a, "min_importance").unwrap_or(1),
-                lane,
-            )
-            .await?;
-        return Ok(paging.page(rows));
+        return list_range(cx, a, &paging).await;
     }
     if !timeline {
         return Ok(json!({"namespace": cx.ns, "note": NOT_ON_PLAN}));
     }
     overview(cx).await
+}
+
+/// Events in a range or lane, oldest first: every importance unless min_importance is given, but for journal entries, which
+/// show for a day or a week, or when asked for, and are only counted otherwise. The whole journal comes newest first.
+async fn list_range(cx: &mut Ctx<'_>, a: &Value, paging: &Paging) -> R {
+    let only_journal = s(a, "kind") == Some("journal");
+    let min = if only_journal {
+        0
+    } else {
+        journal::min_importance(cx, a).await?
+    };
+    let given = n(a, "min_importance").is_some();
+    let read_from = if given { min } else { 0 };
+    let rows = cx
+        .range(s(a, "from"), s(a, "to"), read_from, s(a, "lane"))
+        .await?;
+    if min == 0 && !only_journal {
+        return Ok(paging.page(rows));
+    }
+    let (events, mut daily) = journal::split(rows);
+    if only_journal {
+        if !truthy(&a["from"]) && !truthy(&a["to"]) {
+            daily.reverse();
+        }
+        return Ok(paging.page(daily));
+    }
+    let mut out = paging.page(events);
+    if !daily.is_empty() {
+        let how = "the same search with kind=journal, or a range of a week or less";
+        out["journal"] = journal::left_out(daily.len(), how);
+    }
+    Ok(out)
+}
+
+/// The events linked to a person, place or org; with kind journal, the journal entries about it.
+async fn linked_events(cx: &mut Ctx<'_>, a: &Value, id: &str, paging: &Paging) -> R {
+    let daily = journal::about(cx, id).await?;
+    if s(a, "kind") == Some("journal") {
+        return Ok(paging.page(daily));
+    }
+    let events = cx.events_for(id).await?;
+    if n(a, "min_importance") == Some(0) {
+        return Ok(paging.page(events));
+    }
+    let mut out = paging.page(journal::split(events).0);
+    if !daily.is_empty() {
+        out["journal"] = journal::left_out(daily.len(), "the same search with kind=journal");
+    }
+    Ok(out)
 }
 
 /// One row of a note list as the search tool shows it: claim, blockers and parent only when there are any.
@@ -1121,7 +1175,22 @@ async fn list_flagged(
 async fn search_text(cx: &mut Ctx<'_>, a: &Value, q: &str, limit: i64) -> R {
     // Keyword and meaning together when a model is ready (as hosted); keyword only otherwise.
     let qv = crate::embedding::query_vector_for_call(cx.embedder, q).await;
-    let hits = search_hits(cx, &[cx.ns], a, q, limit, qv).await?;
+    let min = journal::min_importance(cx, a).await?;
+    let asked = merge(a.clone(), json!({"min_importance": min}));
+    let mut hits = search_hits(cx, &[cx.ns], &asked, q, limit, qv).await?;
+    let mut daily = vec![];
+    if n(a, "min_importance").is_none()
+        && min > 0
+        && matches!(s(a, "kind"), None | Some("event"))
+        && cx.plan_allows("event").await?
+    {
+        let journal_only = merge(a.clone(), json!({"kind": "journal"}));
+        daily = search_hits(cx, &[cx.ns], &journal_only, q, limit, None).await?;
+    }
+    let left_out = (!hits.is_empty() && !daily.is_empty()).then_some(daily.len());
+    if hits.is_empty() {
+        hits = daily; // nothing else matches, so the journal is the answer
+    }
     if hits.is_empty() {
         return Ok(match matches_elsewhere(cx, a, q).await {
             Some(found) => found,
@@ -1145,7 +1214,11 @@ async fn search_text(cx: &mut Ctx<'_>, a: &Value, q: &str, limit: i64) -> R {
             o
         })
         .collect();
-    Ok(json!({"results": results}))
+    let mut out = json!({"results": results});
+    if let Some(count) = left_out {
+        out["journal"] = journal::left_out(count, "the same search with kind=journal");
+    }
+    Ok(out)
 }
 
 /// What `search_entries` finds for a query in these namespaces, with the call's filters.
@@ -1201,7 +1274,7 @@ async fn matches_elsewhere(cx: &mut Ctx<'_>, a: &Value, q: &str) -> Option<Value
 
 /// The no-argument search: lanes, the overall span, life chapters and counts.
 async fn overview(cx: &mut Ctx<'_>) -> R {
-    let all = cx.live_events().await?;
+    let (all, daily) = journal::split(cx.live_events().await?);
     let counts = lane_counts(&all);
     let lane_rows = cx.lanes_of().await?;
     let lanes = overview_lanes(&lane_rows, &counts);
@@ -1224,7 +1297,7 @@ async fn overview(cx: &mut Ctx<'_>) -> R {
         ends.last().cloned()
     };
     let chapters = cx.range(None, None, 8, None).await?;
-    Ok(json!({
+    let mut out = json!({
         "namespace": cx.ns, "lanes": lanes, "span": {"from": starts.first(), "to": to},
         "chapters": chapters.iter().map(brief).collect::<Vec<_>>(),
         "counts": {
@@ -1234,7 +1307,11 @@ async fn overview(cx: &mut Ctx<'_>) -> R {
             "undated": all.iter().filter(|r| !truthy(&r["start_date"])).count(),
             "notes": note_counts,
         },
-    }))
+    });
+    if !daily.is_empty() {
+        out["counts"]["journal"] = json!(daily.len());
+    }
+    Ok(out)
 }
 
 /// Events per lane, in the order each lane is first seen.
@@ -1882,6 +1959,8 @@ fn needs_cleanup(expired: &[Value]) -> Value {
 // -- add and update -------------------------------------------------------------------------------------------------------
 
 const FROM_WHO: &str = "from-assistant";
+const JOURNAL_IS_AN_EVENT: &str =
+    "importance 0 is for journal entries, which are events; a note's is 1 to 10";
 
 fn problems_err(p: Vec<String>) -> String {
     format!("Not saved: {}", p.join("; "))
@@ -2282,6 +2361,9 @@ async fn check_new_note(
     blocked_by: Option<&[String]>,
 ) -> Result<(), String> {
     use memr_core::text::common_problems;
+    if n(a, "importance") == Some(0) {
+        return Err(problems_err(vec![JOURNAL_IS_AN_EVENT.into()]));
+    }
     if blocked_by.is_some_and(|v| !v.is_empty()) && kind != "todo" {
         return Err(problems_err(vec![
             "only a to-do can be blocked by other to-dos".into(),
@@ -2358,7 +2440,12 @@ async fn add_event(cx: &mut Ctx<'_>, a: &Value) -> R {
     let (mut row, links) = event_row(a).map_err(problems_err)?;
     let title = txt(&row["title"]).to_string();
     let ns = cx.ns;
-    let similar = cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, 'event', null, null, null, null, null, 3, null) r", &[&ns, &title]).await?;
+    // a journal entry is a line of its day, not a twin of an event with the same words
+    let similar = if journal::is_journal(&row) {
+        vec![]
+    } else {
+        cx.q("select to_jsonb(r) from public.search_entries(array[$1]::uuid[], $2::text, 'event', null, null, null, null, null, 3, null) r", &[&ns, &title]).await?
+    };
     let id = cx
         .free(&format!(
             "ev:{}",
@@ -2779,6 +2866,9 @@ fn check_update_fits(
         c.clone()
     };
     check_fields_fit(&c_fit, is_note)?;
+    if is_note && n(c, "importance") == Some(0) {
+        return Err(problems_err(vec![JOURNAL_IS_AN_EVENT.into()]));
+    }
     if !is_note && !truthy(&a["source"]) {
         return Err(problems_err(vec![
             "source is required to update an event".into(),

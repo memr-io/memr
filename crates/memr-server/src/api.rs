@@ -342,7 +342,7 @@ async fn lanes(St(s): St<State>, h: HeaderMap) -> Res {
 
 async fn manifest(St(s): St<State>, h: HeaderMap) -> Res {
     let (mut pg, u, ns) = who(&s, &h).await?;
-    let all = live_events(&mut pg, u, ns).await?;
+    let (all, daily) = crate::journal::split(live_events(&mut pg, u, ns).await?);
     let ents = rows(&mut pg, u, &format!("select to_jsonb(c) from (select count(*) as n, to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD') as today from public.entry where namespace_id = $1 and kind = 'note' and type in {LINKABLE} and deleted = false) c"), &[&ns]).await?;
     let mut lanes: Vec<(String, i64)> = Vec::new(); // first-seen order, like a JavaScript Map
     for r in &all {
@@ -368,7 +368,7 @@ async fn manifest(St(s): St<State>, h: HeaderMap) -> Res {
             "needs_date": all.iter().filter(|r| r["date_status"] == "needs_date").count(),
             "needs_detail": all.iter().filter(|r| flagged(r, "needs_detail")).count(),
             "undated": all.iter().filter(|r| r["start_date"].as_str().is_none_or(str::is_empty)).count(),
-            "entities": ents[0]["n"],
+            "entities": ents[0]["n"], "journal": daily.len(),
         },
     })))
 }
@@ -386,7 +386,7 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
     let date =
         |v: &str| parse_date(&json!(v)).map_err(|e| ApiErr::one(StatusCode::BAD_REQUEST, e.0));
     let (from, to) = (bounds(&date(&q.from)?).0, bounds(&date(&q.to)?).1);
-    let min = q.min_importance.filter(|m| *m != 0).unwrap_or(1);
+    let min = q.min_importance.unwrap_or(1); // 0 adds the journal entries
     let lanes: Vec<&str> = q
         .lanes
         .as_deref()
@@ -762,7 +762,7 @@ async fn linked_events(pg: &mut Pg, u: Uuid, ns: Uuid, id: &str) -> Result<Vec<V
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    let mut got = rows(pg, u, &format!("select to_jsonb(e) from (select {SUMMARY_COLS} from public.entry where namespace_id = $1 and kind = 'event' and deleted = false and id = any($2)) e"), &[&ns, &ids]).await?;
+    let mut got = rows(pg, u, &format!("select to_jsonb(e) from (select {SUMMARY_COLS} from public.entry where namespace_id = $1 and kind = 'event' and deleted = false and importance > 0 and id = any($2)) e"), &[&ns, &ids]).await?;
     got.sort_by(|a, b| {
         a["sort_start"]
             .as_str()

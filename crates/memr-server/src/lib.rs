@@ -19,6 +19,7 @@ mod diag;
 pub mod embedding;
 pub mod extras;
 pub mod install;
+mod journal;
 pub mod mcp;
 pub mod on_this_day;
 pub mod pictures;

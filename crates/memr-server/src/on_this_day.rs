@@ -110,7 +110,7 @@ pub async fn day_asked(
 async fn events_on(cx: &mut Ctx<'_>, day: &Day) -> Result<Vec<Value>, String> {
     let (ns, ends, year) = (cx.ns, day.month_days(), day.year);
     cx.q(
-        "select to_jsonb(e) from (select id, start_date as date, title, summary, lane, sensitive, private_to is not null as private \
+        "select to_jsonb(e) from (select id, start_date as date, title, summary, lane, importance, sensitive, private_to is not null as private \
          from public.entry where namespace_id = $1 and kind = 'event' and not deleted \
            and start_date ~ '^\\d{4}-\\d{2}-\\d{2}$' and substr(start_date, 6, 5) = any ($2::text[]) \
            and substr(start_date, 1, 4)::int < $3 \
@@ -128,12 +128,13 @@ pub(crate) async fn on_this_day(cx: &mut Ctx<'_>, a: &Value) -> Result<Value, St
     let user = cx.user;
     let (day, zone) = day_asked(cx.pg, user, a["date"].as_str()).await?;
     let limit = a["limit"].as_i64().unwrap_or(DEFAULT_LIMIT).clamp(1, 200) as usize;
-    let all = events_on(cx, &day).await?;
+    let (all, daily) = crate::journal::split(events_on(cx, &day).await?);
     let total = all.len();
     let events: Vec<Value> = all
         .into_iter()
         .take(limit)
         .map(|mut e| {
+            e.as_object_mut().map(|o| o.remove("importance"));
             for k in ["sensitive", "private"] {
                 if e[k] != true {
                     e.as_object_mut().map(|o| o.remove(k));
@@ -143,6 +144,12 @@ pub(crate) async fn on_this_day(cx: &mut Ctx<'_>, a: &Value) -> Result<Value, St
         })
         .collect();
     let mut out = json!({"date": day.iso(), "time_zone": zone, "events": events});
+    if !daily.is_empty() {
+        out["journal"] = crate::journal::left_out(
+            daily.len(),
+            "search with from and to set to that day in the year you want",
+        );
+    }
     if total > limit {
         out["total"] = json!(total);
         out["note"] = json!(format!(
