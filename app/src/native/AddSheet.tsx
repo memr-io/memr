@@ -2,6 +2,7 @@
 // opens; Return or Add saves it. It stays, with what was typed, when saving fails. A note asks for what its type needs, as the
 // browser's form does (core/new-note.ts).
 //   ?kinds= what may be added, the first one picked   ?parent=, ?into= the entry it goes inside, and its name
+//   ?kinds=journal the same form for a journal entry, with ?start= its day and ?text= what was typed in the journal's box
 //   ?event= the event a task belongs to, with ?start= and ?end= when it lasts days and the task needs one of them
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -11,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addDays } from "../core/feed";
 import { entryPath } from "../core/markdown";
 import { dueWords, niceDates } from "../core/nice-dates";
-import { EMPTY_NOTE, insideOptions, newNote, noteForm, type NewNoteFields } from "../core/new-note";
+import { EMPTY_NOTE, insideOptions, newJournal, newNote, noteForm, type NewNoteFields } from "../core/new-note";
 import { errorText, useNotes } from "../core/notes";
 import { PEOPLE_KINDS, canAddKind } from "../core/people";
 import { api, cap } from "../core/shared";
@@ -19,11 +20,12 @@ import { today } from "../core/today";
 import { useAssignees, useSubkinds, useTags } from "../core/used-words";
 import { Btn, Chip } from "../ui/bits";
 import { DayPicker } from "../ui/DayPicker";
-import { Input } from "../ui/form";
+import { DateField, GrowInput, Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
 import { PickOne, SuggestInput } from "../ui/Suggest";
 import { size, useTheme } from "../ui/theme";
+import { journalBox } from "../ui/timeline-view";
 import { Sheet } from "./Sheet";
 
 /** A field's name and its example in one line: the sheet has no room for labels over the fields. */
@@ -31,27 +33,29 @@ const hint = (x: { label: string; placeholder: string }) => `${x.label}: ${x.pla
 const kindName = (k: string) => (k === "todo" ? "To-do" : cap(k));
 
 export default function AddSheet() {
-  const p = useLocalSearchParams<{ kinds?: string; parent?: string; into?: string; event?: string; start?: string; end?: string; first?: string }>();
+  const p = useLocalSearchParams<{ kinds?: string; parent?: string; into?: string; event?: string; start?: string; end?: string; first?: string; text?: string }>();
   const t = useTheme();
   const router = useRouter();
   const say = useSay();
   const qc = useQueryClient();
   const now = today();
   // the kinds asked for; "notes" is every kind of note there is room for, then people, places and orgs
-  const anyNote = p.kinds === "notes";
+  const onlyJournal = p.kinds === "journal";
+  const anyNote = p.kinds === "notes" || onlyJournal;
   const outline = useNotes({ place: "pages", pageId: null, todoView: "open", todoWho: "", treeShowDone: false });
   const limits = useQuery({ queryKey: ["limits"], enabled: anyNote, queryFn: () => api.limits().catch(() => null), staleTime: 60_000 });
-  const kinds = !anyNote ? (p.kinds ?? "todo").split(",") : [...(outline.data?.addKinds ?? []), ...PEOPLE_KINDS.map((x) => x.kind).filter((k) => canAddKind(limits.data, k))];
+  const kinds = !anyNote || onlyJournal ? (p.kinds ?? "todo").split(",") : [...(outline.data?.addKinds ?? []), ...PEOPLE_KINDS.map((x) => x.kind).filter((k) => canAddKind(limits.data, k)), ...(canAddKind(limits.data, "event") ? ["journal"] : [])];
   const [picked, setPicked] = useState(p.first ?? "");
   const kind = kinds.includes(picked) ? picked : kinds[0] ?? "note";
   const todo = kind === "todo";
+  const journal = kind === "journal";
   // who has to-dos already: the likely answers to "who does it"
   const lists = useNotes({ place: "todos", pageId: null, todoView: "open", todoWho: "", treeShowDone: false });
   const whos = lists.data?.whos ?? [];
   const everyone = useAssignees();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(p.text ?? "");
   // what a note's type asks for besides its name; kept while the type changes, so picking the wrong one first loses nothing
-  const [f, setF] = useState<NewNoteFields>(EMPTY_NOTE);
+  const [f, setF] = useState<NewNoteFields>({ ...EMPTY_NOTE, day: (onlyJournal && p.start) || now });
   const set = (k: keyof NewNoteFields) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   const form = noteForm(kind);
   const subkinds = useSubkinds(kind);
@@ -74,6 +78,7 @@ export default function AddSheet() {
   const save = useMutation({
     mutationFn: async () => {
       if (ranged && !due) throw new Error("Pick the day it is due: the event lasts more than one.");
+      if (journal) return (await api.addJournal(...newJournal({ ...f, name }))).id;
       const meta = todo ? { status: "open", ...(due ? { due } : {}), ...(who.trim() ? { assignee: who.trim().toLowerCase() } : {}) } : undefined;
       const made = await api.addEntity(anyNote ? newNote(kind, { ...f, name }) : { kind, name: name.trim(), ...(p.parent ? { parent_id: p.parent } : {}), ...(meta ? { meta } : {}) });
       if (p.event) await api.editEntity(made.id, { project: p.event } as never);
@@ -81,10 +86,11 @@ export default function AddSheet() {
     },
     onSuccess: (id) => {
       haptic.good();
-      say(p.event ? "Task added" : "Added");
+      say(journal ? "Added to your journal" : p.event ? "Task added" : "Added");
       router.back();
       // a new note is opened to write in; a to-do joins the list one was looking at
-      if (anyNote) router.push(entryPath(kind, id) as never);
+      if (onlyJournal) journalBox.saved?.();
+      else if (anyNote) router.push(entryPath(journal ? "event" : kind, id) as never);
     },
     onError: () => haptic.bad(),
     onSettled: () => qc.invalidateQueries(),
@@ -93,8 +99,8 @@ export default function AddSheet() {
   const strip = (children: React.ReactNode) => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ marginHorizontal: -20, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>{children}</ScrollView>
   );
-  const nameField = <Input label="Name" autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : "Name"} style={{ fontSize: 18 }} />;
-  const title = p.event ? "New task" : anyNote ? "New note" : kinds.length > 1 ? "Add inside" : p.parent ? "New step" : "New to-do";
+  const nameField = journal ? <GrowInput label={form.name!.label} autoFocus value={name} onChangeText={setName} onSubmit={submit} placeholder={form.name!.label} style={{ fontSize: 18 }} /> : <Input label="Name" autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : "Name"} style={{ fontSize: 18 }} />;
+  const title = p.event ? "New task" : onlyJournal ? "New journal entry" : anyNote ? "New note" : kinds.length > 1 ? "Add inside" : p.parent ? "New step" : "New to-do";
   return (
     <Sheet title={title}>
       {p.into ? <Text numberOfLines={1} style={{ color: t.muted, fontSize: size.small, marginTop: -10 }}>in {p.into}</Text> : null}
@@ -102,6 +108,7 @@ export default function AddSheet() {
       {anyNote ? (
         <ScrollView ref={fields} style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -20 }} contentContainerStyle={{ gap: 12, paddingHorizontal: 20 }} keyboardShouldPersistTaps="handled">
           {nameField}
+          {form.day ? <DateField label="Day" value={f.day} onChange={set("day")} /> : null}
           {form.subkind ? offering("subkind", <SuggestInput label={form.subkind.label} placeholder={hint(form.subkind)} value={f.subkind} onChange={set("subkind")} words={subkinds} onOpen={toTop("subkind")} onSubmit={submit} returnKeyType="done" />) : null}
           {form.tags ? offering("tags", <SuggestInput label={form.tags.label} many placeholder={hint(form.tags)} value={f.tags} onChange={set("tags")} words={tags.words} onOpen={() => { tags.onOpen(); toTop("tags")(); }} onSubmit={submit} returnKeyType="done" autoCapitalize="none" />) : null}
           {form.inside && pages.length ? offering("inside", <PickOne label="Inside" value={f.inside} none="Nothing (top level)" placeholder="Inside: nothing (top level)" options={pages.map(([id, name]) => ({ id, name }))} onChange={set("inside")} onOpen={toTop("inside")} />) : null}

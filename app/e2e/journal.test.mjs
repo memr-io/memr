@@ -69,3 +69,53 @@ test("Recent changes puts a day's new journal entries in one line that opens", a
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("the journal's form, like a note's: from the box with what was typed, for another day, with details", async () => {
+  const page = await h.open("/timeline/journal", { viewport: PHONE });
+  const box = page.getByRole("textbox", { name: "What happened" });
+  await box.fill("Dinner at the lake", T);
+  await page.getByRole("button", { name: "Add details or pick another day" }).click();
+  const form = page.getByRole("dialog", { name: "New journal entry" });
+  assert.equal(await form.getByRole("textbox", { name: "What happened" }).inputValue(), "Dinner at the lake");
+  const day = form.getByRole("textbox", { name: "Day" });
+  assert.equal(await day.inputValue(), today);
+  const y = new Date(Date.now() - 3 * 864e5), before = `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
+  await day.fill(before);
+  await form.getByRole("textbox", { name: "Details" }).fill("The grill gave out halfway.");
+  await form.getByRole("button", { name: "Create" }).click();
+  await form.waitFor({ state: "detached" });
+  await page.getByText("The grill gave out halfway.").waitFor(T); // the list shows the details too
+  await page.getByRole("link", { name: "Dinner at the lake" }).click();
+  await page.getByRole("heading", { name: "Dinner at the lake", level: 2 }).waitFor(T);
+  await page.getByText("The grill gave out halfway.").filter({ visible: true }).first().waitFor(T);
+  assert.equal(await page.getByText(before).count() > 0, true, "for the day picked");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("New note offers a journal entry, and opens it", async () => {
+  const page = await h.open("/notes");
+  await page.getByRole("button", { name: "New note" }).click(T);
+  const form = page.getByRole("dialog", { name: "New note" });
+  await form.getByRole("combobox", { name: "Type" }).selectOption("journal");
+  await form.getByRole("textbox", { name: "What happened" }).fill("Fixed the gate");
+  assert.equal(await form.getByRole("textbox", { name: "Day" }).inputValue(), today);
+  await form.getByRole("button", { name: "Create" }).click();
+  await page.getByRole("heading", { name: "Fixed the gate", level: 2 }).waitFor(T);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a long entry shows whole in the journal, and the box grows with what is typed", async () => {
+  const long = "Ran errands for the last of the presents, then drove over to pick up the watch, which took far longer than it should have because of the traffic.";
+  const page = await h.open("/timeline/journal", { viewport: PHONE, mock: { events: [{ ...pool, title: "Ran errands for the last of the presents, then drove over to pick up…", detail: long }] } });
+  await page.getByRole("link", { name: long }).waitFor(T);
+  const box = page.getByRole("textbox", { name: "What happened" });
+  const one = (await box.boundingBox()).height;
+  await box.fill(long);
+  await page.waitForFunction((h) => document.querySelector('textarea[aria-label="What happened"]').getBoundingClientRect().height > h * 2, one);
+  await box.press("Enter");
+  await page.waitForFunction((h) => { const b = document.querySelector('textarea[aria-label="What happened"]'); return b.value === "" && b === document.activeElement && b.getBoundingClientRect().height < h + 4; }, one);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

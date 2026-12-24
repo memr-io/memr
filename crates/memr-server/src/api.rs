@@ -448,6 +448,7 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
             }
         })
         .collect();
+    add_journal_text(&mut pg, u, ns, &mut out).await?;
     // to-dos with a lane are on the timeline too (see crate::tickets)
     out.extend(tickets_in(&mut pg, u, ns, min, &lanes, (&from, &to)).await?);
     out.sort_by(|x, y| {
@@ -458,6 +459,32 @@ async fn range(St(s): St<State>, h: HeaderMap, Query(q): Query<RangeQ>) -> Res {
             .then_with(|| by_name(text(&x["title"]), text(&y["title"])))
     });
     Ok(Json(json!(out)))
+}
+
+/// Give journal entries their detail, which other events leave to their own page: a journal is read as a list, and a long
+/// entry's title is only its beginning.
+async fn add_journal_text(
+    pg: &mut Pg,
+    u: Uuid,
+    ns: Uuid,
+    events: &mut [Value],
+) -> Result<(), ApiErr> {
+    let ids: Vec<String> = events
+        .iter()
+        .filter(|e| crate::journal::is_journal(e))
+        .map(|e| text(&e["id"]).to_string())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let got = rows(pg, u, "select jsonb_build_object('id', id, 'body', body) from public.entry where namespace_id = $1 and id = any($2) and body <> ''", &[&ns, &ids]).await?;
+    let body: HashMap<&str, &Value> = got.iter().map(|r| (text(&r["id"]), &r["body"])).collect();
+    for e in events {
+        if let Some(b) = body.get(text(&e["id"])) {
+            e["detail"] = (*b).clone();
+        }
+    }
+    Ok(())
 }
 
 /// The work tickets (to-dos with a lane) of at least importance `min`, in `lanes` (all when empty), that overlap `span`.

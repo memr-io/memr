@@ -129,6 +129,22 @@ export function DateField({ label, value, onChange, disabled }: { label: string;
   );
 }
 
+/** A line or a few, in a box that grows with them. Enter sends it, and the cursor stays for the next; Shift+Enter starts a new line. */
+export function GrowInput({ onSubmit, value, style, ...p }: { label: string; value: string; onChangeText: (v: string) => void; onSubmit: () => void } & Pick<TextInputProps, "placeholder" | "autoFocus" | "style">) {
+  const [tall, setTall] = useState(0);
+  const web = Platform.OS === "web";
+  return (
+    <Input {...p} value={value} multiline rows={web ? 1 : undefined} submitBehavior="submit" returnKeyType="done" onSubmitEditing={web ? undefined : onSubmit}
+      onKeyPress={!web ? undefined : (e) => {
+        const k = e.nativeEvent as unknown as { key: string; shiftKey?: boolean; isComposing?: boolean };
+        if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { e.preventDefault(); onSubmit(); }
+      }}
+      // a phone grows the box itself (rows would hold it at one line there)
+      onContentSizeChange={web ? (e) => setTall(e.nativeEvent.contentSize.height) : undefined}
+      style={[{ textAlignVertical: "top" }, web ? ({ resize: "none", fieldSizing: "content", minHeight: 34, maxHeight: 240, height: value && tall ? tall + 2 : 34 } as object) : { maxHeight: 200 }, style]} />
+  );
+}
+
 /** A name or title: one line in a browser; a phone wraps a long one, so all of it is seen, still without line breaks. */
 export function TitleInput({ onChangeText, ...p }: { label: string; value: string; onChangeText: (v: string) => void }) {
   const phone = usePhone();

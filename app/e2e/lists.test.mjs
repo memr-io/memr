@@ -228,7 +228,7 @@ test("New note asks for what its type needs, and saves only that", async () => {
   const field = (name) => form.getByRole("combobox", { name, exact: true });
   const offers = (name) => form.getByRole("listbox", { name: `Suggestions for ${name}` });
   const type = field("Type");
-  assert.deepEqual(await type.locator("option").allInnerTexts(), ["Project", "Note", "Topic", "Goal", "Person", "Place", "Organization"]);
+  assert.deepEqual(await type.locator("option").allInnerTexts(), ["Project", "Note", "Topic", "Goal", "Person", "Place", "Organization", "Journal entry"]);
   // a project: where it goes (found by part of its name) and what it is for
   await form.getByRole("textbox", { name: "Name" }).fill("Sam Reed");
   await field("Inside").fill("acme");
