@@ -1,6 +1,6 @@
-// The timeline in the phone app: the list, the graph and the calendar under one header, with the views to switch between where a title
+// The timeline in the phone app: the list, the graph, the calendar and the journal under one header, with the views to switch between where a title
 // would be (the tab under it already says Timeline), and search, what is shown, and adding beside it. /timeline/graph and
-// /timeline/calendar open here too (TimelineAt).
+// /timeline/calendar and /timeline/journal open here too (TimelineAt).
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { memo, useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import CalendarView from "../app/timeline/calendar";
 import GraphView from "../app/timeline/graph";
 import ListView from "../app/timeline/index";
+import JournalView from "../app/timeline/journal";
 import { Seg } from "../ui/bits";
 import { KeptViews } from "../ui/KeptViews";
 import { HeaderButton } from "../ui/PhoneScreen.native";
@@ -15,9 +16,9 @@ import { touch } from "../ui/phone";
 import { useTheme } from "../ui/theme";
 import { calendarDay } from "../ui/timeline-view";
 
-type At = "list" | "graph" | "calendar";
-const VIEWS: [At, string][] = [["list", "List"], ["graph", "Graph"], ["calendar", "Calendar"]];
-const BODY = { list: memo(ListView), graph: memo(GraphView), calendar: memo(CalendarView) };
+type At = "list" | "graph" | "calendar" | "journal";
+const VIEWS: [At, string][] = [["list", "List"], ["graph", "Graph"], ["calendar", "Month"], ["journal", "Journal"]]; // "Month": four fit beside the buttons
+const BODY = { list: memo(ListView), graph: memo(GraphView), calendar: memo(CalendarView), journal: memo(JournalView) };
 
 export default function Timeline() {
   const t = useTheme();

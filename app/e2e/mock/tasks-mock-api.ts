@@ -154,7 +154,7 @@ const evSlug = (t: string) => `ev:${t.toLowerCase().replace(/\W+/g, "-")}`;
 const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
     // as memrd answers: every event that overlaps the range (one still going on counts until today and beyond)
-    return [...EV.values()].filter((e) => e.start && e.start <= q.to && (e.ongoing || (e.end ?? e.start) >= q.from) && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
+    return [...EV.values()].filter((e) => e.start && e.start <= q.to && (e.ongoing || (e.end ?? e.start) >= q.from) && e.importance >= (q.min_importance ?? 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
       .sort((a, b) => a.start.localeCompare(b.start)).map(({ detail: _d, source: _s, meta, links: _l, ...row }) => (meta?.picture ? { ...row, picture: meta.picture.path } : row));
   },
   async event(id: string) {
@@ -201,6 +201,7 @@ const mockExtra = {
     EV.set(id, { ...eventRow([id, "life", "", "", 5] as never), start: null, ...e, id, source: e.source ?? "from-you", meta: {}, links: e.links ?? [], detail: e.detail ?? "" });
     return delay({ id });
   },
+  async addJournal(text: string, day: string) { return mockExtra.addEvent({ title: text, start: day, importance: 0, lane: "life" }); },
   async editEvent(id: string, changes: Record<string, any>) {
     const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
     Object.assign(e, changes);
@@ -226,7 +227,7 @@ const mockExtra = {
     if (LANES.find((l) => l.key === key)?.builtin) throw new ApiError(400, ["Built-in lanes can only be hidden"]);
     LANES = LANES.filter((l) => l.key !== key); return delay(undefined);
   },
-  async gaps() { return []; }, async detailGaps() { return []; }, async changes() { return []; },
+  async gaps() { return []; }, async detailGaps() { return []; }, async changes() { return (window as any).__mockInit?.changes ?? []; },
   async entities() { return delay(notes.filter((n) => ["person", "place", "org"].includes(n.kind)).map((n) => ({ id: n.id, kind: n.kind, name: n.name, subkind: n.subkind ?? null }))); },
 };
 const all: Record<string, any> = { ...impl, ...mockExtra };

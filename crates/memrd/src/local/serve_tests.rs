@@ -937,6 +937,29 @@ async fn the_viewer_api_writes_with_hosted_rules() {
         (Some("exact"), Some("day"), Some("confirmed"))
     );
 
+    // a journal entry: its text is enough; it is an event at importance 0, and Recent changes says so
+    let (st, j) = send(
+        &app,
+        "POST",
+        "/api/events",
+        Some(json!({"kind": "journal", "title": format!("Pool {tag}"), "start": "2022-03-05"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{j}");
+    let (_, e) = get(&app, &format!("/api/events/{}", j["id"].as_str().unwrap())).await;
+    assert_eq!(
+        (&e["importance"], &e["lane"], &e["source"], &e["start"]),
+        (
+            &json!(0),
+            &json!("life"),
+            &json!("from-web-app"),
+            &json!("2022-03-05")
+        )
+    );
+    let (_, ch) = get(&app, "/api/changes?limit=2").await;
+    assert_eq!(ch[0]["entries"][0]["journal"], true, "{ch}");
+    assert_eq!(ch[1]["entries"][0].get("journal"), None, "{ch}");
+
     // hosted's words for what is wrong, all at once
     let (st, bad) = send(&app, "POST", "/api/events", Some(json!({"title": "x"}))).await;
     assert_eq!(

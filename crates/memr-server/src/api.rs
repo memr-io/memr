@@ -881,10 +881,31 @@ async fn changes(St(s): St<State>, h: HeaderMap, Query(q): Query<ChangesQ>) -> R
     let got = pg
         .recent_changes(u, ns, q.limit.unwrap_or(40).clamp(1, 200), None, None)
         .await?;
-    Ok(Json(json!(got.as_array().into_iter().flatten().map(|c| json!({
+    let mut all: Vec<Value> = got.as_array().into_iter().flatten().map(|c| json!({
         "change": c["change"], "at": c["at"], "actor": c["actor"], "reason": or(&c["reason"], Value::Null),
         "reverted": c["reverted"].as_bool().unwrap_or(false), "entries": or(&c["entries"], json!([])),
-    })).collect::<Vec<_>>())))
+    })).collect();
+    mark_journal(&mut pg, u, ns, &mut all).await?;
+    Ok(Json(json!(all)))
+}
+
+/// Say which entries of these changes are journal entries now (`journal: true`), so the app can group them.
+async fn mark_journal(pg: &mut Pg, u: Uuid, ns: Uuid, changes: &mut [Value]) -> Result<(), ApiErr> {
+    let entries = |c: &Value| c["entries"].as_array().cloned().unwrap_or_default();
+    let ids: Vec<String> = changes
+        .iter()
+        .flat_map(entries)
+        .map(|e| text(&e["id"]).to_string())
+        .collect();
+    let daily = rows(pg, u, "select to_jsonb(id) from public.entry where namespace_id = $1 and kind = 'event' and importance = 0 and id = any($2)", &[&ns, &ids]).await?;
+    for c in changes {
+        for e in c["entries"].as_array_mut().into_iter().flatten() {
+            if daily.contains(&e["id"]) {
+                e["journal"] = json!(true);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]

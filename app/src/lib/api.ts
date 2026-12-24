@@ -111,7 +111,8 @@ export interface Change {
   actor: string;
   reason: string | null;
   reverted: boolean;
-  entries: { id: string; action: string; title?: string }[];
+  /** `journal`: it is a journal entry (an event at importance 0). */
+  entries: { id: string; action: string; title?: string; journal?: boolean }[];
 }
 
 /** One row of the notes list (to-dos, memories, projects and so on). */
@@ -264,6 +265,8 @@ export interface Api {
   revert(change: number): Promise<{ change: number }>;
   removeEvent(eventId: string): Promise<{ id: string }>;
   addEvent(e: Partial<EventInput>): Promise<{ id: string }>;
+  /** A line for the journal, on `day`: an event at importance 0, private to its author in a shared namespace. */
+  addJournal(text: string, day: string): Promise<{ id: string }>;
   editEvent(eventId: string, changes: Partial<EventInput>): Promise<EventDetail>;
   addEntity(e: { kind: string; name: string; detail?: string; meta?: Record<string, unknown>; subkind?: string; parent_id?: string }): Promise<{ id: string }>;
   removeEntity(entityId: string): Promise<{ id: string }>;
@@ -312,6 +315,7 @@ export function createApi(): Api {
     revert: (change) => post(`changes/${change}/revert`),
     removeEvent: (eventId) => send("DELETE", `events/${id(eventId)}`, {}),
     addEvent: (e) => post("events", e),
+    addJournal: (text, day) => post("events", { kind: "journal", title: text, start: day }),
     editEvent: (eventId, changes) => send("PATCH", `events/${id(eventId)}`, changes),
     addEntity: (e) => post("entities", e),
     removeEntity: (entityId) => send("DELETE", `entities/${id(entityId)}`, {}),

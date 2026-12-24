@@ -10,7 +10,7 @@ import { PhoneScreen } from "./PhoneScreen";
 import { size, useTheme } from "./theme";
 
 /** Where a view starts: these have their tab, so they need no Back. */
-const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/"]);
+const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/timeline/journal", "/"]);
 
 /** The screen's scrolling element on the web (react-native-web's ScrollView node), or null: a diagram measures the room to
  *  its right edge from it, to grow past the text column, and a middle-button drag on a diagram scrolls it. */

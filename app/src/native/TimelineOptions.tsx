@@ -38,7 +38,7 @@ export default function TimelineOptions() {
           <View style={{ flex: 1 }}><Btn text="Fit" label="Fit the whole life" onPress={() => graph.now?.fit()} /></View>
         </View>
       ) : null}
-      {at !== "calendar" ? (
+      {at !== "calendar" && at !== "journal" ? (
         <View style={{ gap: 6 }}>
           {head("Detail")}
           <Seg label="Detail" value={all ? "all" : "main"} options={[["main", at === "graph" ? "By zoom" : "Main events"], ["all", "Everything"]]} onChange={(v) => setTimelineView({ all: v === "all" })} />
