@@ -39,6 +39,12 @@ const ACTIONS: Record<UsageSuggestion["action"], string> = {
   unread: "Clarify or drop",
 };
 
+/** Which app a visit was, from a session id that starts with its name ("claude.1f3c…"); an id alone says nothing to a person. */
+const visitApp = (v: UsageVisit): string => {
+  const name = v.client_session ? v.visit.match(/^([a-z][a-z0-9_-]*)\.[0-9a-f-]{16,}$/i)?.[1] : "";
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : "An assistant";
+};
+
 /** What the tab says, from a report (pure, so it can be tested). */
 export function describeUsage(r: UsageReport) {
   const t = r.totals;
@@ -51,7 +57,7 @@ export function describeUsage(r: UsageReport) {
       : `${t.calls} tool calls in ${t.visits} visit${t.visits === 1 ? "" : "s"} over the last ${r.days} days${t.calls_per_visit != null ? ` (${t.calls_per_visit} per visit)` : ""}, ${fmtBytes(t.bytes)} returned.`,
     searches: t.searches === 0 ? "No searches yet." : `${t.empty_searches} of ${t.searches} searches found nothing (${pct}%).`,
     notes: r.notes.map((n) => ({ id: n.id, name: n.name, size: fmtBytes(n.size), reads: n.reads, served: fmtBytes(n.bytes_served), surfaced: n.surfaced })),
-    suggestions: r.suggestions.map((s) => ({ label: ACTIONS[s.action] ?? s.action, names: s.names.join(" + "), reason: s.reason, words: s.words ?? [] })),
+    suggestions: r.suggestions.map((s) => ({ ids: s.ids, label: ACTIONS[s.action] ?? s.action, names: s.names.join(" + "), reason: s.reason, words: s.words ?? [] })),
     /** What your recent empty searches asked for, newest first, each once. */
     missedWords: [...new Set(r.empty_searches.recent.map((e) => e.words ?? "").filter(Boolean))],
     privacy: r.keeps_words
@@ -59,9 +65,23 @@ export function describeUsage(r: UsageReport) {
       : "The log keeps ids, counts and sizes only, never note text or what was searched for, so a missed search shows up as a count and a time, not as its words.",
     visits: r.visits.map((v) => ({
       who: v.client_session ? v.visit : `${v.visit.replace("visit-", "Visit ")} (no session id)`,
-      calls: v.calls, searches: v.searches, empty: v.empty_searches, notesRead: v.notes_read, bytes: fmtBytes(v.bytes),
+      calls: v.calls, searches: v.searches, empty: v.empty_searches, notesRead: v.notes_read, bytes: fmtBytes(v.bytes), app: visitApp(v), at: v.last_at,
     })),
   };
+}
+
+export interface SuggestionGroup { label: string; advice: string; items: { ids: string[]; names: string; fact: string }[] }
+
+/** The suggestions by what they say to do. A reason is a fact about the notes, then ": " and what follows from it; when that second part is
+ *  the same all through a group it is its `advice`, said once. */
+export function suggestionGroups(list: { ids: string[]; label: string; names: string; reason: string }[]): SuggestionGroup[] {
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  return [...new Set(list.map((s) => s.label))].map((label) => {
+    const group = list.filter((s) => s.label === label);
+    const tail = (s: string) => { const i = s.indexOf(": "); return i < 0 ? "" : s.slice(i + 2); };
+    const advice = tail(group[0].reason), same = !!advice && group.every((s) => tail(s.reason) === advice);
+    return { label, advice: same ? `${cap(advice).replace(/\.$/, "")}.` : "", items: group.map((s) => ({ ids: s.ids, names: s.names, fact: cap(same ? s.reason.slice(0, s.reason.indexOf(": ")) : s.reason) })) };
+  });
 }
 
 /** Whether this deployment has a usage report to show: its capabilities say so and its data client can fetch one. */

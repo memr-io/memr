@@ -3,15 +3,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { ext, type OverlayLane } from "../../core/shared";
+import { ext } from "../../core/shared";
 import { Btn, Tag } from "../bits";
 import { usePhone } from "../phone";
 import { useTheme } from "../theme";
 import { P, Result, msg } from "./bits";
+import { byPosition, overlayName as name } from "./overlay-lanes";
 import { RowMenu } from "./RowMenu";
 import { Swatch } from "./Swatch";
-
-const byPosition = (a: OverlayLane, b: OverlayLane) => (a.position ?? 0) - (b.position ?? 0) || a.label.localeCompare(b.label);
 
 export function OverlayLanes() {
   const t = useTheme();
@@ -38,7 +37,6 @@ export function OverlayLanes() {
     [order[i], order[j]] = [order[j], order[i]];
     void change(async () => { for (const [k, id] of order.entries()) await overlays.set(id, { position: k }); });
   };
-  const name = (l: OverlayLane) => (l.group ? `${l.label} (${l.group})` : l.label);
 
   return (
     <View role="region" aria-label="Overlay lanes" style={{ gap: 8, marginTop: 16 }}>

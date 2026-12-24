@@ -30,10 +30,11 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
     // as wide as its options want (80 each), never wider than the line it is on: a phone fits five (its app fills the line)
     <View role="group" aria-label={label} style={{ width: "100%", maxWidth: phone ? undefined : options.length * 80 }}>
       {/* Off iOS the library slides its thumb over 300 ms and cannot be told not to; with reduced motion a new key per
-          choice draws it afresh, already in place. On iOS it is the system control, which follows the setting itself. */}
+          choice draws it afresh, already in place. On iOS it is the system control, which follows the setting itself, and draws
+          its own rounded track: a background color there fills the square box behind it. */}
       <SegmentedControl key={reduce && Platform.OS !== "ios" ? at : undefined} values={options.map(([, text]) => text)} selectedIndex={at < 0 ? undefined : at}
         onChange={(e) => pick(options[e.nativeEvent.selectedSegmentIndex][0])}
-        backgroundColor={t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
+        backgroundColor={Platform.OS === "ios" ? undefined : t.grid} tintColor={t.surface} fontStyle={{ color: t.ink2, fontSize: size.small }} activeFontStyle={{ color: t.ink, fontSize: size.small, fontWeight: "600" }}
         style={{ width: "100%", height: phone ? 34 : 30 }} />
     </View>
   );

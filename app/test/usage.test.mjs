@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { describeUsage, fmtBytes } = await import("../src/lib/usage.ts");
+const { describeUsage, fmtBytes, suggestionGroups } = await import("../src/lib/usage.ts");
 
 const report = (over = {}) => ({
   days: 30, recording: true,
@@ -35,7 +35,9 @@ test("a visit without a client session says so; suggestions get a label and the 
   const d = describeUsage(report());
   assert.equal(d.visits[0].who, "sess-1");
   assert.equal(d.visits[1].who, "Visit 2 (no session id)");
-  assert.deepEqual(d.suggestions[0], { label: "Merge", names: "A + B", reason: "read together in 3 visits", words: [] });
+  const app = (visit, client_session = true) => describeUsage(report({ visits: [{ ...report().visits[0], visit, client_session }] })).visits[0].app;
+  assert.deepEqual([app("claude.11ed7acf-775b-4130-9421-da276c513d18"), app("sess-1"), app("visit-2", false)], ["Claude", "An assistant", "An assistant"]);
+  assert.deepEqual(d.suggestions[0], { ids: ["note:a", "note:b"], label: "Merge", names: "A + B", reason: "read together in 3 visits", words: [] });
   assert.equal(d.notes[0].name, "<b>Core</b>"); // kept as text; the page sets it with textContent
   assert.equal(d.notes[0].size, "800 B");
 });
@@ -63,4 +65,15 @@ test("missed searches show their words once each, and the new suggestions get la
   assert.deepEqual(d.suggestions[0].words, ["quarterly money"]);
   assert.match(d.privacy, /only you see your own/);
   assert.match(describeUsage(report()).privacy, /never note text or what was searched for/, "an older service keeps no words and says so");
+});
+
+test("suggestions group by what to do, and say shared advice once", () => {
+  const s = (label, names, reason) => ({ ids: [names], label, names, reason });
+  const g = suggestionGroups([s("Clarify or drop", "A", "came up in 9 searches: rename it"), s("Merge", "B + C", "read together"), s("Clarify or drop", "D", "came up in 4 searches: rename it"), s("Split", "E", "long: cut it"), s("Split", "F", "read often: move parts out")]);
+  assert.deepEqual(g.map((x) => [x.label, x.advice, x.items.map((i) => i.fact)]), [
+    ["Clarify or drop", "Rename it.", ["Came up in 9 searches", "Came up in 4 searches"]],
+    ["Merge", "", ["Read together"]],
+    ["Split", "", ["Long: cut it", "Read often: move parts out"]],
+  ]);
+  assert.deepEqual(suggestionGroups([]), []);
 });
