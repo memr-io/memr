@@ -122,3 +122,14 @@ test("a real career: employers keep their lines, chained roles join, the ongoing
     assert.ok(a.span.hi <= b.span.lo || b.span.hi <= a.span.lo, `${a.span.id} and ${b.span.id} overlap on track ${a.track}`);
   }
 });
+
+test("lines past the edges share tracks where they do not meet, and never move those in view", () => {
+  const list = [span("now", "career", "a", 2010, 2014), span("old1", "career", "b", 1990, 1994), span("old2", "career", "c", 1996, 2000), span("old3", "career", "d", 1991, 1999)];
+  const near = (a, b) => b >= Y(2008) && a <= Y(2016);
+  const r = layoutLines(list, opts({ visible: near, beyond: { visible: () => true, most: 2 } }));
+  const at = Object.fromEntries(r.placed.map((p) => [p.span.id, p.track]));
+  assert.deepEqual(at, { now: 0, old1: 0, old2: 0, old3: 1 });
+  const kept = layoutLines(list, opts({ visible: (a) => a < Y(2008), keep: new Map(r.lines.map((l) => [l.key, l.track0])), beyond: { visible: () => true, most: 2 } }));
+  assert.deepEqual(Object.fromEntries(kept.placed.map((p) => [p.span.id, p.track])), at, "come into view, they stay where they were");
+  assert.deepEqual(layoutLines(list, opts({ visible: near, beyond: { visible: () => true, most: 1 } })).placed.map((p) => p.span.id).sort(), ["now", "old1", "old2"], "no room: left out");
+});

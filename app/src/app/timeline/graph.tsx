@@ -2,7 +2,7 @@
 // on screen (plus a window either side, as far as it is drawn) at the detail that zoom calls for, and refits to the whole life on "Fit".
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { startTransition, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { addDays, covers, type Ask } from "../../core/feed";
 import { YEAR, clampWindow, fitWindow, minImportanceForSpan, startOf } from "../../core/graph-scene";
@@ -56,18 +56,19 @@ export default function Graph() {
   const [w0, w1] = win ?? fit();
   const move = (a: number, b: number) => setWin(clampWindow(a, b, birth, Date.now()));
 
-  // What to load: the window and one either side, at the detail for this zoom. Asked a moment after the last move, and not again
+  // What to load: the window and some either side, at the detail for this zoom. Asked a moment after the last move, and not again
   // while what was asked for has it all.
-  const around = (a: number, b: number): Ask => {
-    const span = w1 - w0;
-    return { from: iso(a - span), to: iso(Math.min(b + span, Date.now() + 2 * 365 * 86_400_000)), min: all ? 1 : minImportanceForSpan(span) };
+  const around = (a: number, b: number, windows = 1): Ask => {
+    const span = w1 - w0, room = span * windows;
+    return { from: iso(a - room), to: iso(Math.min(b + room, Date.now() + 2 * 365 * 86_400_000)), min: all ? 1 : minImportanceForSpan(span) };
   };
-  const want = around(w0, w1);
+  const want = around(w0, w1, phone ? 5 : 1); // on a phone, further than a hard swipe goes: events that come in during one hold it up
   const [asked, setAsked] = useState(want);
   const ask = (next: Ask) => setAsked((was) => (covers(was, next) ? was : next));
-  useEffect(() => { const id = setTimeout(() => ask(want), 120); return () => clearTimeout(id); }, [want.from, want.to, want.min]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gliding = useRef(false); // it asks for the rest when it is over
+  useEffect(() => { if (gliding.current) return; const id = setTimeout(() => ask(want), 120); return () => clearTimeout(id); }, [want.from, want.to, want.min]); // eslint-disable-line react-hooks/exhaustive-deps
   // A swipe says where it will end as it sets off: all it passes is loaded at once, so that it is there in time.
-  const glideTo = (a: number, b: number) => startTransition(() => ask(around(Math.min(a, w0), Math.max(b, w1))));
+  const glideTo = (a: number, b: number) => ask(around(Math.min(a, w0), Math.max(b, w1)));
   const q = useQuery({
     queryKey: ["graph", asked],
     enabled: !!life.data,
@@ -106,7 +107,7 @@ export default function Graph() {
 
   const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
   const drawing = (
-    <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b) => setWin([a, b])} onGlide={glideTo} overlays={over}
+    <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b, glides) => { gliding.current = !!glides; setWin([a, b]); }} onGlide={glideTo} overlays={over}
       onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
   );
   // The phone app gives the graph the whole screen under the header; what it shows is chosen in a sheet, and once it has been moved

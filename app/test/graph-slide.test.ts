@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flingSpeed, glideAhead, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { DECELERATION, glideCurve, flingSpeed, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
 import { buildScene, estimate } from "../src/core/graph-scene.ts";
 
 const W = 400;
@@ -61,24 +61,27 @@ test("lines past the edges never crowd those on screen", () => {
   const t = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
   const events = [job(0, "2012-01-01", "2016-01-01"), ...Array.from({ length: 30 }, (_, i) => job(i + 1, "2022-01-01", "2024-01-01"))];
   const o = { events: events as never, birth: t("1987-08-21"), w0: t("2010-01-01"), w1: t("2020-01-01"), W: 800, H: 600, now: t("2026-12-12"), laneOrder: ["career"], measure: estimate };
-  assert.deepEqual(buildScene({ ...o, pad: 400 }).branches, buildScene(o).branches);
+  const wide = buildScene({ ...o, pad: 400 }), plain = buildScene(o);
+  assert.deepEqual(wide.branches.filter((b) => b.e.id === "j0"), plain.branches);
+  assert.equal(wide.trunkY, plain.trunkY);
   const roomy = buildScene({ ...o, events: events.slice(0, 3) as never, pad: 400 });
   assert.equal(roomy.branches.length, 3, "a few of them are drawn, ready to slide in");
-});
-
-test("a glide is drawn ahead of itself, and only as far as it goes", () => {
-  const still = slideTo([0, 100], [0, 100], W);
-  assert.equal(glideAhead(still, W, W, 1000), W * 0.9, "fast: at once");
-  assert.equal(glideAhead(still, W, W, -1000), -W * 0.9);
-  assert.equal(glideAhead(still, W, W, 200), 0, "it ends on the drawing there is");
-  // made that far ahead, there is most of two screens to go before it is needed again
-  const ahead = slideTo([-90, 10], [0, 100], W);
-  assert.equal(glideAhead(ahead, W, W, 700), 0);
-  const near = slideTo([0, 100], [-90, 10], W);
-  assert.equal(glideAhead(near, W, W, 100), 100, "no further than where it stops");
 });
 
 test("windows a hair apart are the same", () => {
   assert.equal(sameWin([1e12, 2e12], [1e12 + 5, 2e12 + 5]), true);
   assert.equal(sameWin([0, 100], [1, 101]), false);
+});
+
+test("a glide follows the curve of a scroll view, and stops at the end of the timeline without a jolt", () => {
+  const g = glideCurve(2.9, 1e6);
+  for (const ms of [16, 100, 500, 1500]) {
+    const scroll = (2.9 / (1 - DECELERATION)) * (1 - Math.exp(-(1 - DECELERATION) * ms));
+    assert.ok(Math.abs(g.distance * g.easing(ms / g.duration) - scroll) < 1, `${ms} ms`);
+  }
+  assert.ok(Math.abs(g.easing(1) - 1) < 1e-9);
+  const short = glideCurve(-2.9, -300);
+  assert.ok(short.distance < -290 && short.distance >= -300, "no further than there is room");
+  assert.ok(Math.abs((short.distance * short.easing(1 / short.duration)) / -2.9 - 1) < 0.02, "but as fast at first");
+  assert.equal(glideCurve(2, 0).duration, 0, "at the end already");
 });

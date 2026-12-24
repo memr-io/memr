@@ -218,20 +218,23 @@ export function buildScene(o: SceneInput): Scene {
   const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
   const rowH = ch + 14;
   let maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
-  const lay = (reach: number, keep?: ReadonlyMap<string, number>) => layoutLines(spans.filter((s) => !childSpans.includes(s)), {
+  const inReach = (reach: number) => (a: number, b: number) => b >= w0 - reach && a <= w1 + reach;
+  const roomFor = Math.floor((H - AXIS_H - 40 - (28 + maxRows * rowH)) / ROOMY_GAP); // tracks
+  const lay = (keep?: ReadonlyMap<string, number>) => layoutLines(spans.filter((s) => !childSpans.includes(s)), {
     x, split: splitLane, laneRank: rank, chainGap: CHAIN_GAP, minPx: Math.max(MIN_BRANCH_PX, W * 0.03),
-    visible: (a, b) => b >= w0 - reach && a <= w1 + reach, keep,
+    visible: inReach(span * 0.05), keep,
+    // Lines that are only past the edges join in where there is room for them, but only on as many tracks as leave those on screen
+    // where they are.
+    beyond: pad ? { visible: inReach((span * pad) / W), most: Math.floor((Math.min(H - (28 + maxRows * rowH), Math.max(H / 2, AXIS_H + 60)) - AXIS_H - 22) / MAX_TRACK_GAP) } : undefined,
   });
-  const linesWithin = (reach: number) => {
-    const kept = lay(reach, prev?.lines);
+  const chooseLines = () => {
+    const kept = lay(prev?.lines);
     if (!prev) return kept;
     // Holes left by lines that went out of view are closed once they waste room.
-    const packed = lay(reach);
-    return kept.tracks > packed.tracks + 3 || (kept.tracks > packed.tracks && kept.tracks * ROOMY_GAP > H - AXIS_H - 40 - (28 + maxRows * rowH)) ? packed : kept;
+    const packed = lay();
+    return kept.tracks > packed.tracks + 3 || (kept.tracks > packed.tracks && kept.tracks > roomFor) ? packed : kept;
   };
-  // Lines that are only past the edges join in while there is room for them; they never crowd those on screen.
-  let layout = linesWithin(span * Math.max(0.05, pad / W));
-  if (pad && layout.tracks * ROOMY_GAP > H - AXIS_H - 40 - (28 + maxRows * rowH)) layout = linesWithin(span * 0.05);
+  const layout = chooseLines();
   // Many lines: the second row of cards makes way for them, or the top ones would run over the years.
   if (maxRows > 1 && layout.tracks * MIN_TRACK_GAP > H - AXIS_H - 22 - (28 + maxRows * rowH)) maxRows = 1;
   const branches: Branch[] = layout.placed.map((p) => ({

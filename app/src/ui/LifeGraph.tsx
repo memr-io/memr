@@ -2,11 +2,12 @@
 // slides that drawing (core/graph-slide.ts); it is drawn again when it comes to rest or the drawing runs out. Drag to pan, and a
 // swipe glides on and slows down like any page; pinch (two fingers) or the mouse wheel to zoom; on the web, arrow keys pan and + and - zoom while it has focus. A dot, branch or card opens its event.
 import { Fragment, createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Animated, PanResponder, PixelRatio, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, G, Line as SvgLine, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { laneLook } from "../core/lanes";
-import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene, type SceneDot } from "../core/graph-scene";
-import { DECELERATION, flingSpeed, glideAhead, nearestDot, needsDrawing, sameWin, slideTo, type Moved, type Win } from "../core/graph-slide";
+import { AXIS_H, VARIANTS, buildScene, clampWindow, estimate, type Measure, type Scene } from "../core/graph-scene";
+import { DECELERATION, flingSpeed, glideCurve, nearestDot, needsDrawing, onGrid, sameWin, slideTo, stepsFrom, type Moved, type Win } from "../core/graph-slide";
+import { graphTiles, type Tile } from "../core/graph-tiles";
 import { MAX_OVERLAY_ROWS, OVERLAY_PAD, centerOf, nearestMark, overlayRowHeight, overlayScene, type OverlayMark, type OverlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
 import { useReducedMotion } from "./motion";
@@ -49,7 +50,7 @@ export interface GraphProps {
   w1: number;
   loading: boolean;
   /** Pan or zoom: the window is now [a, b], kept near the life (clampWindow). Called when a move settles, not at every step of it. */
-  onWindow(a: number, b: number): void;
+  onWindow(a: number, b: number, /** a glide is on its way through it */ glides?: boolean): void;
   /** A swipe has set off, and will come to rest on [a, b] if it is left alone. */
   onGlide?(a: number, b: number): void;
   onSelect(id: string): void;
@@ -74,17 +75,20 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const band = overlayRows ? OVERLAY_PAD + overlayRows * overlayRowHeight(overlayRows) : 0;
   const H = Math.max(0, box.H - band);
   // A whole box on either side: a drag seldom runs out of drawing, and making one holds up the finger for a moment.
-  const pad = box.W;
   // Events that come in under a finger wait for it to lift, for the same reason; a drawing made anyway takes them along.
   const down = useRef(false);
   const [, lifted] = useState(0);
   const held = useRef({ events: latest, w0, w1 });
   // (A glide takes them: it can come to years not loaded when it began.)
-  const glide = useRef<Animated.CompositeAnimation | null>(null);
+  const glide = useRef<{ on: SlideNow; at(shift: number): void } | null>(null);
   const events = down.current && !glide.current && held.current.w0 === w0 && held.current.w1 === w1 ? held.current.events : latest;
-  const mine = useRef<Win[]>([]); // windows asked for from here and not yet drawn; any other new one came from outside
-  const isMine = (w: Win) => mine.current.some((m) => sameWin(m, w));
-  const drawn = useRef<{ scene: Scene; w0: number; w1: number; W: number; H: number; laneOrder: string[] } | null>(null); // what is on screen
+  const mine = useRef<{ w: Win; pad: number }[]>([]); // windows asked for from here and not yet drawn; any other new one came from outside
+  const isMine = (w: Win) => mine.current.some((m) => sameWin(m.w, w));
+  const drawn = useRef<{ scene: Scene; w0: number; w1: number; W: number; H: number; laneOrder: string[]; pad: number } | null>(null); // what is on screen
+  // How far the drawing reaches past the box. A whole box on either side: a drag seldom runs out of drawing, and making one holds up the
+  // finger for a moment. That of a glide has all it passes.
+  const kept = drawn.current;
+  const pad = Math.max(box.W * REACH, mine.current.findLast((m) => sameWin(m.w, [w0, w1]))?.pad ?? (kept && kept.W === box.W && sameWin([kept.w0, kept.w1], [w0, w1]) ? kept.pad : 0));
   const scene = useMemo(() => {
     if (!box.W || !H) return null;
     // Moved by hand, or more events came in: the new drawing keeps to the one on screen. Fit and the like start afresh.
@@ -94,10 +98,10 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   },
     // `now` moves every render; the scene only needs a fresh one when its inputs change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [events, birth, w0, w1, box.W, H, laneOrder, measure]);
+    [events, birth, w0, w1, box.W, H, laneOrder, measure, pad]);
   const over = useMemo(() => (overlays && band && box.W ? overlayScene({ lanes: overlays.lanes, events: overlays.events, w0, w1, W: box.W, top: H, now, measure, pad }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [overlays, band, box.W, H, w0, w1, measure]);
+    [overlays, band, box.W, H, w0, w1, measure, pad]);
 
   const host = useRef<ComponentRef<typeof View>>(null);
   const [tip, setTip] = useState<Tip | null>(null);
@@ -112,7 +116,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const lastSlide = useRef<SlideNow | null>(null);
   const slide = useMemo((): SlideNow => {
     const own = isMine([w0, w1]), last = lastSlide.current;
-    if (own && last && last.W === box.W && sameBase(slideTo([w0, w1], last.base, box.W), box.W)) return last;
+    if (own && last && last.W === box.W && (glide.current || sameBase(slideTo([w0, w1], last.base, box.W), box.W))) return last;
     if (!own) live.current = [w0, w1];
     const base: Win = [w0, w1], s = slideTo(base, live.current, box.W);
     const scale = new Animated.Value(s.scale);
@@ -130,7 +134,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     shown.current = { w0, w1, W: box.W, pad, birth, slide, onWindow, onGlide };
     lastSlide.current = slide;
     held.current = { events, w0, w1 };
-    drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder };
+    drawn.current = scene && { scene, w0, w1, W: box.W, H, laneOrder, pad };
     // Rendered again with the window it had (more events, say) says nothing about the ones asked for and still being drawn.
     const w: Win = [w0, w1], moved = w0 !== committed.current[0] || w1 !== committed.current[1];
     committed.current = w;
@@ -150,26 +154,23 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
     const [a, b] = live.current, d = (px / (shown.current.W || 1)) * (b - a);
     return clampWindow(a - d, b - d, shown.current.birth, Date.now());
   };
-  /** Asks for the drawing of the live window, or of one `ahead` pixels further along a glide. */
-  const settle = (ahead = 0) => {
-    const next = ahead ? further(ahead) : live.current;
+  /** Asks for the drawing of the live window. For a glide with `far` pixels to go: of the window halfway, reaching past both ends. */
+  const settle = (far = 0) => {
+    const { W, slide: on } = shown.current;
+    const to = far ? further(far / 2) : live.current;
+    const next = Platform.OS === "web" || !W ? to : onGrid(to, on.base, W);
     if (sameWin(next, asked.current)) return;
     asked.current = next;
-    mine.current.push(next);
-    shown.current.onWindow(next[0], next[1]);
+    mine.current.push({ w: next, pad: far ? W + Math.abs(far) / 2 : 0 });
+    shown.current.onWindow(next[0], next[1], !!far);
   };
-  const left = useRef(0); // how much further the glide goes, in pixels
   /** Slides the drawing to the live window, and has the next one made (without holding up the finger) when this one runs out. */
   function follow() {
     const { w0: a, w1: b, W, pad: room } = shown.current;
     if (!W) return;
-    place();
+    if (!glide.current) place(); // a glide moves itself
     if (mine.current.length) return;
-    const s = slideTo([a, b], live.current, W);
-    if (glide.current) {
-      const ahead = glideAhead(s, W, room, left.current);
-      if (ahead) startTransition(() => settle(ahead));
-    } else if (needsDrawing(s, W, room)) startTransition(() => settle());
+    if (!glide.current && needsDrawing(slideTo([a, b], live.current, W), W, room)) startTransition(() => settle());
   }
   const go = (a: number, b: number) => { live.current = clampWindow(a, b, shown.current.birth, Date.now()); };
   const zoomAt = (px: number, factor: number) => {
@@ -187,36 +188,49 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   const gesture = useRef({ x: 0, pinch: 0, left: 0, top: 0 });
   const findLeft = () => host.current?.measure((_x, _y, _w, _h, pageX, pageY) => { if (Number.isFinite(pageX)) Object.assign(gesture.current, { left: pageX, top: pageY }); });
   const rest = () => { down.current = false; settle(); lifted((n) => n + 1); };
-  // A swipe carries on after the finger lifts and slows down, with React Native's own decay at the rate its scroll views use.
+  // A swipe carries on after the finger lifts and slows down, at the rate of React Native's scroll views.
   // While it does, the graph counts as held (`down`), so nothing is drawn that a drag would have put off.
-  const stopGlide = () => { const g = glide.current; glide.current = null; g?.stop(); return !!g; };
-  const halt = () => { if (stopGlide()) { down.current = false; lifted((n) => n + 1); } };
-  useEffect(() => () => { stopGlide(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const coast = (velocity: number) => {
-    const x = new Animated.Value(0);
-    const run = Animated.decay(x, { velocity, deceleration: DECELERATION, useNativeDriver: false });
-    const end = velocity / (1 - DECELERATION);
-    let was = 0;
-    x.addListener(({ value }) => {
-      const step = value - was;
-      if (glide.current !== run || !step) return;
-      was = value;
-      left.current = end - value;
-      const [a, b] = live.current;
-      panBy(-step);
-      follow();
-      if (Math.abs(live.current[0] - a) * shown.current.W < Math.abs(step) * (b - a) * 0.01) run.stop(); // as far as it goes
+  const stopGlide = () => {
+    const g = glide.current;
+    if (!g) return false;
+    glide.current = null;
+    // Where it really was is known a moment later on a phone; a finger that has moved on by then keeps what it added.
+    g.on.shift.stopAnimation((shift) => {
+      if (shown.current.slide !== g.on) return; // moved from outside meanwhile
+      g.at(shift);
+      place();
+      if (!down.current) settle();
     });
-    glide.current = run;
-    left.current = end;
-    shown.current.onGlide?.(...further(end));
-    follow();
-    run.start(({ finished }) => {
-      if (glide.current !== run) return;
+    return true;
+  };
+  const halt = () => { if (stopGlide()) { down.current = false; lifted((n) => n + 1); } };
+  useEffect(() => () => { const g = glide.current; glide.current = null; g?.on.shift.stopAnimation(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const coast = (velocity: number) => {
+    const { W, slide: on } = shown.current, from = live.current, span = from[1] - from[0];
+    const to = further(velocity / (1 - DECELERATION));
+    const { distance, duration, easing } = glideCurve(velocity, ((from[0] - to[0]) / span) * W);
+    if (!duration) return rest();
+    const start = slideTo(on.base, from, W).shift;
+    let was = 0;
+    const at = (value: number) => {
+      const step = value - start - was;
+      was += step;
+      if (step) panBy(-step);
+    };
+    const me = { on, at };
+    glide.current = me;
+    shown.current.onGlide?.(...further(distance));
+    // What it passes that is not drawn yet is drawn at once: done piece by piece, each piece would hold it up.
+    const { w0: a, w1: b, pad: room } = shown.current, end = slideTo([a, b], further(distance), W);
+    if (mine.current.length || Math.abs(end.scale - 1) > 1e-3 || Math.abs(end.shift) > room) startTransition(() => settle(distance));
+    // On a phone the system runs it, so that a drawing being made does not hold it up: here it is only followed.
+    const listener = on.shift.addListener(({ value }) => { if (glide.current === me) { at(value); follow(); } });
+    Animated.timing(on.shift, { toValue: start + distance, duration, easing, useNativeDriver: Platform.OS !== "web" }).start(() => {
+      on.shift.removeListener(listener);
+      if (glide.current !== me) return; // stopped
       glide.current = null;
-      // It takes two steps to the same place for the end, and after a slow drawing two can fall in one millisecond: then it goes on.
-      if (finished && Math.abs(left.current) > 5) coast(left.current * (1 - DECELERATION));
-      else rest();
+      at(start + distance);
+      rest();
     });
   };
   const moves = useRef<Moved[]>([]);
@@ -270,7 +284,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       setTip(null);
       follow();
       clearTimeout(still);
-      still = setTimeout(settle, 100); // the wheel has no "lifted": it is over when it has been still a moment
+      still = setTimeout(() => settle(), 100); // the wheel has no "lifted": it is over when it has been still a moment
     };
     const key = (ev: KeyboardEvent) => {
       const W = el.clientWidth;
@@ -350,7 +364,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
       style={[styles.host, { backgroundColor: t.page }]}>
       {over ? <View style={[styles.band, { height: over.height, backgroundColor: t.surface, borderTopColor: t.grid }]} /> : null}
       <OnSlide.Provider value={<>
-        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} unscale={slide.unscale} shift={laid.shift} scale={laid.scale} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
+        {scene ? <Drawing scene={scene} over={over} W={box.W} H={box.H} pad={pad} unscale={slide.unscale} shift={laid.shift} scale={laid.scale} steps={Math.round(stepsFrom(slide.base, [w0, w1], box.W || 1))} lanes={lanes} t={t} place={touched} onOpen={open} onPoint={point} onBare={clear} /> : null}
         {tip?.mark ? <View style={[styles.picked, { left: box.W / 2 + laid.scale * (centerOf(tip.mark) - box.W / 2) + laid.shift - 6, top: tip.mark.y - 6, borderColor: t.page, backgroundColor: t.accent }]} /> : null}
       </>}><Sliding slide={slide} /></OnSlide.Provider>
       {over?.rows.map((r) => (
@@ -381,6 +395,10 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
   );
 }
 
+/** How many boxes a drawing reaches past each side. On a phone, further than the hardest swipe goes with its drag, so that it passes over what is there
+ *  already: it is put up bit by bit while nothing moves (`useUnrolled`). */
+const REACH = Platform.OS === "web" ? 1 : 4.6;
+
 type SlideNow = { base: Win; W: number; shift: Animated.Value; scale: Animated.Value; unscale: Animated.AnimatedInterpolation<number>; last: number };
 /** Whether a drawing can still be laid in this base: not so far off or so much wider that the numbers grow coarse. */
 const sameBase = (s: { shift: number; scale: number }, W: number) => Math.abs(s.shift) < W * 30 && s.scale < 12 && s.scale > 1 / 12;
@@ -404,6 +422,8 @@ interface DrawingProps {
   /** Where the drawing is laid (see `slide`): the lines are moved there as one, and what lies over them is placed there, so that
    *  what was there already need not be made again. */
   shift: number; scale: number;
+  /** The same in whole pixels of the drawing, for the strips a phone's lines are painted in. */
+  steps: number;
   /** Where a touch is in the box. */
   place(ev: GestureResponderEvent): { x: number; y: number };
   onOpen(id: string): void;
@@ -412,37 +432,41 @@ interface DrawingProps {
 }
 
 /** The graph itself, reaching `pad` past the box on both sides. Made again only when what it shows changes, never for a move. */
-const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, scale, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
+const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, scale, steps, lanes, t, place, onOpen, onPoint, onBare }: DrawingProps) {
   const color = (lane: string, v = 0) => variantColor(laneLook(lanes, lane, t).color, v, t);
   const hover = (e: Tipped) => (Platform.OS !== "web" ? {} : { onMouseEnter: (ev: { clientX: number; clientY: number }) => onPoint(e, ev), onMouseLeave: onBare });
   // only a line still going on fades out at today
   const fades = new Map([["trunk", t.trunk], ...scene.branches.filter((b) => b.ongoing).map((b): [string, string] => [`${b.e.lane}-${b.variant}`, color(b.e.lane, b.variant)])]);
   const from = -pad, to = W + pad;
-  // On a phone the small dots of a lane are one path, not hundreds of views each to lay out and touch-test: a tap near one opens
-  // it. The web keeps them apart, as each says what it is under the pointer.
-  const quiet = [...scene.dots.filter(batched).reduce((m, d) => {
-    const key = `${d.e.lane}-${d.fuzzy}`;
-    const q = m.get(key) ?? { d: "", color: color(d.e.lane), fuzzy: d.fuzzy };
-    const r = d.r - 1;
-    q.d += d.fuzzy ? `M${d.cx - r} ${d.y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0` : `M${d.cx} ${d.y}h0.01`;
-    return m.set(key, q);
-  }, new Map<string, { d: string; color: string; fuzzy: boolean }>())];
   const at = (x: number) => W / 2 + scale * (x - W / 2) + shift;
   const dot = (key: string, x: number, y: number, r: number, fill: string, ring = fill, ringW = 0, dashed = false) => <Dot key={key} unscale={unscale} x={at(x)} y={y} r={r} fill={fill} ring={ring} ringW={ringW} dashed={dashed} />;
-  const Ground = Platform.OS === "web" ? View : Pressable;
-  const ground = Platform.OS === "web" ? {} : {
-    accessible: false,
-    onPress: (ev: GestureResponderEvent) => {
-      const { x, y } = place(ev);
-      const hit = nearestDot(scene.dots, x, y);
-      if (hit) onOpen(hit.e.id);
-      else onBare();
-    },
-  };
+  // The same function every time, as a strip that is kept keeps the one it was given.
+  const dots = useRef(scene.dots);
+  useLayoutEffect(() => { dots.current = scene.dots; });
+  const press = useCallback((ev: GestureResponderEvent) => {
+    const { x, y } = place(ev);
+    const hit = nearestDot(dots.current, x, y);
+    if (hit) onOpen(hit.e.id);
+    else onBare();
+  }, [place, onOpen, onBare]);
+  const strip = PixelRatio.roundToNearestPixel(W / 2); // whole pixels of the screen, so that no seam shows
+  const tiles = useMemo(() => (Platform.OS === "web" ? [] : graphTiles({ scene, over, H, shift: steps, from, to, w: strip,
+    look: { trunk: t.trunk, grid: t.grid, axis: t.axis, accent: t.accent, page: t.page, muted: t.muted, lane: (k, v = 0) => variantColor(laneLook(lanes, k, t).color, v, t), minor: (lane) => MINOR.has(lane) } })),
+  [scene, over, H, steps, from, to, strip, t, lanes]);
+  const seen = useUnrolled(from + steps, to + steps, W, steps, scale, unscale);
+  /** Whether what lies at `x` is put up yet. */
+  const up = (x: number) => x + steps >= seen[0] && x + steps <= seen[1];
   return (
     <>
+      {Platform.OS !== "web" ? (
+        // A tap near a dot opens it: hundreds of them would be too many views to lay out and touch-test.
+        <View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: (scale - 1) * (W / 2) }, { scaleX: scale }] }]}>
+          <Pressable accessible={false} onPress={press} style={{ position: "absolute", left: from + steps, top: 0, width: W + 2 * pad, height: H }} />
+          {tiles.filter((s) => s.x < seen[1] && s.x + s.w > seen[0]).map((s) => <Strip key={s.x / s.w} tile={s} H={H} onOpen={onOpen} onPress={press} />)}
+        </View>
+      ) : (
         <View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none", transform: [{ translateX: shift }, { scaleX: scale }] }]}>
-        <Ground {...ground} style={{ position: "absolute", left: from, top: 0, width: W + 2 * pad, height: H }}>
+        <View style={{ position: "absolute", left: from, top: 0, width: W + 2 * pad, height: H }}>
         <Svg width={W + 2 * pad} height={H} viewBox={`${from} 0 ${W + 2 * pad} ${H}`}>
           <Defs>
             {[...fades].map(([id, c]) => (
@@ -481,8 +505,7 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, 
             );
           })}
           {scene.cards.map((k) => <SvgLine key={`l-${k.e.id}`} x1={k.leader.x} x2={k.leader.x} y1={k.leader.y1} y2={k.leader.y2} stroke={t.axis} strokeWidth={1} />)}
-          {quiet.map(([key, q]) => <Path key={key} d={q.d} stroke={q.color} strokeWidth={q.fuzzy ? 2 : 7} strokeLinecap="round" fill={q.fuzzy ? t.page : "none"} opacity={0.55} />)}
-          {scene.dots.filter((d) => !batched(d)).map((d) => {
+          {scene.dots.map((d) => {
             const c = color(d.e.lane);
             return (
               <G key={`d-${d.e.id}`} onPress={() => onOpen(d.e.id)} aria-label={label(d.e)} {...(hover(d.e) as object)}>
@@ -517,20 +540,21 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, 
             </G>
           ) : null}
         </Svg>
-        </Ground>
         </View>
+        </View>
+      )}
       {/* Words, round marks and cards lie over the lines and are not stretched with them: a pinch moves them apart, no more. */}
-      {scene.ticks.map((k) => <Words key={`t-${k.at}`} unscale={unscale} x={at(k.x) + 4} y={AXIS_H - 12} size={11} color={k.major ? t.ink2 : t.muted} weight={k.major ? "600" : "400"} text={k.label} />)}
+      {scene.ticks.filter((k) => up(k.x)).map((k) => <Words key={`t-${k.at}`} unscale={unscale} x={at(k.x) + 4} y={AXIS_H - 12} size={11} color={k.major ? t.ink2 : t.muted} weight={k.major ? "600" : "400"} text={k.label} />)}
       {scene.nowX !== null ? <Words unscale={unscale} x={at(scene.nowX) - 4} y={(over ? over.top : H) - 5} size={11} color={t.accent} end text="today" /> : null}
       {scene.trunk.root < from || scene.trunk.root > to ? null : dot("root", scene.trunk.root, scene.trunkY, 4.5, t.trunk)}
-      {scene.branches.map((b) => (b.joint ? dot(`j-${b.e.id}`, b.joint.x, b.joint.y, 3.75, t.page, color(b.e.lane, b.variant), 1.5) : null))}
-      {scene.dots.filter((d) => d.prominent).map((d) => dot(`p-${d.e.id}`, d.cx, d.y, d.r, d.fuzzy ? t.page : color(d.e.lane), color(d.e.lane), d.fuzzy ? 2 : 0, d.planned))}
-      {scene.branches.map((b) => (b.label ? (
+      {scene.branches.map((b) => (b.joint && up(b.joint.x) ? dot(`j-${b.e.id}`, b.joint.x, b.joint.y, 3.75, t.page, color(b.e.lane, b.variant), 1.5) : null))}
+      {scene.dots.filter((d) => d.prominent && up(d.cx)).map((d) => dot(`p-${d.e.id}`, d.cx, d.y, d.r, d.fuzzy ? t.page : color(d.e.lane), color(d.e.lane), d.fuzzy ? 2 : 0, d.planned))}
+      {scene.branches.map((b) => (b.label && up(b.label.x) ? (
         <Words key={`n-${b.e.id}`} unscale={unscale} x={at(b.label.x)} y={b.label.y} size={b.label.small ? 10 : 12} color={t.ink2} weight={b.label.weight >= 600 ? "600" : "400"} halo={t.page}
           tag={b.label.tag} tagColor={color(b.e.lane, b.variant)} text={b.label.text} e={b.e} onOpen={onOpen} onPoint={onPoint} onBare={onBare} />
       ) : null))}
       {over?.marks.map((m) => {
-        if (!m.name) return null;
+        if (!m.name || !up(centerOf(m))) return null;
         const key = `${m.row}-${m.e.id}`;
         return (
           <Fragment key={key}>
@@ -540,13 +564,68 @@ const Drawing = memo(function Drawing({ scene, over, W, H, pad, unscale, shift, 
         );
       })}
       {/* left to right, so Tab goes through the events in time order (the scene lists them by importance) */}
-      {[...scene.cards].sort((a, b) => a.left - b.left).map((k) => (
+      {scene.cards.filter((k) => up(k.leader.x)).sort((a, b) => a.left - b.left).map((k) => (
         <Card key={`c-${k.e.id}`} unscale={unscale} e={k.e} date={k.date} x={at(k.leader.x) + k.left - k.leader.x} anchor={at(k.leader.x)} y={k.top} w={scene.card.w} h={scene.card.h} color={color(k.e.lane)} t={t}
           focusable={k.leader.x >= 0 && k.leader.x <= W} onOpen={onOpen} />
       ))}
     </>
   );
 });
+
+/** How much of a drawing that reaches from `lo` to `hi` is put up, on a phone: what is in view at once, and the rest half a screen at
+ *  a time, as putting it all up in one go holds up whatever moves. A drawing that goes on from the last one starts with what that had.
+ *  `steps`: where its window lies; `on`: what it lies on. */
+function useUnrolled(lo: number, hi: number, W: number, steps: number, scale: number, on: unknown): [number, number] {
+  const all = Platform.OS === "web";
+  const [, next] = useState(0);
+  const had = useRef<{ on: unknown; scale: number; W: number; seen: [number, number] } | null>(null);
+  const h = had.current;
+  const goesOn = !!h && h.on === on && h.W === W && Math.abs(h.scale / scale - 1) < 1e-6 && h.seen[0] < hi && h.seen[1] > lo;
+  const seen: [number, number] = all ? [lo, hi] : goesOn ? [Math.max(lo, h.seen[0]), Math.min(hi, h.seen[1])] : [Math.max(lo, steps - W / 2), Math.min(hi, steps + W * 1.5)];
+  const before = seen[0] - lo, after = hi - seen[1], nearer = seen[1] - steps - W <= steps - seen[0]; // whether the right side is the shorter
+  useLayoutEffect(() => { had.current = { on, scale, W, seen }; });
+  useEffect(() => {
+    if (before <= 0 && after <= 0) return;
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => {
+        const now = had.current;
+        if (!now) return;
+        now.seen = after > 0 && (nearer || before <= 0) ? [now.seen[0], now.seen[1] + W / 2] : [now.seen[0] - W / 2, now.seen[1]];
+        next((n) => n + 1);
+      });
+    });
+    return () => cancelAnimationFrame(id);
+  });
+  return seen;
+}
+
+/** One strip of a phone's lines (core/graph-tiles.ts). Painted again only when what is on it changes. */
+const Strip = memo(function Strip({ tile, H, onOpen, onPress }: { tile: Tile; H: number; onOpen(id: string): void; onPress(ev: GestureResponderEvent): void }) {
+  const { x, w, strokes, fade } = tile;
+  const faded = fade ? [...new Set(strokes.filter((s) => s.fade).map((s) => s.stroke))] : [];
+  return (
+    <Pressable accessible={false} onPress={onPress} style={{ position: "absolute", left: x, top: 0, width: w, height: H }}>
+      <Svg width={w + 2} height={H} style={{ position: "absolute", left: -1, top: 0 }}>
+        {fade ? (
+          <Defs>
+            {faded.map((c, i) => (
+              <LinearGradient key={c} id={`fade-${i}`} gradientUnits="userSpaceOnUse" x1={fade.x1} y1={0} x2={fade.x2} y2={0}>
+                <Stop offset="0" stopColor={c} stopOpacity={1} />
+                <Stop offset="1" stopColor={c} stopOpacity={0} />
+              </LinearGradient>
+            ))}
+          </Defs>
+        ) : null}
+        <G transform={`translate(${1 - x} 0)`}>
+        {strokes.map((s, i) => (
+          <Path key={i} d={s.d} stroke={s.fade ? `url(#fade-${faded.indexOf(s.stroke)})` : s.stroke} strokeWidth={s.w} opacity={s.op ?? 1} fill={s.fill ?? "none"}
+            strokeDasharray={s.dash} strokeLinecap={s.round ? "round" : "butt"} onPress={s.id ? () => onOpen(s.id!) : undefined} />
+        ))}
+        </G>
+      </Svg>
+    </Pressable>
+  );
+}, (a, b) => a.tile.key === b.tile.key && a.H === b.H && a.onOpen === b.onOpen);
 
 type Unscale = Animated.AnimatedInterpolation<number>;
 /** Placed at `left`, `width` wide, and kept from stretching: only its `anchor` moves with the drawing. */
@@ -601,7 +680,6 @@ const Words = memo(function Words({ unscale, x, y, anchor = x, size: px, color, 
   );
 }, same);
 
-const batched = (d: SceneDot) => Platform.OS !== "web" && !d.prominent && !d.planned;
 const px = (v: number) => Math.round(v * 10) / 10;
 const clampTip = (x: number, max: number) => Math.max(6, Math.min(x, max));
 
