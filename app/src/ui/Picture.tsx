@@ -1,52 +1,66 @@
-// An entry's picture: shown when it has one, with Add, Replace and Remove where the install keeps pictures. On the web a picture
-// is picked with the browser's file chooser and shrunk before it is sent (lib/picture.ts); a phone shows pictures for now.
+// An entry's picture: shown when it has one, with a way to add, replace and remove it where the install keeps pictures. The web picks a
+// file, the phone takes a photo or opens its library (picture-picker); either way it is shrunk before it is sent.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createElement, useRef, useState } from "react";
-import { Image, Platform, View } from "react-native";
+import { useState } from "react";
+import { Image, View } from "react-native";
 import { errorText } from "../core/notes";
-import { PICTURE_MIMES, api, caps, pictureOf, preparePicture } from "../core/shared";
+import { api, caps, pictureOf } from "../core/shared";
 import { Btn } from "./bits";
 import { confirm } from "./confirm";
+import { haptic } from "./haptics";
+import { usePhone } from "./phone";
+import { usePicturePicker } from "./picture-picker";
 import { useSay } from "./status";
 import { radius } from "./theme";
 
-/** The file chooser, hidden; `open()` shows it. Web only. */
-export function useFilePicker(onPick: (file: File) => void) {
-  const input = useRef<HTMLInputElement | null>(null);
-  const element = Platform.OS === "web" ? createElement("input", {
-    ref: input, type: "file", accept: PICTURE_MIMES.join(","), "aria-label": "Picture file", style: { display: "none" },
-    onChange: (e: { target: HTMLInputElement }) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPick(f); },
-  }) : null;
-  return { element, open: () => input.current?.click() };
+function useChange(id: string, has: boolean) {
+  const qc = useQueryClient();
+  const say = useSay();
+  const phone = usePhone();
+  const [busy, setBusy] = useState(false);
+  const word = phone ? "photo" : "picture";
+  const run = async (f: () => Promise<void>, done: string) => {
+    setBusy(true);
+    try { await f(); haptic.good(); say(done); await qc.invalidateQueries(); }
+    catch (e) { haptic.bad(); say(errorText(e), true); }
+    setBusy(false);
+  };
+  const remove = async () => {
+    if (await confirm(`Remove the ${word}?`, "Remove")) void run(() => api.removePicture(id), phone ? "Photo removed" : "Picture removed");
+  };
+  const picker = usePicturePicker((p) => void run(async () => api.setPicture(id, await p.file()), phone ? "Photo saved" : "Picture saved"), has ? () => void remove() : undefined);
+  return { busy, remove, picker };
 }
 
 export function Picture({ id, meta }: { id: string; meta: unknown }) {
-  const qc = useQueryClient();
-  const say = useSay();
   const p = pictureOf(meta);
+  const phone = usePhone();
   const url = useQuery({ queryKey: ["picture", p?.path], enabled: !!p, queryFn: () => api.pictureUrl(p!.path), staleTime: 10 * 60_000 });
-  const [busy, setBusy] = useState(false);
-  const canEdit = caps().pictures === true && Platform.OS === "web";
-  const run = async (f: () => Promise<void>, done: string) => {
-    setBusy(true);
-    try { await f(); say(done); await qc.invalidateQueries(); }
-    catch (e) { say(errorText(e), true); }
-    setBusy(false);
-  };
-  const picker = useFilePicker((file) => void run(async () => api.setPicture(id, await preparePicture(file)), "Picture saved"));
-  if (!p && !canEdit) return null;
+  const { busy, remove, picker } = useChange(id, !!p);
+  // a phone's photo is as tall as it was taken, within reason; the web keeps one shape
+  const [shape, setShape] = useState(4 / 3);
+  const canEdit = caps().pictures === true;
+  // on a phone an entry without one offers it at the end of its page (AddPhoto)
+  if (!p && (!canEdit || phone)) return null;
   return (
     <View style={{ gap: 6 }}>
-      {p && url.data ? <Image source={{ uri: url.data }} accessibilityLabel="Picture" resizeMode="contain" style={{ width: "100%", maxWidth: 480, aspectRatio: 4 / 3, borderRadius: radius }} /> : null}
+      {p && url.data ? <Image source={{ uri: url.data }} accessibilityLabel="Picture" resizeMode="contain" style={{ width: "100%", maxWidth: 480, aspectRatio: shape, borderRadius: radius }}
+        onLoad={phone ? (e) => { const s = e.nativeEvent.source; if (s?.width && s.height) setShape(Math.max(3 / 4, s.width / s.height)); } : undefined} /> : null}
       {canEdit ? (
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <Btn text={p ? "Replace picture" : "Add picture"} onPress={picker.open} disabled={busy} />
-          {p ? <Btn text="Remove picture" onPress={async () => {
-            if (await confirm("Remove the picture?", "Remove")) void run(() => api.removePicture(id), "Picture removed");
-          }} disabled={busy} /> : null}
+          <Btn text={phone ? (busy ? "Saving…" : "Change photo") : p ? "Replace picture" : "Add picture"} onPress={picker.open} disabled={busy} />
+          {p && !phone ? <Btn text="Remove picture" onPress={() => void remove()} disabled={busy} /> : null}
           {picker.element}
         </View>
       ) : null}
     </View>
   );
+}
+
+/** The phone app, at the end of an entry's page: add a photo to one that has none. */
+export function AddPhoto({ id, meta }: { id: string; meta: unknown }) {
+  const phone = usePhone();
+  const { busy, picker } = useChange(id, false);
+  if (!phone || pictureOf(meta) || caps().pictures !== true) return null;
+  return <View style={{ alignSelf: "flex-start", marginTop: 6 }}><Btn text={busy ? "Saving…" : "Add a photo"} onPress={picker.open} disabled={busy} />{picker.element}</View>;
 }
