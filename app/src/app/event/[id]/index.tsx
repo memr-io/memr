@@ -16,7 +16,7 @@ import { Check } from "../../../ui/Check";
 import { EventExtraInfo } from "../../../ui/extra";
 import { Backlinks, EventList, LaneChip, Notice } from "../../../ui/entry-bits";
 import { Markdown } from "../../../ui/Markdown";
-import { Picture } from "../../../ui/Picture";
+import { AddPhoto, Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { radius, size, useTheme } from "../../../ui/theme";
@@ -92,6 +92,7 @@ export default function EventPage() {
       {e.children.length ? <EventList title="Inside this" list="inside" events={e.children} /> : null}
       <Tasks e={e} act={act} />
       <Backlinks items={e.backlinks} />
+      <AddPhoto id={e.id} meta={e.meta} />
       <Meta>Confidence: {e.confidence}{e.source ? ` · Source: ${e.source}` : ""}</Meta>
     </Screen>
   );

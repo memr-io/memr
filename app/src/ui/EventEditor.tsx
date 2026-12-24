@@ -3,12 +3,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
 import { errorText } from "../core/notes";
 import { useFormOpen } from "../core/live";
 import { privateAllowed, useEntities, useLaneChoices } from "../core/editing";
 import {
-  ApiError, CONFIDENCE, caps, preparePicture, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, offerLink, spanRowsOf, suggest,
+  ApiError, CONFIDENCE, caps, IMPORTANCE, KINDS, VISIBILITY, api, eventChanges, eventDraft, eventProblems, hasLink, linkFor, offerLink, spanRowsOf, suggest,
   withOffers, type DraftLink, type EventDetail, type EventInput, type SpanRow, type Suggestion,
 } from "../core/shared";
 import { Btn, Credits, Meta } from "./bits";
@@ -17,7 +17,7 @@ import { EditorChrome } from "./PhoneScreen";
 import { confirm } from "./confirm";
 import { CheckField, Choice, DateField, Field, Input, More, Problems, TitleInput } from "./form";
 import { MdEditor } from "./MdEditor";
-import { useFilePicker } from "./Picture";
+import { usePicturePicker, type Picked } from "./picture-picker";
 import { useSay } from "./status";
 import { useFieldSuggestions } from "./SuggestField";
 import { readerLocale } from "./extra";
@@ -43,14 +43,14 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
   const [more, setMore] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [picked, setPicked] = useState<File | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const phone = usePhone();
-  const now = JSON.stringify([f, spans, ongoing, links]);
+  const now = JSON.stringify([f, spans, ongoing, links, picked?.uri ?? picked?.name]);
   const [first] = useState(now);
   // the phone app: where to go now that it is saved (EditorChrome goes, without asking about unsaved changes)
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const leave = (go: () => void) => setLeaving(() => go);
-  const picker = useFilePicker(setPicked);
+  const picker = usePicturePicker(setPicked);
 
   const setSpan = (i: number, k: keyof SpanRow) => (v: string) => setSpans((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const back = (id: string | null) => {
@@ -66,7 +66,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
     setBusy(true);
     try {
       // A picture chosen for a new event is checked and shrunk first, so a bad file stops the save before anything is added.
-      const picture = !event && picked ? await preparePicture(picked) : null;
+      const picture = !event && picked ? await picked.file() : null;
       // New people, places and orgs first, so the links can point at them. One the deployment offered is filled in by its
       // action right after it is added; if that fails, the entry is still there to fix on its own page.
       const made: DraftLink[] = [];
@@ -149,11 +149,11 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
       </View>
       <Field label="Summary"><Input label="Summary" value={f.summary} onChangeText={set("summary")} multiline style={{ minHeight: 48 }} /></Field>
       <Field label="Detail"><MdEditor label="Detail" value={f.detail} onChange={set("detail")} /></Field>
-      {!event && caps().pictures && picker.element ? (
-        <Field label="Picture" hint="optional; one picture, shrunk if it is big">
+      {!event && caps().pictures ? (
+        <Field label={phone ? "Photo" : "Picture"} hint={phone ? "optional" : "optional; one picture, shrunk if it is big"}>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <Btn text={picked ? "Choose another" : "Choose a picture"} onPress={picker.open} />
-            {picked ? <><Meta>{picked.name}</Meta><Btn text="Clear" onPress={() => setPicked(null)} /></> : null}
+            <Btn text={picked ? "Choose another" : phone ? "Add a photo" : "Choose a picture"} onPress={picker.open} />
+            {picked ? <>{picked.uri ? <Image source={{ uri: picked.uri }} accessibilityLabel="The chosen photo" style={{ width: 56, height: 56, borderRadius: radius }} /> : <Meta>{picked.name}</Meta>}<Btn text="Clear" onPress={() => setPicked(null)} /></> : null}
             {picker.element}
           </View>
         </Field>

@@ -20,4 +20,4 @@ export { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, sav
 export { describeUsage, hasUsageReport, suggestionGroups, type UsageReport } from "../lib/usage.js";
 export { displayName, MAX_NAME, setInstallName } from "../lib/install-name.js";
 export { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../lib/graph-layout.js";
-export { PICTURE_MIMES, pictureOf, preparePicture } from "../lib/picture.js";
+export { PICTURE_MAX_BYTES, PICTURE_MAX_SIDE, PICTURE_MIMES, pictureOf, preparePicture } from "../lib/picture.js";

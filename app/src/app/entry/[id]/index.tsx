@@ -17,7 +17,7 @@ import { confirm } from "../../../ui/confirm";
 import { Backlinks, EventList, Notice, Trail } from "../../../ui/entry-bits";
 import { EntryExtraInfo } from "../../../ui/extra";
 import { Markdown } from "../../../ui/Markdown";
-import { Picture } from "../../../ui/Picture";
+import { AddPhoto, Picture } from "../../../ui/Picture";
 import { Screen } from "../../../ui/Screen";
 import { useSay } from "../../../ui/status";
 import { size, useTheme } from "../../../ui/theme";
@@ -97,6 +97,7 @@ export default function Entry() {
       {add}
       {!isNote ? <EventList title="On the timeline" list="on-timeline" events={en.events} /> : null}
       <Backlinks items={en.backlinks} />
+      <AddPhoto id={en.id} meta={en.meta} />
       <Meta>Confidence: {en.confidence}{en.source ? ` · Source: ${en.source}` : ""}</Meta>
     </>
   );
