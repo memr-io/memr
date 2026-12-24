@@ -232,14 +232,14 @@ function DayList({ day, now, items }: { day: string; now: string; items: MonthEv
   return (
     <View>
       <View role="list" aria-label={`Events on ${dayName(day)}`}>
-        <Group title={dayName(day)} count={happened.length + goingOn.length} />
+        <Group title={dayName(day)} count={happened.length} />
         {happened.map(row)}
-        {goingOn.map(row)}
-        {items.length ? null : <Meta>Nothing on this day.</Meta>}
+        {happened.length || journal.length ? null : <Meta>Nothing on this day.</Meta>}
       </View>
       {journal.length || day <= now ? <Group title="Journal" count={journal.length || undefined} /> : null}
       {journal.length ? <View role="list" aria-label={`Journal, ${dayName(day)}`}>{journal.map((e) => <JournalRow key={e.id} e={e} />)}</View> : null}
       {day <= now ? <JournalBox key={day} day={day} placeholder={day === now ? "What happened today?" : "What happened that day?"} /> : null}
+      {goingOn.length ? <View role="list" aria-label={`Going on, ${dayName(day)}`}><Group title="Going on" count={goingOn.length} />{goingOn.map(row)}</View> : null}
     </View>
   );
 }
