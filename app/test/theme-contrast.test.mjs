@@ -15,6 +15,8 @@ const lum = (h) => {
 };
 const ratio = (a, b) => { const [lo, hi] = [lum(a), lum(b)].sort((x, y) => x - y); return (hi + 0.05) / (lo + 0.05); };
 
+const { LANE_COLORS, laneColorChoices } = await import("../src/ui/lane-colors.ts");
+
 for (const [mode, b] of blocks) {
   const grounds = ["page", "surface", "raised"].map((k) => one(b, k));
   test(`${mode}: who tags are readable text and new-lane colors stand out`, () => {
@@ -24,4 +26,13 @@ for (const [mode, b] of blocks) {
       for (const c of colors) for (const g of grounds) assert.ok(ratio(c, g) >= min, `${mode} ${key} ${c} on ${g}: ${ratio(c, g).toFixed(2)} < ${min}`);
     }
   });
+  test(`${mode}: every color the phone offers for a lane stands out`, () => {
+    for (const [c, name] of LANE_COLORS) for (const g of grounds) assert.ok(ratio(c, g) >= 3, `${mode} ${name} on ${g}: ${ratio(c, g).toFixed(2)} < 3`);
+  });
 }
+
+test("a lane's color that is not on offer is offered first; each color and name is offered once", () => {
+  assert.deepEqual(laneColorChoices([["#EB6834", "Original color"], ["#eb6834", "Its color now"], ["#E34948", "Red already"]]), [["#eb6834", "Original color"], ...LANE_COLORS]);
+  assert.deepEqual(laneColorChoices([]), LANE_COLORS);
+  for (const i of [0, 1]) assert.equal(new Set(LANE_COLORS.map((c) => c[i])).size, LANE_COLORS.length);
+});

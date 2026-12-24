@@ -29,11 +29,12 @@ export function RowGroup({ title, foot, children }: { title?: string; foot?: Rea
 }
 
 /** One row: words, maybe more under them, and at the end a value, a control, or the arrow of what it opens. `act`: a tap does something
- *  rather than opening a page, so its words are in the accent color (or red) and there is no arrow. `menu`: what is around it opens on a tap. */
-export function Row({ text, sub, value, right, onPress, act, danger, out, menu, disabled }: { text: string; sub?: ReactNode; value?: string; right?: ReactNode; onPress?: () => void; act?: boolean; danger?: boolean; out?: boolean; menu?: boolean; disabled?: boolean }) {
+ *  rather than opening a page, so its words are in the accent color (or red) and there is no arrow. `menu`: what is around it opens on a tap. `color`: a dot before the words. */
+export function Row({ text, sub, value, right, onPress, act, danger, out, menu, disabled, color }: { text: string; color?: string; sub?: ReactNode; value?: string; right?: ReactNode; onPress?: () => void; act?: boolean; danger?: boolean; out?: boolean; menu?: boolean; disabled?: boolean }) {
   const t = useTheme();
   const body = (pressed: boolean) => (
     <View style={[styles.row, { backgroundColor: pressed ? t.pageAlt : "transparent", opacity: disabled ? 0.45 : 1 }]}>
+      {color ? <View style={[styles.dot, { backgroundColor: color }]} /> : null}
       <View style={{ flexGrow: 1, flexShrink: 1, gap: 2 }}>
         <Text style={{ color: danger ? t.danger : act ? t.accent : t.ink, fontSize: size.body }}>{text}</Text>
         {typeof sub === "string" ? <Text style={{ color: t.muted, fontSize: size.small, lineHeight: 18 }}>{sub}</Text> : sub}
@@ -108,6 +109,7 @@ export function Failed({ text, onRetry }: { text: string; onRetry: () => void })
 const styles = StyleSheet.create({
   group: { borderRadius: 12, borderCurve: "continuous", overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 50, paddingVertical: 10, paddingLeft: touch.pad, paddingRight: 14 },
+  dot: { width: 14, height: 14, borderRadius: 7 },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   tile: { flexGrow: 1, flexBasis: "40%", borderRadius: 12, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
   item: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },

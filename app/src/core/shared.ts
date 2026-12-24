@@ -17,7 +17,7 @@ export {
 } from "../lib/about.js";
 export { connectionView, describeConnection, disconnect, startConnecting, type ConnectionView } from "../lib/memrio.js";
 export { BUNDLE_URL, describeImport, exportAll, exportFileName, importerFor, saveFile, saveUrl, type ImportReport } from "../lib/export.js";
-export { describeUsage, hasUsageReport, type UsageReport } from "../lib/usage.js";
+export { describeUsage, hasUsageReport, suggestionGroups, type UsageReport } from "../lib/usage.js";
 export { displayName, MAX_NAME, setInstallName } from "../lib/install-name.js";
 export { branchAt, layoutLines, lineKey, type LaneSpan, type Line, type Placed } from "../lib/graph-layout.js";
 export { PICTURE_MIMES, pictureOf, preparePicture } from "../lib/picture.js";
