@@ -119,11 +119,13 @@ impl NewEntry {
     }
 
     pub fn validate(&self) -> Result<Checked, ValidationError> {
+        // 0 is a journal entry: an event kept out of the way until it is asked for or made more important
+        let lowest = i64::from(!self.is_event());
         if let Some(i) = self.importance
-            && !(1..=10).contains(&i)
+            && !(lowest..=10).contains(&i)
         {
             return Err(ValidationError::one(format!(
-                "importance must be 1 to 10, got {i}"
+                "importance must be {lowest} to 10, got {i}"
             )));
         }
         if self.is_event() {

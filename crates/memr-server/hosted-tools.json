@@ -15,7 +15,7 @@
  {
   "name": "search",
   "title": "Search and list",
-  "description": "Find events and notes (people, places, orgs, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With kind todo, or kind note and a type, and no query: those entries, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts).",
+  "description": "Find events and notes (people, places, orgs, projects, to-dos, ...). With a query: keyword search, best match first; filters narrow it. With kind todo, or kind note and a type, and no query: those entries, most recently edited first (open to-dos first, by due date), with status, tag, assignee, ready and blocked filters for to-dos. With filters only: events in a date range (from, to, lane; every importance unless min_importance is set), oldest first, in pages (limit, offset; a cut-short list says so), events needing a better date (needs_date) or more detail (needs_detail, with the question to ask), or events linked to a person, place or org (linked_to). With no arguments: an overview (lanes, date span, life chapters, counts). Journal entries (kind journal, importance 0) are included for a range of a week or less, so ask for the day to learn what the person did on it; otherwise they are left out and counted under journal.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -24,7 +24,7 @@
      "minLength": 2
     },
     "kind": {
-     "description": "Only this kind: todo, event or note (with type; note alone is plain notes). Old names (person, project...) still work; memory means event. With no query, lists those, most recently edited first (open to-dos first, by due date)",
+     "description": "Only this kind: todo, event or note (with type; note alone is plain notes). Old names (person, project...) still work; memory means event. With no query, lists those, most recently edited first (open to-dos first, by due date). journal means only the journal entries (newest first with no dates)",
      "type": "string",
      "enum": [
       "event",
@@ -32,6 +32,7 @@
       "place",
       "org",
       "memory",
+      "journal",
       "project",
       "topic",
       "goal",
@@ -105,7 +106,7 @@
     },
     "min_importance": {
      "type": "integer",
-     "minimum": 1,
+     "minimum": 0,
      "maximum": 10
     },
     "needs_date": {
@@ -182,12 +183,12 @@
  {
   "name": "add",
   "title": "Add an event or note",
-  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): kind todo, or kind note with a type (project, person, place, org, topic, goal, scratch; default a plain note). A memory is an event; a lasting fact or preference is a note with subkind rules. Nesting: a to-do can sit inside anything, a note only inside a note, an event only inside an event. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day).",
+  "description": "Applies at once and returns the change number. Search first and update an existing entry instead of adding a duplicate; `similar` in the result lists near matches in case you didn't. For an event give title, lane (a key from this namespace's lanes; see the lanes tool), confidence and source; link people, places and orgs by id. For anything else give kind and name (source and confidence are optional): kind todo, or kind note with a type (project, person, place, org, topic, goal, scratch; default a plain note). A memory is an event; a lasting fact or preference is a note with subkind rules. Nesting: a to-do can sit inside anything, a note only inside a note, an event only inside an event. Todos take status (default open), due, assignee, blocked_by, project and lane (a lane puts the to-do on the timeline: use one to-do per work ticket, not an event plus a note) (parent_id may be an event: its task; due then defaults to the event's date, and for an event spanning days you must give due, so ask the person which day). For passing daily things the person wants kept (what they did, ate, saw), use kind journal: only the text is needed, in their own words.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "kind": {
-     "description": "todo, event or note (with type). Old names (person, place, project...) are shorthand for a note of that type; memory is an event (lane life unless given; with no date, this year, flagged needs_date). A lasting fact or preference is a note with subkind rules",
+     "description": "todo, event or note (with type). Old names (person, place, project...) are shorthand for a note of that type; memory is an event (lane life unless given; with no date, this year, flagged needs_date). A lasting fact or preference is a note with subkind rules. journal is a small daily thing: an event at importance 0, today unless given a start; just say it in title",
      "type": "string",
      "enum": [
       "event",
@@ -195,6 +196,7 @@
       "place",
       "org",
       "memory",
+      "journal",
       "project",
       "topic",
       "goal",
@@ -273,9 +275,9 @@
      "description": "For an event that happens in pieces (a band that split up and got back together, a job someone left and returned to): every piece as {start, end}, in order. The event's own start and end become the first start and the last end, and the viewer draws the time in between as a dotted line. Only the last piece may leave its end out (still going). Pass it instead of start, end and ongoing."
     },
     "importance": {
-     "description": "1 trivia to 10 defines a life; events default to 5, notes to 6. Also nudges search ranking",
+     "description": "1 trivia to 10 defines a life; events default to 5, notes to 6; 0 is a journal entry (events only). Also nudges search ranking",
      "type": "integer",
-     "minimum": 1,
+     "minimum": 0,
      "maximum": 10
     },
     "summary": {
@@ -481,7 +483,7 @@
        "importance": {
         "description": "1 trivia to 10 defines a life; events default to 5, notes to 6. Also nudges search ranking",
         "type": "integer",
-        "minimum": 1,
+        "minimum": 0,
         "maximum": 10
        },
        "confidence": {
@@ -662,8 +664,9 @@
       },
       "importance": {
        "type": "integer",
-       "minimum": 1,
-       "maximum": 10
+       "minimum": 0,
+       "maximum": 10,
+       "description": "0 is a journal entry (events only): raise it to make it an ordinary event"
       },
       "confidence": {
        "type": "string",

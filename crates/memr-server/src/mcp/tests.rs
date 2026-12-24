@@ -66,6 +66,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
         "use delete",
         "namespace",
         "Work tickets",
+        "kind journal",
     ] {
         assert!(
             seen.contains(word),
@@ -2878,4 +2879,154 @@ async fn add_events_saves_a_list_once_and_all_or_nothing() {
     assert_eq!(out["updated"], 1, "{out}");
     let (err, got) = call_tool(&mut cx, "get", json!({"id": b})).await;
     assert!(!err && got["title"] == "Beta landing", "{got}");
+}
+
+/// A journal entry is an event at importance 0: hidden from word searches and long ranges (which say how many there are),
+/// shown for its day or week, and an ordinary event once its importance is raised.
+#[tokio::test]
+async fn journal_entries_are_hidden_by_default_and_shown_for_their_day() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let tag = &Uuid::new_v4().simple().to_string()[..8];
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: None,
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let titles = |v: &Value, list: &str| -> Vec<String> {
+        v[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["title"].as_str())
+            .filter(|t| t.contains(tag))
+            .map(|t| t.replace(tag, "").trim().to_string())
+            .collect()
+    };
+    let (_, daisy) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "person", "name": format!("Daisy {tag}")}),
+    )
+    .await;
+    let (err, tacos) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "journal", "title": format!("Tacos {tag}"), "start": "1951-03-03", "person_ids": [daisy["id"]]}),
+    )
+    .await;
+    assert!(!err, "{tacos}");
+    let day = json!({"from": "1951-03-03", "to": "1951-03-03"});
+    // its day and its week show it, a year only counts it
+    let (_, d) = call_tool(&mut cx, "search", day.clone()).await;
+    assert_eq!(titles(&d, "events"), ["Tacos"], "{d}");
+    let year = json!({"from": "1951", "to": "1951"});
+    let (_, y) = call_tool(&mut cx, "search", year.clone()).await;
+    assert!(titles(&y, "events").is_empty(), "{y}");
+    assert!(y["journal"]["count"].as_i64().unwrap() >= 1, "{y}");
+    let (_, all) = call_tool(
+        &mut cx,
+        "search",
+        json!({"from": "1951", "to": "1951", "min_importance": 0}),
+    )
+    .await;
+    assert_eq!(titles(&all, "events"), ["Tacos"], "{all}");
+    // words: the journal is the answer only when nothing else is
+    let words = json!({"query": format!("tacos {tag}")});
+    let (_, w) = call_tool(&mut cx, "search", words.clone()).await;
+    assert_eq!(titles(&w, "results"), ["Tacos"], "{w}");
+    let (_, party) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "event", "title": format!("Tacos party {tag}"), "start": "1951-07", "lane": "life", "confidence": "confirmed", "source": "from-test"}),
+    )
+    .await;
+    assert!(party["id"].is_string(), "{party}");
+    let (_, w) = call_tool(&mut cx, "search", words.clone()).await;
+    assert_eq!(titles(&w, "results"), ["Tacos party"], "{w}");
+    assert_eq!(w["journal"]["count"], 1, "{w}");
+    let (_, j) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "journal", "query": format!("tacos {tag}")}),
+    )
+    .await;
+    assert_eq!(titles(&j, "results"), ["Tacos"], "{j}");
+    let (_, j) = call_tool(&mut cx, "search", json!({"kind": "journal", "limit": 100})).await;
+    assert_eq!(titles(&j, "events"), ["Tacos"], "{j}");
+    // a person's page counts it; asking for the journal about them lists it
+    let (_, p) = call_tool(&mut cx, "get", json!({"id": daisy["id"]})).await;
+    assert!(titles(&p, "events").is_empty(), "{p}");
+    assert_eq!(p["journal"]["count"], 1, "{p}");
+    let (_, l) = call_tool(
+        &mut cx,
+        "search",
+        json!({"kind": "journal", "linked_to": daisy["id"]}),
+    )
+    .await;
+    assert_eq!(titles(&l, "events"), ["Tacos"], "{l}");
+    let (_, back) = call_tool(&mut cx, "on_this_day", json!({"date": "1960-03-03"})).await;
+    assert!(titles(&back, "events").is_empty(), "{back}");
+    // a mention in a [[link]] stays out of the backlinks but is counted
+    let (_, m) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "journal", "title": format!("Pool {tag}"), "detail": format!("With [[Daisy {tag}]]")}),
+    )
+    .await;
+    let (_, p) = call_tool(&mut cx, "get", json!({"id": daisy["id"]})).await;
+    assert!(p.get("backlinks").is_none_or(|b| b == &json!([])), "{p}");
+    assert_eq!(p["journal"]["count"], 2, "{p}");
+    let (_, g) = call_tool(&mut cx, "get", json!({"id": m["id"]})).await;
+    assert_eq!(
+        (
+            g["importance"].as_i64(),
+            g["lane"].as_str(),
+            g["date_status"].as_str()
+        ),
+        (Some(0), Some("life"), Some("exact")),
+        "{g}"
+    );
+    // meaning search: no vector is due while it is journal, one is once it is made important
+    let embeddable = "select to_jsonb(private.embeddable(e)) from public.entry e where namespace_id = $1 and id = $2";
+    let id = tacos["id"].as_str().unwrap().to_string();
+    let before = cx
+        .pg
+        .json_rows_service(embeddable, &[&ns, &id])
+        .await
+        .unwrap();
+    assert_eq!(before, [json!(false)]);
+    let (err, up) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": id, "changes": {"importance": 4}, "source": "from-test"}),
+    )
+    .await;
+    assert!(!err, "{up}");
+    let after = cx
+        .pg
+        .json_rows_service(embeddable, &[&ns, &id])
+        .await
+        .unwrap();
+    assert_eq!(after, [json!(true)]);
+    let (_, y) = call_tool(&mut cx, "search", year).await;
+    assert_eq!(titles(&y, "events"), ["Tacos", "Tacos party"], "{y}");
+    // only events can be journal entries
+    let (err, no) = call_tool(
+        &mut cx,
+        "update",
+        json!({"id": daisy["id"], "changes": {"importance": 0}}),
+    )
+    .await;
+    assert!(
+        err && no.as_str().unwrap().contains("which are events"),
+        "{no}"
+    );
 }
