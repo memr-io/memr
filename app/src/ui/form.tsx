@@ -134,12 +134,12 @@ export function GrowInput({ onSubmit, value, style, ...p }: { label: string; val
   const [tall, setTall] = useState(0);
   const web = Platform.OS === "web";
   return (
-    <Input {...p} value={value} multiline rows={1} submitBehavior="submit" returnKeyType="done" onSubmitEditing={web ? undefined : onSubmit}
+    <Input {...p} value={value} multiline rows={web ? 1 : undefined} submitBehavior="submit" returnKeyType="done" onSubmitEditing={web ? undefined : onSubmit}
       onKeyPress={!web ? undefined : (e) => {
         const k = e.nativeEvent as unknown as { key: string; shiftKey?: boolean; isComposing?: boolean };
         if (k.key === "Enter" && !k.shiftKey && !k.isComposing) { e.preventDefault(); onSubmit(); }
       }}
-      // a phone grows the box itself
+      // a phone grows the box itself (rows would hold it at one line there)
       onContentSizeChange={web ? (e) => setTall(e.nativeEvent.contentSize.height) : undefined}
       style={[{ textAlignVertical: "top" }, web ? ({ resize: "none", fieldSizing: "content", minHeight: 34, maxHeight: 240, height: value && tall ? tall + 2 : 34 } as object) : { maxHeight: 200 }, style]} />
   );
