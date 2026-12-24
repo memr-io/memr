@@ -21,6 +21,7 @@ test("fitWithin scales the long side down and never up", () => {
 test("only big or large-dimension pictures are shrunk, and never a GIF", () => {
   assert.equal(m.needsShrink("image/jpeg", 100_000, 800, 600), false);
   assert.equal(m.needsShrink("image/jpeg", 100_000, 3000, 2000), true);
+  assert.equal(m.needsShrink("image/jpeg", 700_000, 1600, 1200), true, "a heavy one of the right size");
   assert.equal(m.needsShrink("image/png", 4 * 1024 * 1024, 800, 600), true);
   assert.equal(m.needsShrink("image/gif", 4 * 1024 * 1024, 5000, 5000), false);
 });

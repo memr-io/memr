@@ -2124,7 +2124,7 @@ pub(crate) async fn add(cx: &mut Ctx<'_>, a: &Value) -> R {
     let mut result = add_entry(cx, a).await?;
     if let Some(img) = img {
         let id = txt(&result["id"]).to_string();
-        match store_picture(cx, &id, &img, s(a, "reason")).await {
+        match store_picture(cx, &id, img, s(a, "reason")).await {
             Ok((_, picture)) => result["picture"] = picture,
             Err(why) => {
                 result["picture_error"] = json!(format!(
@@ -2136,11 +2136,11 @@ pub(crate) async fn add(cx: &mut Ctx<'_>, a: &Value) -> R {
     Ok(result)
 }
 
-/// Store the file and point the entry at it (one change). The entry must exist.
+/// Store the file, shrunk when it is big, and point the entry at it (one change). The entry must exist.
 async fn store_picture(
     cx: &mut Ctx<'_>,
     id: &str,
-    img: &(Vec<u8>, &'static str),
+    img: (Vec<u8>, &'static str),
     reason: Option<&str>,
 ) -> Result<(Option<i64>, Value), String> {
     let cur = cx
@@ -2150,7 +2150,9 @@ async fn store_picture(
     let store = cx
         .pictures
         .ok_or("the picture could not be stored: this install has no picture storage")?;
-    let (bytes, mime) = img;
+    let (bytes, mime) = crate::shrink::for_storage(img.0, img.1)
+        .await
+        .map_err(|e| problems_err(vec![e]))?;
     let path = format!(
         "{}/{id}/{}.{}",
         cx.ns,
@@ -2158,7 +2160,7 @@ async fn store_picture(
         crate::pictures::extension(mime)
     );
     store
-        .put(&path, bytes, mime)
+        .put(&path, &bytes, mime)
         .await
         .map_err(|e| format!("the picture could not be stored: {e}"))?;
     let mut row = Ctx::saveable(&cur);
@@ -2184,9 +2186,7 @@ pub(crate) async fn set_picture_bytes(
             "the image must be a JPEG, PNG, WebP or GIF file (other types, SVG included, are not accepted)".into(),
         ]));
     };
-    store_picture(cx, id, &(bytes, mime), None)
-        .await
-        .map(|_| ())
+    store_picture(cx, id, (bytes, mime), None).await.map(|_| ())
 }
 
 /// The web app's "remove the picture".
@@ -2210,7 +2210,7 @@ async fn set_picture(cx: &mut Ctx<'_>, a: &Value) -> R {
     }
     let img = crate::pictures::read_image(s(a, "image_base64").unwrap_or(""))
         .map_err(|e| problems_err(vec![e]))?;
-    let (change, picture) = store_picture(cx, id, &img, s(a, "reason")).await?;
+    let (change, picture) = store_picture(cx, id, img, s(a, "reason")).await?;
     Ok(done(id, change, json!({"picture": picture})))
 }
 

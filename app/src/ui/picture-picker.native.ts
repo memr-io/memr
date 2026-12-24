@@ -25,7 +25,7 @@ function choose(choices: Choice[]): void {
 async function shrink(a: ImagePicker.ImagePickerAsset): Promise<string> {
   const work = ImageManipulator.manipulate(a.uri);
   if (Math.max(a.width, a.height) > PICTURE_MAX_SIDE) work.resize(a.width >= a.height ? { width: PICTURE_MAX_SIDE } : { height: PICTURE_MAX_SIDE });
-  return (await (await work.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85 })).uri;
+  return (await (await work.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.8 })).uri;
 }
 
 async function read(uri: string): Promise<Blob> {

@@ -82,7 +82,7 @@ export default function Timeline() {
             <View key={g.year}><Group title={g.year} />{g.events.map((e) => <Item key={e.id} e={e} />)}</View>
           ))}
           {list.length > shown ? <Btn text={`Show ${Math.min(PAGE, list.length - shown)} more`} onPress={() => setShown((n) => n + PAGE)} /> : null}
-          {!list.length && !d.upcoming.length ? <Meta>No events at this level of detail.</Meta> : null}
+          {!list.length && !d.upcoming.length ? <Meta>{off.size && loaded.past.length + loaded.upcoming.length ? "The lanes with events are hidden." : "No events at this level of detail."}</Meta> : null}
         </>
       ) : null}
     </Screen>

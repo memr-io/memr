@@ -435,3 +435,64 @@ async fn a_to_dos_trail_names_its_event_as_an_event() {
         json!([{"id": event, "kind": "event", "name": title}])
     );
 }
+
+/// One stored photo of 800 by 400 pixels, whatever is asked for.
+struct OnePhoto;
+#[async_trait]
+impl crate::pictures::Pictures for OnePhoto {
+    async fn put(&self, _: &str, _: &[u8], _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    async fn get(&self, path: &str) -> Option<(Vec<u8>, String)> {
+        if path.ends_with("odd.png") {
+            return Some((b"not a picture".to_vec(), "image/png".into()));
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(800, 400)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        Some((png.into_inner(), "image/png".into()))
+    }
+    fn link(&self, path: &str, _: u64) -> String {
+        path.into()
+    }
+    fn check(&self, _: &str, _: u64, signature: &str) -> bool {
+        signature == "good"
+    }
+}
+
+#[tokio::test]
+async fn a_picture_file_comes_whole_or_small_and_only_by_its_link() {
+    let get = async |uri: &str| {
+        let services = Services {
+            auth: Box::new(Pass),
+            tenancy: Box::new(Nobody),
+            entitlements: Box::new(Anything),
+            capabilities: selfhost_capabilities(),
+            pictures: Some(Box::new(OnePhoto)),
+            embedder: None,
+            extras: None,
+        };
+        let r = router(Db::new("host=127.0.0.1 port=1"), services)
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, mime) = (r.status(), r.headers().get(header::CONTENT_TYPE).cloned());
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (
+            status,
+            mime.unwrap_or_else(|| "none".parse().unwrap()),
+            bytes,
+        )
+    };
+    let width = |b: &[u8]| image::load_from_memory(b).unwrap().width();
+    let (_, mime, whole) = get("/api/pictures/n/e/a.png?e=1&s=good").await;
+    assert_eq!((mime.to_str().unwrap(), width(&whole)), ("image/png", 800));
+    let (_, mime, small) = get("/api/pictures/n/e/a.png?e=1&s=good&size=small").await;
+    assert_eq!((mime.to_str().unwrap(), width(&small)), ("image/jpeg", 240));
+    // what cannot be made smaller comes as it is
+    let (status, _, odd) = get("/api/pictures/n/e/odd.png?e=1&s=good&size=small").await;
+    assert_eq!((status, &odd[..]), (StatusCode::OK, &b"not a picture"[..]));
+    let (status, ..) = get("/api/pictures/n/e/a.png?e=1&s=bad&size=small").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

@@ -92,7 +92,15 @@ async fn picture_file(
     if path.contains("..") || !store.check(&path, expires, q.get("s").map_or("", String::as_str)) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match store.get(&path).await {
+    let mut file = store.get(&path).await;
+    // a small one for a card; one that cannot be made smaller is sent as it is
+    if q.get("size").is_some_and(|v| v == "small")
+        && let Some((bytes, _)) = &file
+        && let Some((small, mime)) = crate::shrink::small(bytes.clone()).await
+    {
+        file = Some((small, mime.to_string()));
+    }
+    match file {
         Some((bytes, mime)) => (
             [
                 (header::CONTENT_TYPE, mime),

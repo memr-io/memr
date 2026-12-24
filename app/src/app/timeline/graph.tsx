@@ -107,7 +107,7 @@ export default function Graph() {
 
   const failed = !q.error ? null : phone ? <NotLoaded error={q.error} onRetry={() => void q.refetch()} over={q.data ? true : "bare"} /> : <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Meta>Couldn't load events: {errorText(q.error)}</Meta><Btn text="Retry" onPress={() => void q.refetch()} /></View>;
   const drawing = (
-    <LifeGraph events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b, glides) => { gliding.current = !!glides; setWin([a, b]); }} onGlide={glideTo} overlays={over}
+    <LifeGraph lanesHidden={!events.length && !!q.data?.length} events={events} lanes={graphLanes} birth={birth} w0={w0} w1={w1} loading={q.isPending || life.isPending} onWindow={(a, b, glides) => { gliding.current = !!glides; setWin([a, b]); }} onGlide={glideTo} overlays={over}
       onSelect={(id) => router.push(entryPath(events.find((e) => e.id === id)?.kind === "todo" ? "todo" : "event", id) as never)} />
   );
   // The phone app gives the graph the whole screen under the header; what it shows is chosen in a sheet, and once it has been moved

@@ -51,6 +51,25 @@ test("a lane turned off leaves the list, the graph and the calendar, and stays o
   await page.close();
 });
 
+test("every lane can be hidden at once, to show just one", async () => {
+  const page = await h.open("/timeline");
+  await chip(page, "Travel").waitFor({ timeout: 15_000 });
+  const every = (name) => picker(page).getByRole("button", { name });
+  await every("Hide all lanes").click();
+  await page.getByText("The lanes with events are hidden.").waitFor();
+  assert.equal(await every("Hide all lanes").count(), 0, "nothing left to hide");
+  await chip(page, "Travel").click();
+  await page.getByRole("link", { name: "Trip to Lisbon" }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Moved to Raleigh" }).count(), 0);
+  await every("Hide all lanes").click();
+  await page.getByRole("group", { name: "Timeline view" }).getByRole("button", { name: "Graph" }).click();
+  await page.getByText("The lanes with events here are hidden.").waitFor();
+  await every("Show all lanes").click();
+  await page.getByRole("button", { name: /^First job, / }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the chips work from the keyboard", async () => {
   const page = await h.open("/timeline");
   await chip(page, "Home").waitFor({ timeout: 15_000 });

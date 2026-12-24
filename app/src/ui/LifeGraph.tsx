@@ -10,6 +10,7 @@ import { DECELERATION, flingSpeed, glideCurve, nearestDot, needsDrawing, onGrid,
 import { graphTiles, type Tile } from "../core/graph-tiles";
 import { MAX_OVERLAY_ROWS, OVERLAY_PAD, centerOf, nearestMark, overlayRowHeight, overlayScene, type OverlayMark, type OverlayScene } from "../core/overlay-scene";
 import { describeDates, plain, type EventSummary, type LaneDef, type OverlayEvent, type OverlayLane } from "../core/shared";
+import { Thumb } from "./Picture";
 import { useReducedMotion } from "./motion";
 import { radius, size, useTheme, type Theme } from "./theme";
 
@@ -49,6 +50,8 @@ export interface GraphProps {
   w0: number;
   w1: number;
   loading: boolean;
+  /** Events in view are left out because their lanes are turned off. */
+  lanesHidden?: boolean;
   /** Pan or zoom: the window is now [a, b], kept near the life (clampWindow). Called when a move settles, not at every step of it. */
   onWindow(a: number, b: number, /** a glide is on its way through it */ glides?: boolean): void;
   /** A swipe has set off, and will come to rest on [a, b] if it is left alone. */
@@ -63,7 +66,7 @@ type Tip = { e: Tipped; x: number; y: number; note?: string; mark?: OverlayMark 
 const dates = (e: Tipped) => describeDates(e as EventSummary);
 const label = (e: EventSummary) => `${plain(e.title)}, ${describeDates(e)}`;
 
-export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWindow, onGlide, onSelect, overlays }: GraphProps) {
+export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, lanesHidden, onWindow, onGlide, onSelect, overlays }: GraphProps) {
   const t = useTheme();
   const reduce = useReducedMotion();
   const measure = useMeasure();
@@ -387,7 +390,7 @@ export function LifeGraph({ events: latest, lanes, birth, w0, w1, loading, onWin
           {loading ? (
             <>{reduce ? null : <ActivityIndicator size="large" color={t.accent} />}<Text style={{ color: t.ink, fontWeight: "600" }}>Loading the timeline…</Text></>
           ) : (
-            <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>Zoom out, pan, or show everything.</Text></>
+            <><Text style={{ color: t.ink, fontWeight: "600" }}>Nothing in view</Text><Text style={{ color: t.muted }}>{lanesHidden ? "The lanes with events here are hidden." : "Zoom out, pan, or show everything."}</Text></>
           )}
         </View>
       ) : null}
@@ -639,12 +642,14 @@ const same = <P extends object>(a: P, b: P) => {
   return Object.keys({ ...p, ...q }).every((k) => p[k] === q[k] || (typeof p[k] === "number" && typeof q[k] === "number" && Math.abs(p[k] - q[k]) < 0.3)
     || (k === "e" && sameEvent(p[k] as EventSummary, q[k] as EventSummary)));
 };
-const sameEvent = (a?: EventSummary, b?: EventSummary) => !!a && !!b && a.id === b.id && a.title === b.title && a.summary === b.summary && a.start === b.start && a.end === b.end && a.ongoing === b.ongoing;
+const sameEvent = (a?: EventSummary, b?: EventSummary) => !!a && !!b && a.id === b.id && a.title === b.title && a.summary === b.summary && a.picture === b.picture && a.start === b.start && a.end === b.end && a.ongoing === b.ongoing;
 
 const Dot = memo(function Dot({ unscale, x, y, r, fill, ring, ringW, dashed }: { unscale: Unscale; x: number; y: number; r: number; fill: string; ring: string; ringW: number; dashed: boolean }) {
   return <Animated.View style={[pin(unscale, x, x - r, 2 * r), { position: "absolute", pointerEvents: "none", top: y - r, height: 2 * r, borderRadius: r, backgroundColor: fill, borderColor: ring, borderWidth: ringW, borderStyle: dashed ? "dashed" : "solid" }]} />;
 }, same);
 
+/** As tall as the date and two lines of summary beside it. */
+const THUMB = 47;
 const Card = memo(function Card({ unscale, e, date, x, anchor, y, w, h, color, t, focusable, onOpen }: {
   unscale: Unscale; e: EventSummary; date: string; x: number; anchor: number; y: number; w: number; h: number; color: string; t: Theme; focusable: boolean; onOpen(id: string): void;
 }) {
@@ -654,8 +659,13 @@ const Card = memo(function Card({ unscale, e, date, x, anchor, y, w, h, color, t
       <Pressable role="button" aria-label={label(e)} onPress={() => onOpen(e.id)} focusable={focusable}
         style={[styles.card, { borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color }]}>
         <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(e.title)}</Text>
-        <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{date}</Text>
-        {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{date}</Text>
+            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
+          </View>
+          {e.picture ? <Thumb path={e.picture} side={THUMB} /> : null}
+        </View>
       </Pressable>
     </Animated.View>
   );

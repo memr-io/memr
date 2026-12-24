@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { LANES_OFF_KEY, pickerLanes, readLanesOff, toggleLane, writeLanesOff } from "../core/lane-filter";
+import { LANES_OFF_KEY, allLanesOff, pickerLanes, readLanesOff, toggleLane, writeLanesOff } from "../core/lane-filter";
 import { laneLook } from "../core/lanes";
 import { api, type LaneDef } from "../core/shared";
 import { size, useTheme } from "./theme";
@@ -47,7 +47,11 @@ export function LanePicker({ lanes, seen = [] }: { lanes: LaneDef[]; seen?: Iter
   const offNow = useLanesOff();
   const shown = usePickerLanes(lanes, seen);
   if (!shown.length) return null;
-  const anyOff = shown.some((l) => offNow.has(l.key));
+  const every = (text: string, next: () => Set<string>) => (
+    <Pressable role="button" onPress={() => setOff(next())} hitSlop={4}>
+      <Text style={{ color: t.accent, fontSize: size.small, textDecorationLine: "underline" }}>{text}</Text>
+    </Pressable>
+  );
   return (
     <View role="group" aria-label="Lanes shown" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
       {shown.map((l) => {
@@ -73,11 +77,8 @@ export function LanePicker({ lanes, seen = [] }: { lanes: LaneDef[]; seen?: Iter
           </Pressable>
         );
       })}
-      {anyOff ? (
-        <Pressable role="button" onPress={() => setOff(new Set())} hitSlop={4}>
-          <Text style={{ color: t.accent, fontSize: size.small, textDecorationLine: "underline" }}>Show all lanes</Text>
-        </Pressable>
-      ) : null}
+      {shown.some((l) => !offNow.has(l.key)) ? every("Hide all lanes", () => allLanesOff(offNow, shown)) : null}
+      {shown.some((l) => offNow.has(l.key)) ? every("Show all lanes", () => new Set()) : null}
     </View>
   );
 }

@@ -471,6 +471,51 @@ impl crate::pictures::Pictures for MemPictures {
     }
 }
 
+/// A photo of 2000 by 1000 pixels, as base64.
+fn big_photo() -> String {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2000, 1000)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        jpeg.into_inner(),
+    )
+}
+
+#[tokio::test]
+async fn a_big_picture_is_shrunk_before_it_is_stored() {
+    let Some((mut pg, user, ns)) = setup().await else {
+        return;
+    };
+    let store = MemPictures::default();
+    let mut cx = Ctx {
+        pg: &mut pg,
+        user,
+        ns,
+        writes: true,
+        pictures: Some(&store),
+        embedder: None,
+        extras: None,
+        resolver: None,
+        session: None,
+    };
+    let name = format!("Big {}", &Uuid::new_v4().simple().to_string()[..8]);
+    let (e, added) = call_tool(
+        &mut cx,
+        "add",
+        json!({"kind": "note", "name": name, "image_base64": big_photo()}),
+    )
+    .await;
+    assert!(!e, "{added}");
+    let (bytes, mime) = store.0.lock().unwrap().values().next().unwrap().clone();
+    let kept = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((kept.width(), kept.height()), (1600, 800));
+    assert_eq!(mime, "image/jpeg");
+    // the entry says what is stored, not what was sent
+    assert_eq!(added["picture"]["bytes"], bytes.len());
+}
+
 #[tokio::test]
 async fn pictures_through_the_tools() {
     let Some((mut pg, user, ns)) = setup().await else {

@@ -24,6 +24,9 @@ export function toggleLane(off: ReadonlySet<string>, key: string): Set<string> {
   return next;
 }
 
+/** `off` with every lane the picker offers turned off too. */
+export const allLanesOff = (off: ReadonlySet<string>, offered: readonly LaneDef[]): Set<string> => new Set([...off, ...offered.map((l) => l.key)]);
+
 /** The lanes the picker offers: the namespace's lanes in their order, leaving out those hidden in Settings and those with no
  * events (`withEvents`: the lanes the namespace has events in, plus those of the events on screen). */
 export function pickerLanes(lanes: readonly LaneDef[], withEvents: Iterable<string>): LaneDef[] {
