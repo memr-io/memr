@@ -84,13 +84,35 @@ fn flatten(body: &str) -> String {
                 break;
             }
         }
-        let l = l.trim_matches('|').replace('|', " · ");
+        // links first: the bar in a [[target|label]] is not a table's
+        let l = labels(l).trim_matches('|').replace('|', " · ");
         if !out.is_empty() {
             out.push(' ');
         }
         out.push_str(&l);
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The line with each `[[target|label]]` as its label, which is all a reader sees of it (a table writes the bar `\|`). A link
+/// without a label stays as it is.
+fn labels(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find("[[") {
+        let Some(len) = rest[open..].find("]]") else {
+            break;
+        };
+        let (link, after) = (&rest[open..open + len + 2], &rest[open + len + 2..]);
+        out.push_str(&rest[..open]);
+        match link[2..link.len() - 2].split_once('|') {
+            Some((_, label)) if !label.trim().is_empty() => out.push_str(label.trim()),
+            _ => out.push_str(link),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Where a `[[` before `end` opens that has no `]]` after it (so `end` is inside a link), if any.
@@ -153,6 +175,20 @@ mod tests {
             "boat",
         );
         assert_eq!(s, "Trip packed the **boat** buy rope a · b x · y");
+    }
+
+    #[test]
+    fn a_labelled_link_reads_as_its_label() {
+        let s = snippet(
+            "- At [[org:cat-pickering|CAT Pickering]] until [[Senior Year]], then a boat\n\n| [[ev:x-1\\|The Boat]] | b |",
+            "boat",
+        );
+        assert_eq!(
+            s,
+            "At CAT Pickering until [[Senior Year]], then a boat The Boat · b"
+        );
+        // an id nobody sees is not a match
+        assert_eq!(snippet("[[ev:old-boat|A trip]]", "boat"), "");
     }
 
     #[test]
