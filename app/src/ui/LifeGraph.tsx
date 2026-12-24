@@ -648,8 +648,6 @@ const Dot = memo(function Dot({ unscale, x, y, r, fill, ring, ringW, dashed }: {
   return <Animated.View style={[pin(unscale, x, x - r, 2 * r), { position: "absolute", pointerEvents: "none", top: y - r, height: 2 * r, borderRadius: r, backgroundColor: fill, borderColor: ring, borderWidth: ringW, borderStyle: dashed ? "dashed" : "solid" }]} />;
 }, same);
 
-/** As tall as the date and two lines of summary beside it. */
-const THUMB = 47;
 const Card = memo(function Card({ unscale, e, date, x, anchor, y, w, h, color, t, focusable, onOpen }: {
   unscale: Unscale; e: EventSummary; date: string; x: number; anchor: number; y: number; w: number; h: number; color: string; t: Theme; focusable: boolean; onOpen(id: string): void;
 }) {
@@ -659,12 +657,10 @@ const Card = memo(function Card({ unscale, e, date, x, anchor, y, w, h, color, t
       <Pressable role="button" aria-label={label(e)} onPress={() => onOpen(e.id)} focusable={focusable}
         style={[styles.card, { borderColor: t.grid, backgroundColor: t.surface, borderTopColor: color }]}>
         <Text numberOfLines={2} style={{ color: t.ink, fontWeight: "600", fontSize: size.small, lineHeight: 17 }}>{plain(e.title)}</Text>
-        <View style={{ flexDirection: "row", gap: 6 }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{date}</Text>
-            {summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}
-          </View>
-          {e.picture ? <Thumb path={e.picture} side={THUMB} /> : null}
+        <Text numberOfLines={1} style={{ color: t.muted, fontSize: 12, lineHeight: 15 }}>{date}</Text>
+        <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+          <View style={{ flex: 1 }}>{summary ? <Text numberOfLines={2} style={{ color: t.ink2, fontSize: 12, lineHeight: 15 }}>{summary}</Text> : null}</View>
+          {e.picture ? <Thumb path={e.picture} /> : null}
         </View>
       </Pressable>
     </Animated.View>

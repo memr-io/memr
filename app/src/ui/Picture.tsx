@@ -2,7 +2,7 @@
 // file, the phone takes a photo or opens its library (picture-picker); either way it is shrunk before it is sent.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Image, View, type ImageStyle } from "react-native";
+import { Image, View } from "react-native";
 import { errorText } from "../core/notes";
 import { api, caps, pictureOf } from "../core/shared";
 import { Btn } from "./bits";
@@ -57,10 +57,10 @@ export function Picture({ id, meta }: { id: string; meta: unknown }) {
   );
 }
 
-/** A small square of an event's picture, for its card on the graph; nothing until its link has come. */
-export function Thumb({ path, side, style }: { path: string; side: number; style?: ImageStyle }) {
+/** A small square of an event's picture, for its card on the graph, as tall as the room it is given; nothing until its link has come. */
+export function Thumb({ path }: { path: string }) {
   const url = useQuery({ queryKey: ["picture", path, "small"], queryFn: () => api.pictureUrl(path, true), staleTime: 50 * 60_000, gcTime: 50 * 60_000 });
-  return url.data ? <Image source={{ uri: url.data }} alt="" accessible={false} resizeMode="cover" style={[{ width: side, height: side, borderRadius: 6 }, style]} /> : null;
+  return url.data ? <Image source={{ uri: url.data }} alt="" accessible={false} resizeMode="cover" style={{ height: "100%", aspectRatio: 1, borderRadius: 6 }} /> : null;
 }
 
 /** The phone app, at the end of an entry's page: add a photo to one that has none. */

@@ -34,6 +34,10 @@ test("an event's picture shows on its card", async () => {
   await card.locator("img").waitFor({ state: "attached", timeout: 15_000 });
   assert.ok(await card.getByText("A gray one").isVisible());
   assert.equal(await page.getByRole("button", { name: /^First job, / }).locator("img").count(), 0);
+  // the picture is a square under the date, which has the card's whole width
+  const [date, pic, all] = await Promise.all([card.getByText("1 May 2000"), card.locator("img"), card].map((l) => l.boundingBox()));
+  assert.ok(pic.y >= date.y + date.height - 1 && date.width > all.width - 30, `date ${JSON.stringify(date)}, picture ${JSON.stringify(pic)}`);
+  assert.ok(pic.height >= 28 && Math.abs(pic.width - pic.height) < 1 && pic.y + pic.height <= all.y + all.height, JSON.stringify(pic));
   assert.deepEqual(page.errors, []);
   await page.close();
 });
