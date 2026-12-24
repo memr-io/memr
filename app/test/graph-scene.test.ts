@@ -127,3 +127,81 @@ test("a week wide, the axis shows days and nothing is drawn far past the edges",
   assert.deepEqual(s.ticks.map((k) => k.label).slice(0, 3), ["29 Mar", "Apr 2005", "3 Apr"]);
   for (const n of `${s.branches[0].body} ${s.branches[0].hit}`.match(/-?\d+(\.\d+)?/g)!) assert.ok(Math.abs(Number(n)) < 1500, n);
 });
+
+// Trips and their flights: each trip has a flight on its first and its last day.
+const trip = (id: string, start: string, end: string, importance: number, more: Record<string, unknown> = {}) => [
+  ...[start, end].map((d, i) => ev(`${id}-flight${i}`, d, { lane: "travel", importance: 2, parent_id: id, summary: "Flew" })),
+  ev(id, start, { end, end_precision: "day", lane: "travel", importance, summary: "A trip", ...more }),
+];
+const porto = trip("porto", "2026-10-20", "2026-10-26", 8);
+const near = (events: unknown[], W: number, w0: number, w1: number, prev?: { scene: ReturnType<typeof buildScene>; w0: number; w1: number }) =>
+  buildScene({ events: events as never, birth, w0, w1, W, H: 640, now, laneOrder: ["life", "career", "home", "travel"], measure: estimate, pad: W / 2, prev });
+const onScreen = (s: ReturnType<typeof buildScene>, W: number) => s.cards.filter((c) => c.leader.x >= 0 && c.leader.x <= W).map((c) => c.e.id);
+const flight = (id: string) => id.includes("-flight");
+const mid = startOf("2026-10-23");
+
+test("a trip gets a card before its flights, whether it is a dot or a line", () => {
+  for (const W of [390, 1000]) for (const days of [9, 14, 26, 60, 150, 365, 1200]) {
+    const w0 = mid - (days / 2) * DAY, s = near(porto, W, w0, w0 + days * DAY), at = `${W}px, ${days} days`;
+    assert.equal(s.cards[0]?.e.id, "porto", at);
+    assert.equal(s.cards.filter((c) => c.e.id === "porto").length, 1, at);
+    const line = s.branches.find((b) => b.e.id === "porto");
+    if (days <= 60) assert.ok(line, `${at}: drawn as a line`);
+    // the leader starts at the line, or at the dot
+    const y = line ? Number(line.body.match(/^M\S+ (\S+)H/)![1]) : s.dots.find((d) => d.e.id === "porto")!.y;
+    assert.ok(Math.abs(s.cards[0].leader.y1 - y - 7) < 0.2, `${at}: the leader starts at ${s.cards[0].leader.y1}, the trip is at ${y}`);
+  }
+  const s = near(porto, 390, startOf("2026-10-10"), startOf("2026-11-05"));
+  assert.ok(onScreen(s, 390).includes("porto"), "the window it was seen in");
+  assert.equal(s.card.h, 102, "room for its summary");
+});
+
+test("moved along or zoomed, a flight never keeps a card its trip could have", () => {
+  for (const W of [390, 1000]) for (const days of [9, 14, 26, 60]) {
+    const span = days * DAY;
+    // from where only the first flight is in view, past the trip, to where only the last one is
+    let w0 = startOf("2026-10-20") + 0.6 * DAY - span, was = near(porto, W, w0, w0 + span);
+    for (let i = 0; i < 24; i++) {
+      const to = w0 + (span + 5 * DAY) / 24, next = near(porto, W, to, to + span, { scene: was, w0, w1: w0 + span });
+      const px = (d: string) => ((startOf(d) - to) / span) * W;
+      const seen = Math.min(px("2026-10-27"), W) - Math.max(px("2026-10-20"), 0);
+      const cards = onScreen(next, W);
+      if (seen > 20) assert.ok(cards.includes("porto"), `${W}px, ${days} days, step ${i}: ${cards}`);
+      assert.equal(new Set(next.cards.map((c) => c.e.id)).size, next.cards.length, "one card each");
+      was = next; w0 = to;
+    }
+  }
+  // a drawing where the flights had the cards, as it was before the trip came in
+  const w0 = startOf("2026-10-10"), w1 = startOf("2026-11-05");
+  const before = near(porto.filter((e) => flight((e as { id: string }).id)), 390, w0, w1);
+  assert.ok(onScreen(before, 390).every(flight) && before.cards.length);
+  assert.ok(onScreen(near(porto, 390, w0, w1, { scene: before, w0, w1 }), 390).includes("porto"));
+});
+
+test("with trips close together, every trip that fits has a card before any flight", () => {
+  const all = [...trip("rome", "2026-09-12", "2026-09-17", 3), ...porto, ...trip("boston", "2026-11-06", "2026-11-09", 5), ev("dinner", "2026-10-30", { lane: "life", importance: 3 })];
+  for (const W of [390, 1000]) for (const days of [60, 90, 150]) {
+    const w0 = startOf("2026-10-12") - (days / 2) * DAY, s = near(all, W, w0, w0 + days * DAY), ids = s.cards.map((c) => c.e.id);
+    const firstFlight = ids.findIndex(flight), last = Math.max(...["rome", "porto", "boston", "dinner"].map((t) => ids.indexOf(t)));
+    assert.equal(ids[0], "porto", `${W}px, ${days} days: ${ids}`);
+    assert.ok(firstFlight < 0 || firstFlight > last, `${W}px, ${days} days: ${ids}`);
+  }
+});
+
+test("an event inside a trip that matters more than the trip comes before it, and the flights last", () => {
+  const events = [...porto, ev("engaged", "2026-10-25", { lane: "life", importance: 9, parent_id: "porto" })];
+  for (const W of [390, 1000]) for (const days of [9, 14, 26]) {
+    const w0 = mid - (days / 2) * DAY, ids = near(events, W, w0, w0 + days * DAY).cards.map((c) => c.e.id);
+    assert.equal(ids[0], "engaged", `${W}px, ${days} days: ${ids}`);
+    if (W / days > 60) assert.equal(ids[1], "porto", `${W}px, ${days} days: ${ids}`);
+  }
+});
+
+test("a long job, or a span still going on, has no card while there are points to show", () => {
+  const events = [ev("job", "2024-01-01", { end: "2026-11-30", end_precision: "day", importance: 9 }), ev("band", "2026-10-15", { ongoing: true, importance: 9, lane: "life" }),
+    ev("dinner", "2026-10-23", { lane: "life", importance: 3 })];
+  for (const W of [390, 1000]) for (const days of [9, 26, 60, 365, 1200]) {
+    const w0 = mid - (days / 2) * DAY;
+    assert.deepEqual(near(events, W, w0, w0 + days * DAY).cards.map((c) => c.e.id), ["dinner"], `${W}px, ${days} days`);
+  }
+});

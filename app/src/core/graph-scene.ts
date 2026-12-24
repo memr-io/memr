@@ -4,6 +4,7 @@
 //
 // A trunk runs from birth to today. Single events are dots on it, with a card below for the most important ones that fit.
 // Anything with a span forks off the trunk above it and merges back when it ends; back-to-back spans on one line stay one branch.
+// A short span (a trip) can have a card too, ahead of the lesser events inside it (its flights).
 // Dates known only to the month or year bend across that window, and such a point is a ring.
 // Straight from the DOM-free modules (not through ./shared, whose api.ts node's test runner can't strip), as core/markdown.ts does.
 import { bounds } from "../lib/dates.js";
@@ -16,6 +17,8 @@ export const YEAR = 365.25 * DAY;
 export const MIN_SPAN = 7 * DAY;
 export const MAX_SPAN = 150 * YEAR;
 const CHAIN_GAP = 62 * DAY;
+/** A span that has ended and is no longer than this is a happening (a trip) more than a stretch of life (a job): it gets a card as a point does. */
+const SHORT_SPAN = 62 * DAY;
 export const AXIS_H = 30;
 const TRACK_GAP = 24;
 const MIN_TRACK_GAP = 12;
@@ -206,6 +209,7 @@ export function buildScene(o: SceneInput): Scene {
     return { e, id: e.id, lane: e.lane, org: e.org?.id ?? null, orgName: e.org?.name ?? null, importance: e.importance, lo, loHi, hiLo: Math.max(hiLo, lo), hi: Math.max(hi, loHi), ongoing: !e.end };
   });
   const spanIds = new Set(spans.map((s) => s.e.id));
+  const short = new Set(spans.filter((s) => !s.ongoing && s.hi - s.lo <= SHORT_SPAN).map((s) => s.e.id));
   const childSpans = spans.filter((s) => s.e.parent_id && spanIds.has(s.e.parent_id));
   const rank = (l: string) => { const i = o.laneOrder.indexOf(l); return i < 0 ? 99 : i; };
   const splitLane = (l: string) => !MINOR_LANES.has(l) || span < ANY_CARD_SPAN;
@@ -214,7 +218,7 @@ export function buildScene(o: SceneInput): Scene {
   const cw = narrow ? 150 : CARD_W;
   const prev = o.prev?.scene;
   const panned = !!o.prev && Math.abs(o.prev.w1 - o.prev.w0 - span) < span * 1e-6;
-  const described = (prev?.card.h ?? 0) >= CARD_H || events.some((e) => e.picture || (e.summary && !e.end && !e.ongoing));
+  const described = (prev?.card.h ?? 0) >= CARD_H || events.some((e) => e.picture || (e.summary && (short.has(e.id) || (!e.end && !e.ongoing))));
   const ch = described ? CARD_H : 72; // two lines of title, the date, two of summary (LifeGraph sets their line heights)
   const rowH = ch + 14;
   let maxRows = clamp(Math.floor((H - AXIS_H - 80) / rowH), 1, CARD_ROWS);
@@ -267,13 +271,39 @@ export function buildScene(o: SceneInput): Scene {
   const callouts: { d: Dot; cx: number; r: number; a: number; at: number }[] = [];
   const had = new Map(prev?.cards.map((c) => [c.e.id, { row: c.row, off: c.leader.x - c.left, at: c.at }]));
   const rows: { a: number; b: number; cx: number }[][] = Array.from({ length: maxRows }, () => []);
-  const tier = (d: Dot) => (d.e.importance >= MILESTONE && (!d.branch || d.viaOrg) ? 0 : 2) + (had.has(d.e.id) ? 0 : 1);
+  // A short span drawn as a branch is in the running with the dots, and so is what matters as much inside it.
+  const trips = new Map<Dot, Branch>(branches.filter((b) => short.has(b.e.id)).map((b) => [{ e: b.e, lo: b.lo, hi: b.hi, fuzzy: false, branch: b }, b]));
+  // An event inside a short span that matters more only gets the room everything else has left, even if it had a card before.
+  const known = new Map(events.map((e) => [e.id, e]));
+  const minor = (e: EventSummary) => {
+    const seen = new Set([e.id]);
+    for (let p = known.get(e.parent_id ?? ""); p && !seen.has(p.id); p = known.get(p.parent_id ?? "")) {
+      if (short.has(p.id) && p.importance > e.importance) return true;
+      seen.add(p.id);
+    }
+    return false;
+  };
+  const tier = (d: Dot) => (minor(d.e) ? 4 : d.e.importance >= MILESTONE && (!d.branch || d.viaOrg || short.has(d.branch.e.id)) ? 0 : 2) + (had.has(d.e.id) ? 0 : 1);
   const priority = (d: Dot) => -d.e.importance * 10 + (LANE_PRIORITY[d.e.lane] ?? 9);
-  const sorted = [...dots].sort((p, q) => tier(p) - tier(q) || priority(p) - priority(q) || p.lo - q.lo);
-  const middle = (d: Dot) => x((d.lo + d.hi) / 2);
-  const onScreen = (d: Dot) => { const cx = middle(d); return cx >= 0 && cx <= W; };
+  const sorted = [...trips.keys(), ...dots].map((d) => ({ d, tier: tier(d) }))
+    .sort((p, q) => p.tier - q.tier || priority(p.d) - priority(q.d) || p.d.lo - q.d.lo).map((s) => s.d);
+  /** The moment a card's leader points at, or null when that is not between `left` and `right`. For a branch it is the middle; when
+   *  that is out of view, where its leader was; or else the middle of the part in view, clear of its curves where it can be. */
+  const anchor = (d: Dot, left: number, right: number): number | null => {
+    const mid = (d.lo + d.hi) / 2, b = trips.get(d), edge = b ? 8 : 0;
+    const inside = (t: number) => x(t) >= left + edge && x(t) <= right - edge;
+    if (inside(mid)) return mid;
+    if (!b) return null;
+    const was = had.get(d.e.id)?.at;
+    if (was !== undefined && was > d.lo && was < d.hi && inside(was)) return was;
+    const part = (from: number, to: number) => {
+      const l = Math.max(from, left + edge), r = Math.min(to, right - edge);
+      return r >= l ? w0 + ((l + r) / 2 / W) * span : null;
+    };
+    return part(Math.max(x(b.lo) + 18, x(b.loHi)), Math.min(x(b.hi) - 18, x(b.hiLo))) ?? part(x(b.lo), x(b.hi));
+  };
   // Cards on screen first, exactly as with no pad; then those past the edges.
-  const place = (d: Dot, left: number, right: number, at = (d.lo + d.hi) / 2) => {
+  const place = (d: Dot, left: number, right: number, at: number) => {
     const cx = x(at);
     const free = (r: number, a: number) => !rows.slice(0, r).some((row) => row.some((c) => cx > c.a - 3 && cx < c.b + 3))
       && !rows[r].some((c) => a < c.b + 8 && a + cw > c.a - 8) && !rows.slice(r + 1).some((row) => row.some((c) => c.cx > a - 3 && c.cx < a + cw + 3));
@@ -293,11 +323,17 @@ export function buildScene(o: SceneInput): Scene {
       }
     }
   };
-  for (const d of sorted) if (onScreen(d)) place(d, 0, W);
-  if (pad) for (const d of sorted) { const cx = middle(d); if (!onScreen(d) && cx > -pad && cx < W + pad) place(d, -pad, W + pad); }
+  const beyond: Dot[] = [];
+  for (const d of sorted) {
+    const at = anchor(d, 0, W);
+    if (at === null) beyond.push(d);
+    else place(d, 0, W, at);
+  }
+  if (pad) for (const d of beyond) { const at = anchor(d, -pad, W + pad); if (at !== null) place(d, -pad, W + pad, at); }
   // Only the middle of something long in view: the most important of those gets the card, pointing at the part on screen.
   if (!callouts.some((c) => Math.min(c.a + cw, W) - Math.max(c.a, 0) >= cw * 0.4)) {
-    const seen = branches.filter((b) => x(b.hi) > 0 && x(b.lo) < W).sort((p, q) => q.e.importance - p.e.importance || p.track - q.track);
+    const carded = new Set(callouts.map((c) => c.d.e.id));
+    const seen = branches.filter((b) => x(b.hi) > 0 && x(b.lo) < W && !carded.has(b.e.id)).sort((p, q) => q.e.importance - p.e.importance || p.track - q.track);
     for (const b of seen) {
       const lo = Math.max(b.lo, w0), hi = Math.min(b.hi, w1), was = had.get(b.e.id)?.at;
       const n = callouts.length;
