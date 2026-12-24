@@ -78,7 +78,10 @@ test("today shows events still going on, with a dashed lane line", async () => {
   ] } });
   const cell = page.locator('[aria-current="date"]');
   await cell.waitFor({ timeout: 15_000 });
-  await page.getByRole("list", { name: /^Events on / }).getByRole("link", { name: "Sabbatical" }).waitFor();
+  // under what happened that day and its journal box, so a job held for years does not push them down
+  const goingOn = page.getByRole("list", { name: /^Going on, / });
+  await goingOn.getByRole("link", { name: "Sabbatical" }).waitFor();
+  assert.ok((await page.getByRole("textbox", { name: "What happened" }).boundingBox()).y < (await goingOn.boundingBox()).y);
   const label = await cell.getAttribute("aria-label");
   assert.match(label, /Sabbatical/);
   assert.match(label, /Kitchen renovation/);
