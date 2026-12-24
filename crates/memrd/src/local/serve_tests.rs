@@ -956,9 +956,15 @@ async fn the_viewer_api_writes_with_hosted_rules() {
             &json!("2022-03-05")
         )
     );
-    let (_, ch) = get(&app, "/api/changes?limit=2").await;
-    assert_eq!(ch[0]["entries"][0]["journal"], true, "{ch}");
-    assert_eq!(ch[1]["entries"][0].get("journal"), None, "{ch}");
+    // (found by id: other tests write to this database at the same time)
+    let (_, ch) = get(&app, "/api/changes?limit=200").await;
+    let changed = |id: &Value| {
+        let entries = ch.as_array().unwrap().iter();
+        let mut all = entries.flat_map(|c| c["entries"].as_array().unwrap());
+        all.find(|e| e["id"] == *id).unwrap().clone()
+    };
+    assert_eq!(changed(&j["id"])["journal"], true);
+    assert_eq!(changed(&json!(id)).get("journal"), None);
     // a long one comes whole in a range, so the journal can show all of it
     let long = format!("Errands {tag} {}", "and more ".repeat(20).trim());
     let (st, l) = send(
@@ -2182,9 +2188,16 @@ async fn a_field_asks_the_deployment_for_suggestions() {
             }]
         }
     }
-    let Ok(app_url) = std::env::var("MEMR_TEST_PG_APP") else {
+    let (Ok(admin), Ok(app_url)) = (
+        std::env::var("MEMR_TEST_PG"),
+        std::env::var("MEMR_TEST_PG_APP"),
+    ) else {
         return;
     };
+    let mut pg = Pg::connect(&admin).await.unwrap();
+    pg.bootstrap_owner("owner@selfhost.test", "personal")
+        .await
+        .unwrap();
     let services = |extras: Option<Box<dyn Extras>>| Services {
         auth: Box::new(TokenAuth::new(TOKEN.into())),
         tenancy: Box::new(OwnerTenancy),
