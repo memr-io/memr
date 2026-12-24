@@ -959,6 +959,24 @@ async fn the_viewer_api_writes_with_hosted_rules() {
     let (_, ch) = get(&app, "/api/changes?limit=2").await;
     assert_eq!(ch[0]["entries"][0]["journal"], true, "{ch}");
     assert_eq!(ch[1]["entries"][0].get("journal"), None, "{ch}");
+    // a long one comes whole in a range, so the journal can show all of it
+    let long = format!("Errands {tag} {}", "and more ".repeat(20).trim());
+    let (st, l) = send(
+        &app,
+        "POST",
+        "/api/events",
+        Some(json!({"kind": "journal", "title": long, "start": "2022-03-06"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{l}");
+    let (_, day) = get(
+        &app,
+        "/api/range?from=2022-03-06&to=2022-03-06&min_importance=0",
+    )
+    .await;
+    let mine = |e: &&Value| e["id"] == l["id"];
+    let row = day.as_array().unwrap().iter().find(mine).unwrap();
+    assert_eq!(row["detail"], long, "{row}");
 
     // hosted's words for what is wrong, all at once
     let (st, bad) = send(&app, "POST", "/api/events", Some(json!({"title": "x"}))).await;

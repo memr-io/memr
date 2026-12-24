@@ -12,7 +12,7 @@ import { api } from "../core/shared";
 import { useSubkinds, useTags } from "../core/used-words";
 import { today } from "../core/today";
 import { Btn, Meta } from "./bits";
-import { Choice, DateField, Field, Input } from "./form";
+import { Choice, DateField, Field, GrowInput, Input } from "./form";
 import { MdEditor } from "./MdEditor";
 import { useSay } from "./status";
 import { PickOne, SuggestInput } from "./Suggest";
@@ -71,7 +71,8 @@ export function NewNote({ first, open, journal }: { first?: string; open?: (kind
             <Text role="heading" style={{ color: t.ink, fontSize: size.body, fontWeight: "600" }}>{heading}</Text>
             <ScrollView style={styles.scroll} contentContainerStyle={styles.fields} keyboardShouldPersistTaps="handled">
               {kinds.length > 1 ? <Field label="Type"><Choice label="Type" value={picked} options={kinds.map((k) => [k, noteForm(k).title] as [string, string])} onChange={setKind} /></Field> : null}
-              <Field label={name.label}><Input {...name} value={f.name} onChangeText={set("name")} onSubmitEditing={submit} autoFocus /></Field>
+              <Field label={name.label}>{form.day ? <GrowInput {...name} value={f.name} onChangeText={set("name")} onSubmit={submit} autoFocus />
+                : <Input {...name} value={f.name} onChangeText={set("name")} onSubmitEditing={submit} autoFocus />}</Field>
               {form.day ? <Field label="Day"><DateField label="Day" value={f.day} onChange={set("day")} /></Field> : null}
               {form.subkind ? <Field label={form.subkind.label}><SuggestInput {...form.subkind} value={f.subkind} onChange={set("subkind")} words={subkinds} onSubmit={submit} /></Field> : null}
               {form.tags ? <Field label={form.tags.label}><SuggestInput {...form.tags} many value={f.tags} onChange={set("tags")} words={tags.words} onOpen={tags.onOpen} onSubmit={submit} /></Field> : null}

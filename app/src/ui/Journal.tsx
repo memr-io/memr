@@ -4,12 +4,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { IMPORTANT } from "../core/journal";
+import { IMPORTANT, journalText } from "../core/journal";
 import { entryPath } from "../core/markdown";
 import { errorText } from "../core/notes";
 import { api, plain, type EventSummary } from "../core/shared";
 import { Btn, PressRow, ROW } from "./bits";
-import { Input } from "./form";
+import { GrowInput } from "./form";
 import { MORE, NewNote } from "./NewNote";
 import { addSheet, touch, usePhone } from "./phone";
 import { useSay } from "./status";
@@ -36,7 +36,7 @@ export function JournalBox({ day, placeholder }: { day: string; placeholder: str
   return (
     <View role="form" aria-label="Add to the journal" style={{ gap: 6, marginVertical: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ flex: 1 }}><Input label="What happened" value={text} onChangeText={setText} onSubmitEditing={submit} submitBehavior="submit" returnKeyType="done" placeholder={placeholder} /></View>
+        <View style={{ flex: 1 }}><GrowInput label="What happened" value={text} onChangeText={setText} onSubmit={submit} placeholder={placeholder} /></View>
         <Btn text="Add" label="Add to the journal" tone="primary" onPress={submit} disabled={!text.trim() || add.isPending} />
       </View>
       {phone ? <Text role="button" onPress={sheet} style={{ color: t.accent, fontSize: 15, paddingVertical: 6, alignSelf: "flex-start" }}>{MORE}</Text>
@@ -59,13 +59,17 @@ export function JournalRow({ e }: { e: EventSummary }) {
     onSettled: () => qc.invalidateQueries(),
   });
   const make = () => set.mutate(IMPORTANT);
+  const said = journalText(e);
+  const text = plain(said.text);
+  const more = said.more ? <Text style={{ color: t.ink2, fontSize: phone ? 14 : size.small, lineHeight: 19 }}>{plain(said.more)}</Text> : null;
   const only = e.private ? <Text style={{ color: t.muted, fontSize: size.small }}>Only you can see this</Text> : null;
   if (phone) {
     return (
       <View role="listitem" style={{ flexDirection: "row", alignItems: "center", marginRight: -touch.pad }}>
         <View style={{ flex: 1 }}>
           <PressRow onPress={() => router.push(entryPath("event", e.id) as never)} style={{ paddingVertical: 9, gap: 2 }}>
-            <Text style={{ color: t.ink, fontSize: size.body, lineHeight: 21 }}>{title}</Text>
+            <Text style={{ color: t.ink, fontSize: size.body, lineHeight: 21 }}>{text}</Text>
+            {more}
             {only}
           </PressRow>
         </View>
@@ -79,7 +83,8 @@ export function JournalRow({ e }: { e: EventSummary }) {
   return (
     <View role="listitem" style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}>
       <View style={{ flex: 1 }}>
-        <Link href={entryPath("event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{title}</Link>
+        <Link href={entryPath("event", e.id) as never} {...ROW} style={{ color: t.ink, fontSize: size.body }}>{text}</Link>
+        {more}
         {only}
       </View>
       <Btn text="Make important" label={`Make ${title} important`} onPress={make} disabled={set.isPending} />

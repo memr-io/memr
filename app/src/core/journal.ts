@@ -8,6 +8,13 @@ export const IMPORTANT = 5;
 
 export const isJournal = (e: { importance: number }) => e.importance === 0;
 
+/** What an entry says: its whole text, and its details when they are something else. A long text is kept whole in the detail, with its
+ *  beginning as the title. */
+export function journalText(e: { title: string; detail?: string }): { text: string; more: string } {
+  const detail = e.detail?.trim() ?? "";
+  return detail.startsWith(e.title.replace(/…$/, "")) ? { text: detail, more: "" } : { text: e.title, more: detail };
+}
+
 /** Journal entries by the day (or month, or year) they are for, newest first; those of one day in the order given. */
 export function byDay(events: EventSummary[]): { day: string; events: EventSummary[] }[] {
   const days = new Map<string, EventSummary[]>();

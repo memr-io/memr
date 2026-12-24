@@ -20,7 +20,7 @@ import { today } from "../core/today";
 import { useAssignees, useSubkinds, useTags } from "../core/used-words";
 import { Btn, Chip } from "../ui/bits";
 import { DayPicker } from "../ui/DayPicker";
-import { DateField, Input } from "../ui/form";
+import { DateField, GrowInput, Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
 import { PickOne, SuggestInput } from "../ui/Suggest";
@@ -99,7 +99,7 @@ export default function AddSheet() {
   const strip = (children: React.ReactNode) => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ marginHorizontal: -20, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>{children}</ScrollView>
   );
-  const nameField = <Input label={form.name?.label ?? "Name"} autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : form.name?.label ?? "Name"} style={{ fontSize: 18 }} />;
+  const nameField = journal ? <GrowInput label={form.name!.label} autoFocus value={name} onChangeText={setName} onSubmit={submit} placeholder={form.name!.label} style={{ fontSize: 18 }} /> : <Input label="Name" autoFocus value={name} onChangeText={setName} onSubmitEditing={submit} returnKeyType="done" submitBehavior="submit" placeholder={todo ? "What needs doing?" : "Name"} style={{ fontSize: 18 }} />;
   const title = p.event ? "New task" : onlyJournal ? "New journal entry" : anyNote ? "New note" : kinds.length > 1 ? "Add inside" : p.parent ? "New step" : "New to-do";
   return (
     <Sheet title={title}>

@@ -1,12 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byDay, daySections, groupJournal } from "../src/core/journal.ts";
+import { byDay, daySections, groupJournal, journalText } from "../src/core/journal.ts";
 
 const ev = (id: string, start: string | null, importance = 0) => ({ id, start, importance }) as never;
 
 test("the journal is its entries by day, newest first, and nothing else", () => {
   const got = byDay([ev("a", "2026-12-23"), ev("job", "2026-12-23", 5), ev("b", "2026-12-24"), ev("c", "2026-12-23"), ev("d", null)]);
   assert.deepEqual(got.map((g) => [g.day, g.events.map((e) => e.id)]), [["2026-12-24", ["b"]], ["2026-12-23", ["a", "c"]]]);
+});
+
+test("an entry says its whole text; details that are something else come after it", () => {
+  assert.deepEqual(journalText({ title: "Ran errands and…", detail: "Ran errands and got the watch." }), { text: "Ran errands and got the watch.", more: "" });
+  assert.deepEqual(journalText({ title: "Dinner", detail: "Dinner\nat the lake" }), { text: "Dinner\nat the lake", more: "" });
+  assert.deepEqual(journalText({ title: "Dinner", detail: "The grill gave out." }), { text: "Dinner", more: "The grill gave out." });
+  assert.deepEqual(journalText({ title: "Dinner" }), { text: "Dinner", more: "" });
 });
 
 test("a day's own events come before what was only going on; a last day is the day's own", () => {

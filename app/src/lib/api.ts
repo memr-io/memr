@@ -18,6 +18,8 @@ export interface EventSummary {
   importance: number;
   title: string;
   summary: string;
+  /** Journal entries only, from `range`: their whole text (a long one's title is its beginning) or their details. */
+  detail?: string;
   start: string | null;
   start_precision: "year" | "month" | "day" | null;
   end: string | null;
