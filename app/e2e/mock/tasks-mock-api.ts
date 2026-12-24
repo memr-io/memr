@@ -201,7 +201,7 @@ const mockExtra = {
     EV.set(id, { ...eventRow([id, "life", "", "", 5] as never), start: null, ...e, id, source: e.source ?? "from-you", meta: {}, links: e.links ?? [], detail: e.detail ?? "" });
     return delay({ id });
   },
-  async addJournal(text: string, day: string) { return mockExtra.addEvent({ title: text, start: day, importance: 0, lane: "life" }); },
+  async addJournal(text: string, day: string, detail?: string) { return mockExtra.addEvent({ title: text, start: day, detail, importance: 0, lane: "life" }); },
   async editEvent(id: string, changes: Record<string, any>) {
     const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);
     Object.assign(e, changes);

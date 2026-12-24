@@ -12,7 +12,7 @@ import JournalView from "../app/timeline/journal";
 import { Seg } from "../ui/bits";
 import { KeptViews } from "../ui/KeptViews";
 import { HeaderButton } from "../ui/PhoneScreen.native";
-import { touch } from "../ui/phone";
+import { addSheet, touch } from "../ui/phone";
 import { useTheme } from "../ui/theme";
 import { calendarDay } from "../ui/timeline-view";
 
@@ -41,7 +41,7 @@ export default function Timeline() {
         <View style={styles.buttons}>
           <HeaderButton action={{ label: "Search", icon: "search", onPress() {} }} onPress={() => router.push("/search")} />
           <HeaderButton action={{ label: "What is shown", icon: "options", onPress() {} }} onPress={() => router.push(`/timeline-options?at=${at}` as never)} />
-          <HeaderButton action={{ label: "Add event", icon: "add", onPress() {} }} onPress={() => router.push(`/event/new${at === "calendar" && calendarDay.picked ? `?start=${calendarDay.picked}` : ""}` as never)} />
+          <HeaderButton action={{ label: at === "journal" ? "Add to the journal" : "Add event", icon: "add", onPress() {} }} onPress={() => router.push(at === "journal" ? addSheet("journal") as never : `/event/new${at === "calendar" && calendarDay.picked ? `?start=${calendarDay.picked}` : ""}` as never)} />
         </View>
       </View>
       <KeptViews on={at} views={bodies} />

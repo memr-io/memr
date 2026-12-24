@@ -10,12 +10,18 @@ import { errorText } from "../core/notes";
 import { api, plain, type EventSummary } from "../core/shared";
 import { Btn, PressRow, ROW } from "./bits";
 import { Input } from "./form";
-import { touch, usePhone } from "./phone";
+import { MORE, NewNote } from "./NewNote";
+import { addSheet, touch, usePhone } from "./phone";
 import { useSay } from "./status";
+import { journalBox } from "./timeline-view";
 import { size, useTheme } from "./theme";
 
-/** One box: what happened, kept for `day` (YYYY-MM-DD). What was typed stays when saving fails. */
+/** One box: what happened, kept for `day` (YYYY-MM-DD). What was typed stays when saving fails. Under it, the way to the whole form, which
+ *  starts from what was typed: a dialog, or the phone app's sheet. */
 export function JournalBox({ day, placeholder }: { day: string; placeholder: string }) {
+  const t = useTheme();
+  const phone = usePhone();
+  const router = useRouter();
   const say = useSay();
   const qc = useQueryClient();
   const [text, setText] = useState("");
@@ -26,10 +32,15 @@ export function JournalBox({ day, placeholder }: { day: string; placeholder: str
     onSettled: () => qc.invalidateQueries(),
   });
   const submit = () => { if (text.trim() && !add.isPending) add.mutate(text.trim()); };
+  const sheet = () => { journalBox.saved = () => setText(""); router.push(addSheet("journal", undefined, { start: day, text: text.trim() || undefined }) as never); };
   return (
-    <View role="form" aria-label="Add to the journal" style={{ flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 4 }}>
-      <View style={{ flex: 1 }}><Input label="What happened" value={text} onChangeText={setText} onSubmitEditing={submit} submitBehavior="submit" returnKeyType="done" placeholder={placeholder} /></View>
-      <Btn text="Add" label="Add to the journal" tone="primary" onPress={submit} disabled={!text.trim() || add.isPending} />
+    <View role="form" aria-label="Add to the journal" style={{ gap: 6, marginVertical: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1 }}><Input label="What happened" value={text} onChangeText={setText} onSubmitEditing={submit} submitBehavior="submit" returnKeyType="done" placeholder={placeholder} /></View>
+        <Btn text="Add" label="Add to the journal" tone="primary" onPress={submit} disabled={!text.trim() || add.isPending} />
+      </View>
+      {phone ? <Text role="button" onPress={sheet} style={{ color: t.accent, fontSize: 15, paddingVertical: 6, alignSelf: "flex-start" }}>{MORE}</Text>
+        : <NewNote journal={{ day, text: text.trim(), onAdded: () => setText("") }} />}
     </View>
   );
 }

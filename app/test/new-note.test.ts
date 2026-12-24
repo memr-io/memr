@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_NOTE, insideOptions, newNote, noteForm } from "../src/core/new-note.ts";
+import { EMPTY_NOTE, insideOptions, newJournal, newNote, noteForm } from "../src/core/new-note.ts";
 import { allowedPageKinds } from "../src/lib/notes-data.ts";
 import type { Limits } from "../src/lib/api.ts";
 
-const all = { name: " Sam ", subkind: " friend ", tags: "bass, , pal ", inside: "project:acme", detail: "Hi\n" };
+const all = { name: " Sam ", subkind: " friend ", tags: "bass, , pal ", inside: "project:acme", detail: "Hi\n", day: "2026-12-23" };
 
 test("only what the type's form shows is sent", () => {
   assert.deepEqual(newNote("person", all), { kind: "person", name: "Sam", subkind: "friend", meta: { tags: ["bass", "pal"] }, detail: "Hi" });
@@ -14,6 +14,14 @@ test("only what the type's form shows is sent", () => {
 
 test("what was left empty is not sent", () => {
   for (const kind of ["project", "note", "topic", "goal", "person", "place", "org"]) assert.deepEqual(newNote(kind, { ...EMPTY_NOTE, name: "X" }), { kind, name: "X" });
+});
+
+test("a journal entry is its line, its day and its details; the day is today when left empty", () => {
+  assert.deepEqual(newJournal(all), ["Sam", "2026-12-23", "Hi"]);
+  const [text, day, ...rest] = newJournal({ ...EMPTY_NOTE, name: " Tacos " });
+  assert.equal(text, "Tacos");
+  assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(rest, []);
 });
 
 test("a type without a form of its own gets a note's", () => {

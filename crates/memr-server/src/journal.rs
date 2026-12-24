@@ -55,8 +55,13 @@ pub(crate) fn as_event(mut a: Value, today: &str, shared: bool) -> Value {
         .unwrap_or_default();
     let title = short_title(&text);
     let o = a.as_object_mut().unwrap();
-    if title != text && detail.is_none() {
-        o.insert("detail".into(), json!(text));
+    if title != text {
+        // the whole text is kept, before any details given beside it
+        let whole = match detail.filter(|d| *d != text) {
+            Some(d) => format!("{text}\n\n{d}"),
+            None => text,
+        };
+        o.insert("detail".into(), json!(whole));
     }
     for k in ["name", "subkind"] {
         o.remove(k);
@@ -226,6 +231,9 @@ mod tests {
             "{title}"
         );
         assert_eq!(e["detail"], long);
+        let both = json!({"kind": "journal", "title": long, "detail": "And more."});
+        let e = as_event(both, "2026-12-24", false);
+        assert_eq!(e["detail"], format!("{long}\n\nAnd more."));
     }
 
     #[test]
