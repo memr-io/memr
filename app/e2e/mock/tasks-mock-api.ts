@@ -155,7 +155,7 @@ const mockExtra = {
   async range(q: { from: string; to: string; min_importance: number; lanes: string[] }) {
     // as memrd answers: every event that overlaps the range (one still going on counts until today and beyond)
     return [...EV.values()].filter((e) => e.start && e.start <= q.to && (e.ongoing || (e.end ?? e.start) >= q.from) && e.importance >= (q.min_importance || 1) && (!q.lanes?.length || q.lanes.includes(e.lane)))
-      .sort((a, b) => a.start.localeCompare(b.start)).map(({ detail: _d, source: _s, meta: _m, links: _l, ...row }) => row);
+      .sort((a, b) => a.start.localeCompare(b.start)).map(({ detail: _d, source: _s, meta, links: _l, ...row }) => (meta?.picture ? { ...row, picture: meta.picture.path } : row));
   },
   async event(id: string) {
     const e = EV.get(id); if (!e) throw new ApiError(404, [`Not found: ${id}`]);

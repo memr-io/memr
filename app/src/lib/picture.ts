@@ -7,6 +7,9 @@ export const PICTURE_MAX_BYTES = 5 * 1024 * 1024;
 /** Photos are scaled down to at most this many pixels on the long side. */
 export const PICTURE_MAX_SIDE = 1600;
 
+/** A photo within that size is still drawn again when it weighs more than this, which also makes a heavy file light. */
+export const PICTURE_LIGHT_BYTES = 600_000;
+
 export interface PictureInfo { path: string; mime: string; bytes: number }
 
 /** The pointer on an entry's meta, or null. */
@@ -26,7 +29,7 @@ export function fitWithin(width: number, height: number, max = PICTURE_MAX_SIDE)
 /** Does this file need shrinking before upload? Animated GIFs are never re-drawn (a canvas keeps only the first frame). */
 export function needsShrink(type: string, bytes: number, width: number, height: number): boolean {
   if (type === "image/gif") return false;
-  return bytes > PICTURE_MAX_BYTES / 2 || Math.max(width, height) > PICTURE_MAX_SIDE;
+  return bytes > PICTURE_LIGHT_BYTES || Math.max(width, height) > PICTURE_MAX_SIDE;
 }
 
 /** A problem with the chosen file, or null if it can be used. */
@@ -53,8 +56,8 @@ export async function preparePicture(file: File): Promise<Blob> {
     if (!ctx) throw new Error("That picture could not be shrunk in this browser.");
     ctx.drawImage(bitmap, 0, 0, width, height);
     const asBlob = (type: string, q: number) => new Promise<Blob | null>((ok) => canvas.toBlob(ok, type, q));
-    let out = await asBlob("image/webp", 0.85);
-    if (!out || out.type !== "image/webp") out = await asBlob("image/jpeg", 0.85);
+    let out = await asBlob("image/webp", 0.8);
+    if (!out || out.type !== "image/webp") out = await asBlob("image/jpeg", 0.8);
     if (!out) throw new Error("That picture could not be shrunk in this browser.");
     if (out.size > PICTURE_MAX_BYTES) throw new Error("That picture is still too big after shrinking.");
     return out;

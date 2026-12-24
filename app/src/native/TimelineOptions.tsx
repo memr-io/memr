@@ -3,6 +3,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { allLanesOff } from "../core/lane-filter";
 import { laneLook, useLanes } from "../core/lanes";
 import { ext } from "../core/shared";
 import { Btn, Seg } from "../ui/bits";
@@ -23,6 +24,7 @@ export default function TimelineOptions() {
   const shown = usePickerLanes(lanes);
   const { all, oldestFirst } = useTimelineView();
   const head = (text: string) => <Text role="heading" style={{ color: t.ink2, fontSize: size.small, fontWeight: "600" }}>{text}</Text>;
+  const every = (text: string, next: Set<string>) => <Text role="button" onPress={() => { haptic.tick(); setLanesOff(next); }} style={{ color: t.accent, fontSize: 15, paddingVertical: 6 }}>{text}</Text>;
   return (
     <ScrollView nestedScrollEnabled contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 26, paddingBottom: 24 + (Platform.OS === "android" ? insets.bottom : 0), gap: 14 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -51,7 +53,10 @@ export default function TimelineOptions() {
       <View>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 32 }}>
           {head("Lanes shown")}
-          {off.size ? <Text role="button" onPress={() => { haptic.tick(); setLanesOff(new Set()); }} style={{ color: t.accent, fontSize: 15, paddingVertical: 6 }}>Show all</Text> : null}
+          <View style={{ flexDirection: "row", gap: 20 }}>
+            {shown.some((l) => !off.has(l.key)) ? every("Hide all", allLanesOff(off, shown)) : null}
+            {shown.some((l) => off.has(l.key)) ? every("Show all", new Set()) : null}
+          </View>
         </View>
         {shown.map((l) => { const look = laneLook(lanes, l.key, t); return <PickRow key={l.key} many text={look.label} color={look.color} on={!off.has(l.key)} onPress={() => { haptic.tick(); switchLane(l.key); }} />; })}
       </View>

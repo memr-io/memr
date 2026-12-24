@@ -90,7 +90,7 @@ pub(crate) fn not_found(m: String) -> ApiErr {
 
 type Res = Result<Json<Value>, ApiErr>;
 
-/// A fresh link to a picture file (links expire; the page asks for a new one whenever it shows a picture).
+/// A fresh link to a picture file, or with `size=small` to a small one of it (links expire; the page asks for a new one whenever it shows a picture).
 async fn picture_url(
     St(s): St<State>,
     h: HeaderMap,
@@ -111,7 +111,14 @@ async fn picture_url(
         .pictures
         .as_deref()
         .filter(|_| shown.first() == Some(&Value::Bool(true)))
-        .map(|p| p.link(path, crate::pictures::PICTURE_URL_SECONDS));
+        .map(|p| p.link(path, crate::pictures::PICTURE_URL_SECONDS))
+        .map(|l| {
+            if q.get("size").is_some_and(|v| v == "small") {
+                format!("{l}&size=small")
+            } else {
+                l
+            }
+        });
     Ok(Json(json!({"url": url})))
 }
 
@@ -215,6 +222,9 @@ fn to_summary(r: &Value) -> Value {
     });
     if let Some(sp) = spans_of(&r["data"]) {
         o["spans"] = json!(sp);
+    }
+    if let Some((path, ..)) = crate::pictures::pointer_of(&r["data"]) {
+        o["picture"] = json!(path);
     }
     o
 }
@@ -1269,5 +1279,22 @@ mod wiki_tests {
             vec!["MVP", "Roadmap", "note:x", "MVP"]
         );
         assert!(wiki_targets("no links [here]").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_in_a_list_says_where_its_picture_is_only_when_it_has_one() {
+        let p = json!({"path": "n/e/a.jpg", "mime": "image/jpeg", "bytes": 3});
+        let with = to_summary(&json!({"id": "ev:a", "data": {"picture": p}}));
+        assert_eq!(with["picture"], "n/e/a.jpg");
+        assert!(
+            to_summary(&json!({"id": "ev:b", "data": {}}))
+                .get("picture")
+                .is_none()
+        );
     }
 }

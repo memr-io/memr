@@ -27,6 +27,17 @@ test("the graph fits the life, with cards for the milestones, and a card opens i
   await page.close();
 });
 
+test("an event's picture shows on its card", async () => {
+  const px = "data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=";
+  const page = await h.open("/timeline/graph", { mock: { events: [{ id: "ev:cat", title: "Adopted a cat", start: "2000-05-01", importance: 9, summary: "A gray one", meta: { picture: { path: px, mime: "image/gif", bytes: 43 } } }] } });
+  const card = page.getByRole("button", { name: /^Adopted a cat, / });
+  await card.locator("img").waitFor({ state: "attached", timeout: 15_000 });
+  assert.ok(await card.getByText("A gray one").isVisible());
+  assert.equal(await page.getByRole("button", { name: /^First job, / }).locator("img").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("zoom and drag move the window, and Fit brings the whole life back", async () => {
   const page = await h.open("/timeline/graph");
   await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
@@ -109,8 +120,8 @@ test("a pinch with one finger off the graph still zooms the graph, not the page"
   await page.getByRole("button", { name: /^Born, / }).waitFor({ timeout: 15_000 });
   const before = await ticks(page);
   const box = await page.locator('[aria-label^="Timeline graph"]').boundingBox();
-  // The first finger just above the graph, on the page around it; the second on the graph's top edge.
-  await pinch(page, box.x + box.width / 2, box.y - 20, 60, 300, 8, -50);
+  // The first finger just above the graph, on the page around it (right of the lanes, not on one); the second on the graph's top edge.
+  await pinch(page, box.x + box.width * 0.7, box.y - 20, 60, 220, 8, -50);
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.visualViewport?.scale ?? 1), 1, "the page itself did not zoom");
   assert.notDeepEqual(await ticks(page), before, "the graph zoomed");

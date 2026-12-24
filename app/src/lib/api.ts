@@ -32,6 +32,8 @@ export interface EventSummary {
   sensitive: boolean;
   /** Hosted, in a shared namespace: only its author can see it. */
   private?: boolean;
+  /** The path of its picture, if it has one (see `pictureUrl`). */
+  picture?: string;
   /** The org the event is linked to (role "org"), if any; the first one when there are several. Set by `range`. */
   org?: { id: string; name: string } | null;
   /** A to-do with a lane, on the timeline as a work ticket (`range` lists them with the events): from its first day of
@@ -218,7 +220,8 @@ export const send = <T>(method: string, path: string, body: unknown) => call<T>(
 /** Everything the app asks of its data source. memrd's `/api` implements it (`createApi`); a hosted deployment brings its own. */
 export interface Api {
   // pictures (offered when `caps.pictures`)
-  pictureUrl(path: string): Promise<string | null>;
+  /** `small`: a small one, for a card. */
+  pictureUrl(path: string, small?: boolean): Promise<string | null>;
   setPicture(entryId: string, file: Blob): Promise<void>;
   removePicture(entryId: string): Promise<void>;
   // lanes: each namespace has its own
@@ -272,7 +275,7 @@ export interface Api {
 /** The client for memrd's `/api` (same origin, signed in by the session cookie). */
 export function createApi(): Api {
   return {
-    pictureUrl: async (path) => (await call<{ url: string | null }>(`picture-url?${new URLSearchParams({ path })}`)).url,
+    pictureUrl: async (path, small) => (await call<{ url: string | null }>(`picture-url?${new URLSearchParams({ path, ...(small ? { size: "small" } : {}) })}`)).url,
     setPicture: async (entryId, file) => {
       const res = await fetch(`/api/entries/${id(entryId)}/picture`, { method: "PUT", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
       if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiError(res.status, b.problems ?? [res.statusText]); }
