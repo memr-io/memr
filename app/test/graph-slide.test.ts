@@ -61,7 +61,9 @@ test("lines past the edges never crowd those on screen", () => {
   const t = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
   const events = [job(0, "2012-01-01", "2016-01-01"), ...Array.from({ length: 30 }, (_, i) => job(i + 1, "2022-01-01", "2024-01-01"))];
   const o = { events: events as never, birth: t("1987-08-21"), w0: t("2010-01-01"), w1: t("2020-01-01"), W: 800, H: 600, now: t("2026-12-12"), laneOrder: ["career"], measure: estimate };
-  assert.deepEqual(buildScene({ ...o, pad: 400 }).branches, buildScene(o).branches);
+  const wide = buildScene({ ...o, pad: 400 }), plain = buildScene(o);
+  assert.deepEqual(wide.branches.filter((b) => b.e.id === "j0"), plain.branches);
+  assert.equal(wide.trunkY, plain.trunkY);
   const roomy = buildScene({ ...o, events: events.slice(0, 3) as never, pad: 400 });
   assert.equal(roomy.branches.length, 3, "a few of them are drawn, ready to slide in");
 });

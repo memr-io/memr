@@ -58,6 +58,9 @@ export interface LayoutOptions {
   visible(a: number, b: number): boolean;
   /** The first track each line had in the last drawing: a line still in view stays there, and one coming in takes free room. */
   keep?: ReadonlyMap<string, number>;
+  /** Lines past the edges, drawn ahead of a move. They get no track of their own: they share those there are, or add some up to `most`,
+   *  wherever nothing else is on the track at that time. One that finds no room is left out. */
+  beyond?: { visible(a: number, b: number): boolean; most: number };
 }
 
 export interface Layout<S extends LaneSpan = LaneSpan> {
@@ -69,6 +72,9 @@ export interface Layout<S extends LaneSpan = LaneSpan> {
   /** Tracks used in all. */
   tracks: number;
 }
+
+/** Pixels between two lines that share a track. */
+const APART = 24;
 
 export const lineKey = (lane: string, org: string | null, split: boolean) => (split && org ? `${lane}\u0000${org}` : lane);
 
@@ -114,18 +120,37 @@ export function layoutLines<S extends LaneSpan>(input: S[], o: LayoutOptions): L
   }
 
   // Tracks: lane order, then first appearance. Lines with nothing in view are skipped.
+  const till = (p: Placed<S>) => (p.next ? p.next.span.lo : p.span.hi);
   const shown = [...lines.values()]
-    .filter((l) => placed.some((p) => p.line === l && o.visible(p.span.lo, p.next ? p.next.span.lo : p.span.hi)))
+    .filter((l) => placed.some((p) => p.line === l && o.visible(p.span.lo, till(p))))
     .sort((a, b) => o.laneRank(a.lane) - o.laneRank(b.lane) || a.variant - b.variant);
   let track = 0;
   const height = (l: Line) => Math.max(1, l.rows);
+  // What is on each track so far, in pixels.
+  const taken = new Map<number, [number, number][]>();
+  const on = (l: Line) => placed.filter((p) => p.line === l).map((p) => ({ row: p.row, a: o.x(p.span.lo), b: o.x(till(p)) }));
+  const clear = (l: Line, at: number) => on(l).every(({ row, a, b }) => !(taken.get(at + row) ?? []).some(([c, d]) => a < d + APART && b > c - APART));
+  const empty = (at: number, n: number) => { for (let i = 0; i < n; i++) if (taken.has(at + i)) return false; return true; };
+  const put = (l: Line, at: number) => {
+    l.track0 = at;
+    for (const { row, a, b } of on(l)) taken.set(at + row, [...(taken.get(at + row) ?? []), [a, b]]);
+    track = Math.max(track, at + height(l));
+  };
   if (o.keep?.size) {
-    const taken = new Set<number>();
-    const free = (at: number, n: number) => { for (let i = 0; i < n; i++) if (taken.has(at + i)) return false; return true; };
-    const put = (l: Line, at: number) => { l.track0 = at; for (let i = 0; i < height(l); i++) taken.add(at + i); track = Math.max(track, at + height(l)); };
-    for (const l of shown) { const at = o.keep.get(l.key); if (at !== undefined && free(at, height(l))) put(l, at); }
-    for (const l of shown) if (l.track0 < 0) { let at = 0; while (!free(at, height(l))) at++; put(l, at); }
-  } else for (const l of shown) { l.track0 = track; track += height(l); }
+    // Lines that shared a track in the last drawing may go on sharing it; one that is new gets a track to itself.
+    for (const l of shown) { const at = o.keep.get(l.key); if (at !== undefined && clear(l, at)) put(l, at); }
+    for (const l of shown) if (l.track0 < 0) { let at = 0; while (!empty(at, height(l))) at++; put(l, at); }
+  } else for (const l of shown) put(l, track);
+  if (o.beyond) {
+    const { visible, most } = o.beyond, limit = Math.max(most, track);
+    const more = [...lines.values()]
+      .filter((l) => l.track0 < 0 && placed.some((p) => p.line === l && visible(p.span.lo, till(p))))
+      .sort((a, b) => o.laneRank(a.lane) - o.laneRank(b.lane) || a.variant - b.variant);
+    const kept = (l: Line) => { const at = o.keep?.get(l.key); return at !== undefined && at + height(l) <= limit && clear(l, at) ? at : -1; };
+    for (const l of more) { const at = kept(l); if (at >= 0) put(l, at); }
+    for (const l of more) for (let at = 0; l.track0 < 0 && at + height(l) <= limit; at++) if (clear(l, at)) put(l, at);
+    shown.push(...more.filter((l) => l.track0 >= 0));
+  }
   for (const p of placed) p.track = p.line.track0 < 0 ? -1 : p.line.track0 + p.row;
   // A branch on a line that is out of view has no track: draw nothing for it.
   return { placed: placed.filter((p) => p.track >= 0), dots, lines: shown, tracks: track };
