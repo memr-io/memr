@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flingSpeed, glideAhead, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { DECELERATION, glideCurve, flingSpeed, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
 import { buildScene, estimate } from "../src/core/graph-scene.ts";
 
 const W = 400;
@@ -66,19 +66,20 @@ test("lines past the edges never crowd those on screen", () => {
   assert.equal(roomy.branches.length, 3, "a few of them are drawn, ready to slide in");
 });
 
-test("a glide is drawn ahead of itself, and only as far as it goes", () => {
-  const still = slideTo([0, 100], [0, 100], W);
-  assert.equal(glideAhead(still, W, W, 1000), W * 0.9, "fast: at once");
-  assert.equal(glideAhead(still, W, W, -1000), -W * 0.9);
-  assert.equal(glideAhead(still, W, W, 200), 0, "it ends on the drawing there is");
-  // made that far ahead, there is most of two screens to go before it is needed again
-  const ahead = slideTo([-90, 10], [0, 100], W);
-  assert.equal(glideAhead(ahead, W, W, 700), 0);
-  const near = slideTo([0, 100], [-90, 10], W);
-  assert.equal(glideAhead(near, W, W, 100), 100, "no further than where it stops");
-});
-
 test("windows a hair apart are the same", () => {
   assert.equal(sameWin([1e12, 2e12], [1e12 + 5, 2e12 + 5]), true);
   assert.equal(sameWin([0, 100], [1, 101]), false);
+});
+
+test("a glide follows the curve of a scroll view, and stops at the end of the timeline without a jolt", () => {
+  const g = glideCurve(2.9, 1e6);
+  for (const ms of [16, 100, 500, 1500]) {
+    const scroll = (2.9 / (1 - DECELERATION)) * (1 - Math.exp(-(1 - DECELERATION) * ms));
+    assert.ok(Math.abs(g.distance * g.easing(ms / g.duration) - scroll) < 1, `${ms} ms`);
+  }
+  assert.ok(Math.abs(g.easing(1) - 1) < 1e-9);
+  const short = glideCurve(-2.9, -300);
+  assert.ok(short.distance < -290 && short.distance >= -300, "no further than there is room");
+  assert.ok(Math.abs((short.distance * short.easing(1 / short.duration)) / -2.9 - 1) < 0.02, "but as fast at first");
+  assert.equal(glideCurve(2, 0).duration, 0, "at the end already");
 });
