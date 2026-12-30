@@ -119,7 +119,7 @@ export function Meta({ children }: { children: ReactNode }) {
 export function PressRow({ onPress, label, children, style }: { onPress: () => void; label?: string; children: ReactNode; style?: object }) {
   const t = useTheme();
   return (
-    <Pressable role="link" aria-label={label} onPress={onPress} unstable_pressDelay={60}
+    <Pressable role="link" aria-label={label} onPress={onPress} unstable_pressDelay={60} {...ROW}
       style={({ pressed }) => [styles.pressRow, { backgroundColor: pressed ? t.pageAlt : "transparent" }, style]}>{children}</Pressable>
   );
 }

@@ -5,7 +5,9 @@ import { useNotes, useTodoActions } from "../core/notes";
 import type { TodoView } from "../core/shared";
 import { AddForm } from "../ui/AddForm";
 import { Seg } from "../ui/bits";
+import PhoneTodos from "../native/Todos";
 import { NotLoaded } from "../ui/NotLoaded";
+import { usePhone } from "../ui/phone";
 import { Choice } from "../ui/form";
 import { NotesBody } from "../ui/NotesBody";
 import { Screen } from "../ui/Screen";
@@ -14,7 +16,9 @@ import { Busy } from "../ui/Busy";
 
 const VIEWS: [TodoView, string][] = [["open", "Open"], ["plan", "Plan"], ["done", "Done"]];
 
-export default function Todos() {
+export default function Todos() { return usePhone() ? <PhoneTodos /> : <PageTodos />; }
+
+function PageTodos() {
   const p = useLocalSearchParams<{ view?: string; who?: string }>();
   const router = useRouter();
   const say = useSay();

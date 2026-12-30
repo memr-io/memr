@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Keyboard, Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addDays } from "../core/feed";
 import { entryPath } from "../core/markdown";
@@ -24,6 +24,7 @@ import { DateField, GrowInput, Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useSay } from "../ui/status";
 import { PickOne, SuggestInput } from "../ui/Suggest";
+import { useLeave } from "../ui/nav-trail";
 import { size, useTheme } from "../ui/theme";
 import { journalBox } from "../ui/timeline-view";
 import { Sheet } from "./Sheet";
@@ -36,6 +37,7 @@ export default function AddSheet() {
   const p = useLocalSearchParams<{ kinds?: string; parent?: string; into?: string; event?: string; start?: string; end?: string; first?: string; text?: string }>();
   const t = useTheme();
   const router = useRouter();
+  const leave = useLeave();
   const say = useSay();
   const qc = useQueryClient();
   const now = today();
@@ -87,10 +89,12 @@ export default function AddSheet() {
     onSuccess: (id) => {
       haptic.good();
       say(journal ? "Added to your journal" : p.event ? "Task added" : "Added");
-      router.back();
-      // a new note is opened to write in; a to-do joins the list one was looking at
       if (onlyJournal) journalBox.saved?.();
-      else if (anyNote) router.push(entryPath(journal ? "event" : kind, id) as never);
+      // a new note is opened to write in; a to-do joins the list one was looking at
+      const page = anyNote && !onlyJournal ? entryPath(journal ? "event" : kind, id) : null;
+      if (page && Platform.OS === "web") return router.replace(page as never); // a browser goes back a moment later, and would take the note with it
+      leave();
+      if (page) router.push(page as never);
     },
     onError: () => haptic.bad(),
     onSettled: () => qc.invalidateQueries(),

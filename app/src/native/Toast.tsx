@@ -2,7 +2,7 @@
 // to-do ticked off offers Undo there.
 import { usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Pressable, StyleSheet, Text } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TABS } from "../core/routes";
 import { haptic } from "../ui/haptics";
@@ -23,7 +23,7 @@ export function Toast() {
   const at = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (status) { setShown(status); if (status.error) haptic.bad(); }
-    const a = Animated.timing(at, { toValue: status ? 1 : 0, duration: status ? 180 : 140, useNativeDriver: true });
+    const a = Animated.timing(at, { toValue: status ? 1 : 0, duration: status ? 180 : 140, useNativeDriver: Platform.OS !== "web" });
     a.start(({ finished }) => { if (finished && !status) setShown(null); });
     return () => a.stop();
   }, [status, at]);

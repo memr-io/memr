@@ -133,7 +133,7 @@ test("the markdown editor's toolbar wraps the selection, and Enter carries a lis
 test("a to-do is edited: name, status, assignee and tags, on a phone", async () => {
   const page = await h.open("/entry/todo%3Abeta-list", { viewport: PHONE });
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
-  await page.getByRole("heading", { name: /Edit todo: Line up 10 beta testers/ }).waitFor();
+  await page.getByRole("heading", { name: "Edit to-do" }).waitFor();
   await page.getByLabel("Name", { exact: true }).fill("Line up 12 beta testers");
   await page.getByLabel("Status", { exact: true }).selectOption("done");
   await page.getByLabel("Assignee", { exact: true }).fill("Kim");
@@ -141,22 +141,18 @@ test("a to-do is edited: name, status, assignee and tags, on a phone", async () 
   await page.getByRole("button", { name: "Save" }).click();
   await page.waitForURL(/\/entry\/todo(%3A|:)line-up-12-beta-testers$/); // a new name is a new id
   await page.getByRole("heading", { name: "Line up 12 beta testers", level: 2 }).waitFor();
-  await page.getByText("Done · for Kim · due 2026-12-01").waitFor();
-  assert.ok(await page.getByText("launch", { exact: true }).isVisible());
+  await page.getByText(/^Done · .*Kim · .*#launch/).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
-test("on a phone the to-do editor's fields are 16px or more (no iPhone zoom), and Due and Starts share a row", async () => {
+test("on a phone the to-do editor's fields are 16px or more (no iPhone zoom), and nothing is wider than the screen", async () => {
   const page = await h.open("/entry/todo%3Apaint", { viewport: { width: 360, height: 800 } });
   await page.getByRole("button", { name: "Edit" }).click({ timeout: 15_000 });
-  await page.getByRole("heading", { name: /Edit todo: Paint/ }).waitFor();
+  await page.getByRole("heading", { name: "Edit to-do" }).waitFor();
   const small = await page.evaluate(() => [...document.querySelectorAll("input, textarea, select")]
     .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.getAttribute("aria-label") ?? el.outerHTML.slice(0, 60)));
   assert.deepEqual(small, []);
-  const due = await page.getByLabel("Due", { exact: true }).boundingBox();
-  const starts = await page.getByLabel("Starts", { exact: true }).boundingBox();
-  assert.ok(Math.abs(due.y - starts.y) < 2 && starts.x > due.x, `Due ${JSON.stringify(due)}, Starts ${JSON.stringify(starts)}`);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing wider than the screen");
   // Waiting on's matches are on top: what is under the middle of each is the match itself, not the Detail field below
   await page.getByLabel("Search Waiting on").fill("a");

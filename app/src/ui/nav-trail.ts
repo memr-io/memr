@@ -23,6 +23,14 @@ export function useRecordTrail() {
   }, [href]);
 }
 
+/** Leaves a page or sheet opened over another: to what was there before, or to the to-dos when it was opened from outside. */
+export function useLeave(): () => void {
+  const router = useRouter();
+  const back = useBack();
+  if (Platform.OS !== "web") return () => router.back();
+  return back ?? (() => router.replace("/todos"));
+}
+
 /** Back to the address shown before this one, or null when there is none. On the web it is the browser's own Back, so the
  *  two never disagree; elsewhere it opens that address (and the trail, seeing it again, steps back). */
 export function useBack(): (() => void) | null {

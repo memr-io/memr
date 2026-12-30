@@ -1,5 +1,5 @@
 // What can be done to a lane, behind one "…" at its row's end: a phone has no room for a line of buttons under each.
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { ActionIcon } from "../icons";
 import { NativeMenu } from "../NativeMenu";
 import { touch, type MenuAction } from "../phone";
@@ -9,8 +9,8 @@ export function RowMenu({ name, busy, actions }: { name: string; busy: boolean; 
   const t = useTheme();
   const list = actions.filter((x): x is MenuAction => !!x);
   return (
-    <NativeMenu title={name} options={list.map(({ id, title, danger }) => ({ id, title, danger }))} onPick={(id) => { if (!busy) list.find((x) => x.id === id)?.run(); }}>
-      <View accessible role="button" aria-label={`More for ${name}`} style={{ width: 40, height: touch.target, alignItems: "center", justifyContent: "center" }}><ActionIcon name="more" color={t.ink2} /></View>
+    <NativeMenu title={name} label={`More for ${name}`} options={list.map(({ id, title, danger }) => ({ id, title, danger }))} onPick={(id) => { if (!busy) list.find((x) => x.id === id)?.run(); }}>
+      <View {...(Platform.OS === "web" ? {} : { accessible: true, role: "button" as const, "aria-label": `More for ${name}` })} style={{ width: 40, height: touch.target, alignItems: "center", justifyContent: "center" }}><ActionIcon name="more" color={t.ink2} /></View>
     </NativeMenu>
   );
 }

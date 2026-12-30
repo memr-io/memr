@@ -1,25 +1,25 @@
 // The sheet of namespaces: tap one to show it, or add one where the plan has room.
-import { useRouter } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Platform, View } from "react-native";
 import { Btn, Meta } from "../ui/bits";
 import { Input } from "../ui/form";
 import { haptic } from "../ui/haptics";
 import { useNamespaces } from "../ui/Namespaces";
+import { useLeave } from "../ui/nav-trail";
 import { useTheme } from "../ui/theme";
 import { PickRow } from "./PickRow";
 import { Sheet } from "./Sheet";
 
 export default function NamespacesSheet() {
   const t = useTheme();
-  const router = useRouter();
+  const leave = useLeave();
   const ns = useNamespaces();
   const [name, setName] = useState("");
   const [going, setGoing] = useState("");
   if (!ns) return <Sheet title="Spaces"><Meta>There is only this one.</Meta></Sheet>;
-  const done = (ok: boolean) => { setGoing(""); if (ok) router.back(); };
+  const done = (ok: boolean) => { setGoing(""); if (ok && Platform.OS !== "web") leave(); }; // a browser is on its way to a page read afresh
   const pick = async (id: string) => {
-    if (id === ns.active) return router.back();
+    if (id === ns.active) return leave();
     haptic.tick(); setGoing(id);
     done(await ns.choose(id));
   };

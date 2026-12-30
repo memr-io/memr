@@ -1,18 +1,27 @@
 // Search results: events and notes ranked by meaning and keywords together (whatever the host's find does).
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocalSearchParams } from "expo-router";
+import { Link, useIsFocused, useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 import { laneLook, useLanes } from "../core/lanes";
 import { entryPath } from "../core/markdown";
 import { errorText } from "../core/notes";
 import { api, describeDates, plain, type FindHit } from "../core/shared";
 import { Btn, Meta, Tag, ROW } from "../ui/bits";
+import SearchScreen from "../native/SearchScreen";
+import { usePhone } from "../ui/phone";
 import { Screen } from "../ui/Screen";
 import { size, useTheme } from "../ui/theme";
 import { Busy } from "../ui/Busy";
 import { Marked } from "../ui/Marked";
 
 export default function Search() {
+  const phone = usePhone();
+  // made afresh each time it opens, from the words in the address: a new search is empty, and Back to an old one has its words
+  const focused = useIsFocused();
+  return !phone ? <PageSearch /> : focused ? <SearchScreen /> : null;
+}
+
+function PageSearch() {
   const { q = "" } = useLocalSearchParams<{ q?: string }>();
   const query = q.trim();
   const r = useQuery({ queryKey: ["find", query], queryFn: ({ signal }) => api.find(query, 30, signal), enabled: query.length >= 2 });

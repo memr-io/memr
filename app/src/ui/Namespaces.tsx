@@ -31,7 +31,12 @@ export function useNamespaces() {
 
   const afterSwitch = async () => {
     // Everything on screen belongs to the old namespace: a web page starts afresh, a phone drops its cache.
-    if (Platform.OS === "web") { globalThis.location?.reload(); return; }
+    if (Platform.OS === "web") {
+      // the sheet of spaces is a page here, and not the one to come back to
+      const at = globalThis.location;
+      if (at?.pathname.endsWith("/namespaces")) at.replace(at.pathname.replace(/namespaces$/, "todos")); else at?.reload();
+      return;
+    }
     ext().invalidate?.();
     await qc.resetQueries();
   };

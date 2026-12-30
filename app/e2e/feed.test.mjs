@@ -26,7 +26,7 @@ test("the timeline lists events by year, newest first, with what is coming up on
 });
 
 test("search from the header lists matching entries and opens one", async () => {
-  const page = await h.open("/todos", { viewport: PHONE });
+  const page = await h.open("/todos");
   const box = page.getByLabel("Search events, people and places");
   await box.waitFor({ timeout: 15_000 });
   await box.fill("beta");
@@ -40,8 +40,26 @@ test("search from the header lists matching entries and opens one", async () => 
   await page.close();
 });
 
+test("on a phone search is a page of its own: it lists as one types, Back from a hit has the words, and a new search is empty", async () => {
+  const page = await h.open("/todos", { viewport: PHONE });
+  await page.getByRole("button", { name: "Search", exact: true }).click({ timeout: 15_000 });
+  const box = page.getByLabel("Search events, people and places");
+  await box.fill("beta");
+  await page.getByRole("link", { name: /^Beta program/ }).click();
+  await page.getByRole("heading", { name: "Beta program", level: 2 }).waitFor();
+  await page.getByRole("button", { name: "Back", exact: true }).filter({ visible: true }).click();
+  await page.getByRole("link", { name: /^Beta program/ }).waitFor();
+  assert.equal(await box.inputValue(), "beta");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("heading", { name: "To-dos" }).waitFor();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  assert.equal(await box.inputValue(), "");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a search hit shows the words around what matched, and Back from it goes to the search", async () => {
-  const page = await h.open("/notes/project:acme", { viewport: PHONE });
+  const page = await h.open("/notes/project:acme", {});
   await page.getByRole("heading", { name: "Acme Notes", level: 2 }).waitFor({ timeout: 15_000 });
   const box = page.getByLabel("Search events, people and places");
   await box.fill("beta");

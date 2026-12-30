@@ -11,10 +11,12 @@ import { Busy } from "../ui/Busy";
 import { EventRow } from "../ui/EventRow";
 import { NotLoaded } from "../ui/NotLoaded";
 import { touch } from "../ui/phone";
-import { useRefresh } from "../ui/PhoneScreen.native";
+import { useRefresh } from "../ui/PhoneScreen";
 import { useTheme } from "../ui/theme";
-import type { FeedProps } from "../ui/PhoneFeed";
 import { RAIL, YearRail, type RailRef } from "./YearRail";
+
+/** `past` and `upcoming` in the order they are shown (core/feed.ts, feedOrder). */
+export type FeedProps = { past: EventSummary[]; upcoming: EventSummary[]; counts: Record<string, number>; loading: boolean; error: unknown; onRetry: () => void };
 
 type Line = { stop: number; year?: string; title: string; e?: undefined } | { stop: number; year?: string; e: EventSummary };
 

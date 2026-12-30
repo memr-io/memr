@@ -116,16 +116,14 @@ test("a page shows the page tree beside it on wide screens, its branch open and 
   await page.close();
 });
 
-test("on a phone the page tree is behind a button", async () => {
+test("on a phone a page has a bar with Back and no tabs under it, and opened from outside Back is the to-dos", async () => {
   const page = await h.open("/notes/project%3Abeta", { viewport: PHONE });
   await page.getByRole("heading", { name: "Beta program", level: 2 }).waitFor({ timeout: 15_000 });
   assert.equal(await page.getByRole("navigation", { name: "Note tree" }).count(), 0);
-  await page.getByRole("button", { name: "Note tree" }).click();
-  const tree = page.getByRole("navigation", { name: "Note tree" });
-  await tree.getByRole("link", { name: "Acme Notes" }).waitFor();
-  assert.equal(await tree.getByRole("link", { name: "Beta program" }).getAttribute("aria-current"), "page");
-  await page.getByRole("button", { name: "Hide note tree" }).click();
-  await tree.waitFor({ state: "detached" });
+  assert.equal(await page.getByTestId("tabbar").count(), 0);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.waitForURL(/\/todos$/);
+  await page.getByTestId("tabbar").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -384,16 +382,47 @@ test("the Notes tab opens beside its explorer, and opening an entry from it chan
   await page.close();
 });
 
-test("on a phone the Notes tab's explorer fills the screen and a note's page has it behind a button", async () => {
+test("on a phone the Notes tab's explorer fills the screen, and its tab goes back to it from a note left open", async () => {
   const page = await h.open("/notes", { viewport: PHONE });
   const tree = page.getByRole("navigation", { name: "Note tree" });
-  await tree.getByRole("link", { name: "Acme Notes" }).waitFor({ timeout: 15_000 });
+  await tree.getByRole("link", { name: /^Acme Notes/ }).waitFor({ timeout: 15_000 });
   await tree.getByRole("button", { name: "Topics, 1" }).click();
   await tree.getByRole("link", { name: "MCP connectors" }).click();
   await page.getByRole("heading", { name: "MCP connectors", level: 2 }).waitFor();
-  assert.equal(await page.getByRole("navigation", { name: "Note tree" }).count(), 0);
-  await page.getByRole("button", { name: "Note tree" }).click();
-  assert.equal(await page.getByRole("navigation", { name: "Note tree" }).getByRole("link", { name: "MCP connectors" }).getAttribute("aria-current"), "page");
+  await page.goto(new URL("/notes/project%3Abeta", page.url()).href);
+  await page.getByRole("button", { name: "Back", exact: true }).click({ timeout: 15_000 });
+  await page.getByTestId("tabbar").getByRole("tab", { name: "Notes" }).click();
+  await tree.getByRole("link", { name: /^Acme Notes/ }).waitFor();
+  assert.match(page.url(), /\/notes$/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone a to-do is added from the bar's plus, whose form is empty the next time", async () => {
+  const page = await h.open("/todos", { viewport: PHONE });
+  const name = page.getByRole("textbox", { name: "Name" });
+  await page.getByRole("button", { name: "Add a to-do" }).click({ timeout: 15_000 });
+  await name.fill("Buy screws");
+  await name.press("Enter");
+  await page.getByRole("link", { name: /^Buy screws/ }).waitFor();
+  await page.getByRole("button", { name: "Add a to-do" }).click();
+  assert.equal(await name.inputValue(), "");
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.waitForURL(/\/todos$/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("on a phone Settings is a list of pages, and an address that names a section opens it", async () => {
+  const page = await h.open("/settings", { viewport: PHONE });
+  await page.getByRole("link", { name: "Lanes" }).click({ timeout: 15_000 });
+  await page.waitForURL(/\/section\/lanes$/);
+  await page.getByRole("heading", { name: "Lanes", level: 2 }).waitFor();
+  await page.goto(new URL("/settings?tab=about", page.url()).href);
+  await page.waitForURL(/\/section\/about$/);
+  // and a window made wide has it as one page again
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForURL(/\/settings\?tab=about$/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

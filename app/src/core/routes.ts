@@ -9,6 +9,8 @@
 //   /pages/..., /people     old addresses: they redirect to /notes
 //   /event/<id>, /entry/<id>  one event, one note of any kind
 //   /changes, /settings, /search?q=
+// and, for the phone's look (the phone app, and a narrow browser window):
+//   /section/<id> one section of Settings, /add, /namespaces, /timeline-options, /section-sheet/<id> its sheets
 
 export type Tab = "todos" | "notes" | "timeline" | "changes" | "settings";
 
@@ -23,7 +25,11 @@ export const TABS: { tab: Tab; route: string; label: string }[] = [
 ];
 
 /** Screens that are opened from a view rather than being one: no tab of their own. */
-export const UNTABBED = ["index", "search", "event", "entry", "pages", "people"];
+export const UNTABBED = ["index", "search", "event", "entry", "pages", "people", "add", "namespaces", "section/[id]", "section-sheet/[id]", "timeline-options"];
+
+/** Where a view starts, which has its tab and so needs no Back. */
+const VIEWS = new Set(["/", ...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/timeline/journal"]);
+export const isView = (path: string): boolean => VIEWS.has(path);
 
 /** Where an address in the old app's form (a bookmark, a link an assistant wrote) goes in the new app. */
 export function fromLegacy(search: string, hash: string): string {

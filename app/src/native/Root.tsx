@@ -7,7 +7,7 @@ import { Platform } from "react-native";
 import { useReadAgain } from "../core/again";
 import { AppRoot } from "../ui/AppRoot";
 import { PhoneApp } from "../ui/phone";
-import { HeaderButton } from "../ui/PhoneScreen.native";
+import { HeaderButton } from "../ui/PhoneScreen";
 import { StatusProvider } from "../ui/status";
 import { useTheme } from "../ui/theme";
 import { Toast } from "./Toast";

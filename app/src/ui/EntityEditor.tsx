@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { errorText } from "../core/notes";
 import { entryPath } from "../core/markdown";
 import { useFormOpen } from "../core/live";
@@ -83,7 +83,7 @@ function DeleteOrMerge({ en, onProblems, leave }: { en: EntityDetail; onProblems
       await qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(en.id) });
       const home = isLifeEntity(en.kind) ? `/notes?type=${en.kind}` : en.kind === "todo" ? "/todos" : "/notes";
       const to = (t?.parent ? entryPath(t.parent.kind, t.parent.id) : home) as never;
-      if (phone) leave(() => router.dismissTo(to)); else router.replace(to);
+      if (phone) leave(() => (Platform.OS === "web" ? router.replace(to) : router.dismissTo(to))); else router.replace(to);
     } catch (err) {
       onProblems(err instanceof ApiError ? err.problems : [errorText(err)]);
     } finally {

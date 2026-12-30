@@ -4,8 +4,8 @@ import { useQueries } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { caps, hasUsageReport } from "../core/shared";
-import { Choice } from "../ui/form";
-import { useWide } from "../ui/layout";
+import SettingsList from "../native/SettingsList";
+import { usePhone } from "../ui/phone";
 import { Screen } from "../ui/Screen";
 import { LanesTab } from "../ui/settings/Lanes";
 import { AboutTab, ConnectTab, DataTab, MemrioTab } from "../ui/settings/SelfHost";
@@ -37,19 +37,19 @@ export function settingsTabs(host: Tab[] = hostTabs): Tab[] {
   ];
 }
 
-export default function Settings() {
+export default function Settings() { return usePhone() ? <SettingsList /> : <PageSettings />; }
+
+function PageSettings() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const router = useRouter();
-  const wide = useWide();
   const tabs = settingsTabs(useHostTabs());
   const cur = tabs.find((x) => x.id === tab) ?? tabs[0];
   const go = (id: string) => router.setParams({ tab: id === tabs[0].id ? undefined : id });
-  // Wide screens list the sections down the side, as system settings do; a phone picks one from a menu above it.
+  // The sections are down the side, as system settings have them; a narrow window has them as a list of pages (native/SettingsList.tsx).
   return (
     <Screen title="Settings">
-      <View style={wide ? styles.split : styles.stack}>
-        {wide ? <Sections tabs={tabs} cur={cur.id} onPick={go} />
-          : <Choice label="Settings section" value={cur.id} options={tabs.map((x) => [x.id, x.label] as [string, string])} onChange={go} />}
+      <View style={styles.split}>
+        <Sections tabs={tabs} cur={cur.id} onPick={go} />
         <View style={styles.body}><cur.Body key={cur.id} /></View>
       </View>
     </Screen>
@@ -75,7 +75,6 @@ function Sections({ tabs, cur, onPick }: { tabs: Tab[]; cur: string; onPick: (id
 
 const styles = StyleSheet.create({
   split: { flexDirection: "row", gap: 24, alignItems: "flex-start" },
-  stack: { gap: 12 },
   body: { flex: 1, gap: 8, minWidth: 0 },
   sections: { width: 160, borderRightWidth: StyleSheet.hairlineWidth, paddingVertical: 2 },
   section: { borderLeftWidth: 2, paddingHorizontal: 12, paddingVertical: 6 },

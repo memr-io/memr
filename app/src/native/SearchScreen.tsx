@@ -13,16 +13,20 @@ import { ActionIcon } from "../ui/icons";
 import { Marked } from "../ui/Marked";
 import { NotLoaded } from "../ui/NotLoaded";
 import { touch } from "../ui/phone";
+import { useLeave } from "../ui/nav-trail";
 import { size, useTheme } from "../ui/theme";
 
 export default function SearchScreen() {
   const p = useLocalSearchParams<{ q?: string }>();
   const t = useTheme();
   const router = useRouter();
+  const leave = useLeave();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState(p.q ?? "");
   const [query, setQuery] = useState(text.trim()); // the text after a pause
   useEffect(() => { const id = setTimeout(() => setQuery(text.trim()), 250); return () => clearTimeout(id); }, [text]);
+  // a browser keeps the words in the address, for Back and a page read again
+  useEffect(() => { if (Platform.OS === "web" && query !== (p.q ?? "")) router.setParams({ q: query || undefined }); }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
   const asked = query.length >= 2;
   const r = useQuery({ queryKey: ["find", query], queryFn: ({ signal }) => api.find(query, 30, signal), enabled: asked, placeholderData: keepPreviousData, staleTime: 10_000 });
   const hits = asked ? r.data ?? [] : [];
@@ -35,7 +39,7 @@ export default function SearchScreen() {
           <TextInput autoFocus={!p.q} value={text} onChangeText={setText} onSubmitEditing={() => setQuery(text.trim())} placeholder="Search" placeholderTextColor={t.muted} accessibilityLabel="Search events, people and places"
             autoCorrect={false} autoCapitalize="none" spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" selectionColor={t.accent} style={[styles.input, { color: t.ink }]} />
         </View>
-        <Pressable role="button" onPress={() => router.back()} hitSlop={8} style={({ pressed }) => ({ minHeight: touch.target, justifyContent: "center", opacity: pressed ? 0.5 : 1 })}><Text style={{ color: t.accent, fontSize: 17 }}>Cancel</Text></Pressable>
+        <Pressable role="button" onPress={() => leave()} hitSlop={8} style={({ pressed }) => ({ minHeight: touch.target, justifyContent: "center", opacity: pressed ? 0.5 : 1 })}><Text style={{ color: t.accent, fontSize: 17 }}>Cancel</Text></Pressable>
       </View>
       <FlatList data={hits} keyExtractor={(h) => h.id} renderItem={({ item }) => <Hit h={item} query={query} />} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingHorizontal: touch.pad, paddingBottom: 24 + insets.bottom }}
@@ -66,5 +70,6 @@ function Hit({ h, query }: { h: FindHit; query: string }) {
 const styles = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: touch.pad, paddingVertical: 6 },
   box: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 12, paddingHorizontal: 12, minHeight: 42 },
-  input: { flex: 1, fontSize: 17, paddingVertical: 8 },
+  // the box around it is what looks like the field, so a browser's ring around the words alone is left out
+  input: { flex: 1, minWidth: 0, fontSize: 17, paddingVertical: 8, ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}) },
 });

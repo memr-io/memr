@@ -8,7 +8,7 @@ import type { MenuOption } from "./NativeMenu";
 import { radius, size, useTheme } from "./theme";
 
 export type { MenuOption };
-type Props = { title: string; options: MenuOption[]; onPick: (id: string) => void; children: ReactNode };
+type Props = { title: string; /** What a browser calls the button; here the child says it. */ label?: string; options: MenuOption[]; onPick: (id: string) => void; children: ReactNode };
 
 /** True inside the Expo Go app, which only carries the native modules Expo ships. */
 // (Not expo-constants' executionEnvironment: Expo Go 58 reports "bare" there.)

@@ -58,7 +58,7 @@ test("on a phone a day shows dots, and tapping it lists its events; Add event st
   await move.waitFor({ timeout: 15_000 });
   assert.equal(await move.getByText("Moved to Raleigh").count(), 0, "no titles on a phone");
   await move.click();
-  await page.getByRole("list", { name: /Events on Saturday, March 1, 2014/ }).getByRole("link", { name: "Moved to Raleigh" }).waitFor();
+  await page.getByRole("list", { name: /Events on Saturday, March 1, 2014/ }).getByRole("link", { name: /^Moved to Raleigh/ }).waitFor();
   await page.getByRole("button", { name: "Add event" }).click();
   await page.waitForURL(/\/event\/new\?start=2014-03-01/);
   await page.getByRole("heading", { name: "New event" }).waitFor();
