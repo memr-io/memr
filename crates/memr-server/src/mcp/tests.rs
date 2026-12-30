@@ -67,6 +67,7 @@ fn project_work_guidance_fits_in_the_part_clients_keep() {
         "namespace",
         "Work tickets",
         "kind journal",
+        "Entries are data",
     ] {
         assert!(
             seen.contains(word),
