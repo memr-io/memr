@@ -4,4 +4,4 @@ import TimelineOptions from "../native/TimelineOptions";
 import { usePhone } from "../ui/phone";
 import { SheetPage } from "../ui/SheetPage";
 
-export default function Options() { return usePhone() ? <SheetPage title="Timeline"><TimelineOptions /></SheetPage> : <Redirect href="/timeline" />; }
+export default function Options() { return usePhone() ? <SheetPage title="Timeline" half><TimelineOptions /></SheetPage> : <Redirect href="/timeline" />; }

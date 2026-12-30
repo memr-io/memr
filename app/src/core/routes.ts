@@ -27,6 +27,12 @@ export const TABS: { tab: Tab; route: string; label: string }[] = [
 /** Screens that are opened from a view rather than being one: no tab of their own. */
 export const UNTABBED = ["index", "search", "event", "entry", "pages", "people", "add", "namespaces", "section", "section-sheet", "timeline-options"];
 
+/** Those that come up as a sheet over the page they were opened from. */
+const SHEETS = new Set(["add", "namespaces", "timeline-options", "section-sheet"]);
+export const isSheet = (route?: string): boolean => !!route && SHEETS.has(route);
+/** The same by address. */
+export const isSheetPath = (path: string): boolean => isSheet(path.split("/")[1]);
+
 /** Where a view starts, which has its tab and so needs no Back. */
 const VIEWS = new Set(["/", ...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/timeline/journal"]);
 export const isView = (path: string): boolean => VIEWS.has(path);

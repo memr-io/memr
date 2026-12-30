@@ -8,7 +8,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps, ext } from "../core/shared";
 import { useReadAgain } from "../core/again";
-import { TABS, UNTABBED, isView } from "../core/routes";
+import { TABS, UNTABBED, isSheet, isSheetPath, isView } from "../core/routes";
 import { Toast } from "../native/Toast";
 import { OutIcon, TabIcon } from "./icons";
 import { useWide } from "./layout";
@@ -19,6 +19,7 @@ import { SearchBox } from "./SearchBox";
 import { useRecordTrail } from "./nav-trail";
 import { PhoneApp } from "./phone";
 import { size, useTheme } from "./theme";
+import { Scene, underSheet } from "./under";
 
 export function Shell() {
   const t = useTheme();
@@ -36,6 +37,7 @@ export function Shell() {
         <Tabs
           backBehavior="history"
           tabBar={(props) => <Bar {...props} wide={wide} />}
+          screenLayout={({ route, navigation, children }) => <Scene id={route.key} nav={navigation}>{children}</Scene>}
           screenOptions={{
             headerShown: false,
             // on Android the bar otherwise rides up above the keyboard and covers what is being typed
@@ -65,7 +67,7 @@ export function Shell() {
               tabBarIcon: ({ color }) => <TabIcon tab={x.tab} size={wide ? 20 : 23} color={String(color)} />,
             }} />
           ))}
-          {UNTABBED.map((name) => <Tabs.Screen key={name} name={name} options={{ href: null }} />)}
+          {UNTABBED.map((name) => <Tabs.Screen key={name} name={name} options={{ href: null, ...(isSheet(name) ? { sceneStyle: { backgroundColor: "transparent" } } : {}) }} />)}
         </Tabs>
       </View>
       {wide ? <StatusLine /> : <Toast />}
@@ -80,13 +82,16 @@ export function Shell() {
 function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
   const t = useTheme();
   const links = wide ? ext().links ?? [] : [];
-  const path = usePathname();
-  if (!wide && !isView(path)) return null;
+  // under a sheet the bar stays as it was for the page there, with that page's view lit
+  const path = usePathname(), last = useRef("");
+  if (!isSheetPath(path)) last.current = path;
+  if (!wide && !isView(last.current)) return null;
+  const { state } = props, under = underSheet(state), at = state.routes.findIndex((r) => r.key === under);
   return (
     <View role="navigation" aria-label="Views" testID={wide ? "sidebar" : "tabbar"}
       style={[{ backgroundColor: t.surface, borderColor: t.grid }, wide ? styles.side : styles.bottom]}>
       <View style={wide ? undefined : styles.row}>
-        <BottomTabBar {...props} />
+        <BottomTabBar {...props} state={at < 0 ? state : { ...state, index: at }} />
         {links.map((x) => (
           <Link key={x.href} href={x.href as never} asChild>
             <Pressable accessibilityRole="link" style={styles.sideLink}>
