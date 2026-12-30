@@ -426,3 +426,33 @@ test("on a phone Settings is a list of pages, and an address that names a sectio
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("in a narrow window adding comes up over the page, which stays in sight but out of reach; Escape, a press beside, a drag down and Back close it", async () => {
+  const page = await h.open("/todos", { viewport: PHONE });
+  const sheet = page.getByTestId("sheet");
+  const list = page.getByText("Hang drywall", { exact: true }).first();
+  const open = async () => { await page.getByRole("button", { name: "Add a to-do" }).click(); await sheet.waitFor(); };
+  await list.waitFor();
+  await open();
+  assert.ok(await list.isVisible(), "the list shows behind the sheet");
+  assert.equal(await list.evaluate((e) => !!e.closest("[inert]")), true, "and cannot be reached");
+  assert.match(page.url(), /\/add\?/);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await page.waitForURL(/\/todos$/);
+  assert.equal(await list.evaluate((e) => !!e.closest("[inert]")), false);
+  await open();
+  await page.mouse.click(195, 60);
+  await sheet.waitFor({ state: "detached" });
+  await open();
+  await page.waitForTimeout(400); // risen
+  const at = await sheet.boundingBox();
+  await page.mouse.move(195, at.y + 10); await page.mouse.down(); await page.mouse.move(195, at.y + 90, { steps: 4 }); await page.mouse.move(195, at.y + 200, { steps: 4 }); await page.mouse.up();
+  await sheet.waitFor({ state: "detached" });
+  await page.waitForURL(/\/todos$/);
+  await open();
+  await page.goBack();
+  await sheet.waitFor({ state: "detached" });
+  assert.ok(await list.isVisible());
+  await page.close();
+});
