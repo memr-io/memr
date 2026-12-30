@@ -23,12 +23,23 @@ export function useRecordTrail() {
   }, [href]);
 }
 
-/** Leaves a page or sheet opened over another: to what was there before, or to the to-dos when it was opened from outside. */
-export function useLeave(): () => void {
+/** The browser's own count of the page on screen, where it has one: an address that only sent the person on (an old link, an emailed invite) is
+ *  in the trail but was never a visit, and going back past the first would leave the app. */
+const visitNo = (): number | undefined => (globalThis as { navigation?: { currentEntry?: { index: number } | null } }).navigation?.currentEntry?.index;
+const firstVisit = visitNo();
+
+/** Leaves a page or sheet opened over another: to what was there before, or to the to-dos when it was opened from outside. `pages`: how many
+ *  to leave at once (2: a sheet and the page it was about, which is no more). */
+export function useLeave(): (pages?: unknown) => void {
   const router = useRouter();
-  const back = useBack();
-  if (Platform.OS !== "web") return () => router.back();
-  return back ?? (() => router.replace("/todos"));
+  return (pages) => {
+    const n = typeof pages === "number" ? pages : 1; // (a press hands over its event)
+    if (Platform.OS !== "web") return n > 1 ? router.dismiss(n) : router.back();
+    const now = visitNo();
+    const can = Math.min(trail.length - 1, now === undefined || firstVisit === undefined ? Infinity : now - firstVisit);
+    if (can < 1) return router.replace("/todos");
+    window.history.go(-Math.min(n, can));
+  };
 }
 
 /** Back to the address shown before this one, or null when there is none. On the web it is the browser's own Back, so the

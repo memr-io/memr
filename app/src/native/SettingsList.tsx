@@ -8,10 +8,10 @@ import { Row, RowGroup } from "./Rows";
 
 export default function SettingsList() {
   const router = useRouter();
-  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const { tab, ...rest } = useLocalSearchParams<{ tab?: string }>();
   const tabs = settingsTabs(useHostTabs());
-  // an address that names a section (a link into the app) opens it
-  if (tab) return <Redirect href={`/section/${encodeURIComponent(tab)}` as never} />;
+  // an address that names a section (a link into the app) opens it, with whatever else it says
+  if (tab) return <Redirect href={{ pathname: "/section/[id]", params: { ...rest, id: tab } } as never} />;
   const links = ext().links ?? [];
   return (
     <Screen title="Settings">

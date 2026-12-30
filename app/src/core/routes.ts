@@ -25,7 +25,7 @@ export const TABS: { tab: Tab; route: string; label: string }[] = [
 ];
 
 /** Screens that are opened from a view rather than being one: no tab of their own. */
-export const UNTABBED = ["index", "search", "event", "entry", "pages", "people", "add", "namespaces", "section/[id]", "section-sheet/[id]", "timeline-options"];
+export const UNTABBED = ["index", "search", "event", "entry", "pages", "people", "add", "namespaces", "section", "section-sheet", "timeline-options"];
 
 /** Where a view starts, which has its tab and so needs no Back. */
 const VIEWS = new Set(["/", ...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/timeline/journal"]);
