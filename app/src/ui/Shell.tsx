@@ -8,9 +8,11 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { caps, ext } from "../core/shared";
 import { useReadAgain } from "../core/again";
+import { barColor } from "../core/pwa";
 import { TABS, UNTABBED, isSheet, isSheetPath, isView } from "../core/routes";
 import { Toast } from "../native/Toast";
 import { OutIcon, TabIcon } from "./icons";
+import { useKeyboard } from "./keyboard";
 import { useWide } from "./layout";
 import { Updating } from "./Busy";
 import { StatusLine, StatusProvider } from "./status";
@@ -27,16 +29,18 @@ export function Shell() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const path = usePathname();
+  const typing = useKeyboard(), keyboard = wide ? 0 : typing;
   useRecordTrail();
+  useEffect(() => barColor(wide ? "surface" : "page"), [wide]);
   return (
     <PhoneApp.Provider value={!wide}>
     <StatusProvider>
-    <View style={[styles.root, { backgroundColor: t.page, paddingTop: wide ? insets.top : 0 }]}>
+    <View style={[styles.root, { backgroundColor: t.page, paddingTop: wide ? insets.top : 0, paddingBottom: keyboard }]}>
       {wide ? <Header /> : <PhoneExtras />}
       <View style={styles.body}>
         <Tabs
           backBehavior="history"
-          tabBar={(props) => <Bar {...props} wide={wide} />}
+          tabBar={(props) => <Bar {...props} wide={wide} typing={!!keyboard} />}
           screenLayout={({ route, navigation, children }) => <Scene id={route.key} nav={navigation}>{children}</Scene>}
           screenOptions={{
             headerShown: false,
@@ -79,13 +83,13 @@ export function Shell() {
 
 /** The library's own tab bar inside a landmark, followed on wide screens by the deployment's own links (memr.io: its blog), which are not
  * views of the app; a phone has those in Settings. A page opened from a view covers the phone's bar. */
-function Bar({ wide, ...props }: BottomTabBarProps & { wide: boolean }) {
+function Bar({ wide, typing, ...props }: BottomTabBarProps & { wide: boolean; typing: boolean }) {
   const t = useTheme();
   const links = wide ? ext().links ?? [] : [];
   // under a sheet the bar stays as it was for the page there, with that page's view lit
   const path = usePathname(), last = useRef("");
   if (!isSheetPath(path)) last.current = path;
-  if (!wide && !isView(last.current)) return null;
+  if (!wide && (typing || !isView(last.current))) return null; // (typing: the room above the keyboard is for the page)
   const { state } = props, under = underSheet(state), at = state.routes.findIndex((r) => r.key === under);
   return (
     <View role="navigation" aria-label="Views" testID={wide ? "sidebar" : "tabbar"}

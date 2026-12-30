@@ -7,6 +7,12 @@ import { themes } from "../ui/theme";
 
 const BASE = (process.env.EXPO_BASE_URL ?? "").replace(/\/$/, "");
 
+/** The browser's own bar takes the color of the app's top edge: the header of a wide window, the page itself in the phone's look. */
+export function barColor(edge: "surface" | "page"): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  for (const m of document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")) m.content = themes[m.media.includes("dark") ? "dark" : "light"][edge];
+}
+
 export function installable(): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const head = document.head;

@@ -2,9 +2,10 @@
 // press beside it, Escape, its Close or the browser's Back. It has an address of its own. It is made afresh each time it opens, as a screen
 // left behind here is otherwise kept, with what was typed in it.
 import { useIsFocused } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useDocTitle } from "./doc-title";
+import { useKeyboard } from "./keyboard";
 import { useLeave } from "./nav-trail";
 import { HeaderButton } from "./PhoneScreen";
 import { useTheme } from "./theme";
@@ -17,20 +18,6 @@ export function SheetPage(p: Props) {
 }
 
 const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/** How much of the window's foot the on-screen keyboard covers: the browser moves nothing fixed out of its way. */
-function useKeyboard(): number {
-  const [h, setH] = useState(0);
-  useEffect(() => {
-    const v = typeof window === "undefined" ? null : window.visualViewport;
-    if (!v) return;
-    const see = () => setH(v.scale > 1.01 ? 0 : Math.max(0, Math.round(window.innerHeight - v.height - v.offsetTop)));
-    see();
-    v.addEventListener("resize", see); v.addEventListener("scroll", see);
-    return () => { v.removeEventListener("resize", see); v.removeEventListener("scroll", see); };
-  }, []);
-  return h;
-}
 
 function Raised({ title, half, children }: Props) {
   const t = useTheme();

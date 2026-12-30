@@ -1,6 +1,6 @@
 // The page a sheet came up over, in a browser's phone look: it stays in sight, though nothing on it can be reached, and its view's tab stays
 // lit. The tab navigator hides every screen but the one in use (display: none), so the rule below shows that one again.
-import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { isSheet } from "../core/routes";
 
@@ -40,6 +40,25 @@ export function Scene({ id, nav, children }: { id: string; nav: Nav; children: R
     while (e && e.style.display !== "none") e = e.parentElement;
     e?.setAttribute("data-under", "");
     return () => e?.removeAttribute("data-under");
+  }, [under]);
+  // the keyboard's place on the page: the browser forgets it while the page cannot be reached. Not a field: that would raise a phone's keyboard
+  const place = useRef<HTMLElement | null>(null), was = useRef(false);
+  useEffect(() => {
+    const e = el.current as unknown as HTMLElement | null;
+    if (Platform.OS !== "web" || !e) return;
+    const see = (ev: FocusEvent) => { const e = ev.target as HTMLElement; place.current = e.closest<HTMLElement>("a, button, [role=button], [role=link]") ?? e; }; // (a press lands on the icon in a button)
+    e.addEventListener("focusin", see);
+    return () => e.removeEventListener("focusin", see);
+  }, []);
+  useEffect(() => {
+    const back = was.current && !under;
+    was.current = under;
+    if (!back) return;
+    const id = setTimeout(() => {
+      const e = place.current;
+      if (e?.isConnected && document.activeElement === document.body && !e.matches("input, textarea, [contenteditable]")) e.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(id);
   }, [under]);
   return <View ref={el} style={styles.fill} aria-hidden={under || undefined}>{children}</View>;
 }
