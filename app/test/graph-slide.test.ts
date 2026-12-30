@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DECELERATION, glideCurve, flingSpeed, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
+import { DECELERATION, TOP_SPEED, glideCurve, flingSpeed, nearestDot, sameWin, needsDrawing, slideTo, type Win } from "../src/core/graph-slide.ts";
 import { buildScene, estimate } from "../src/core/graph-scene.ts";
 
 const W = 400;
@@ -22,7 +22,8 @@ test("a swipe has the speed it ended with; one held still first, or a creep, has
   assert.ok(Math.abs(flingSpeed(at(-2), 195, W) + 2) < 1e-9);
   assert.equal(flingSpeed(at(1.5), 300, W), 0, "held before lifting");
   assert.equal(flingSpeed(at(0.05), 195, W), 0);
-  assert.equal(flingSpeed(at(50), 195, W), W / 140, "never faster than it can be drawn");
+  assert.equal(flingSpeed(at(50), 195, W), W / TOP_SPEED, "never faster than it can be drawn");
+  assert.ok(1 / (1 - DECELERATION) / TOP_SPEED < 4.6, "the hardest swipe stays inside what a phone draws around the graph");
   assert.equal(flingSpeed([], 0, W), 0);
   assert.equal(flingSpeed([{ t: 5, x: 9 }], 6, W), 0);
 });

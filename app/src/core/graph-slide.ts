@@ -10,17 +10,19 @@ export function nearestDot<D extends { cx: number; y: number }>(dots: readonly D
 
 /** How a glide slows, per ms: the rate of React Native's scroll views. */
 export const DECELERATION = 0.998;
+/** The hardest swipe crosses the graph's width in this many ms. It then goes 1 / (1 - DECELERATION) / TOP_SPEED = 4.5 widths, just inside
+ *  what a phone draws around a resting graph (REACH in LifeGraph), so a swipe from rest needs no drawing on its way. */
+export const TOP_SPEED = 110;
 /** Where a finger was (`x`, pixels) at a time (`t`, ms). */
 export interface Moved { t: number; x: number }
 /** How fast a finger was going as it lifted at `now`, in pixels per ms: over its last tenth of a second, so one uneven step does
- *  not decide it. 0 when it had stopped first, or was only creeping; and no faster than the width `W` in 140 ms, about what the next
- *  drawing can keep up with. */
+ *  not decide it. 0 when it had stopped first, or was only creeping; and no faster than the width `W` in TOP_SPEED ms. */
 export function flingSpeed(moves: readonly Moved[], now: number, W: number): number {
   const late = moves.filter((m) => now - m.t <= 100);
   const first = late[0], last = late[late.length - 1];
   if (!first || last.t <= first.t || now - last.t > 60) return 0;
   const v = (last.x - first.x) / (last.t - first.t);
-  return Math.abs(v) < 0.1 ? 0 : Math.max(-W / 140, Math.min(W / 140, v));
+  return Math.abs(v) < 0.1 ? 0 : Math.max(-W / TOP_SPEED, Math.min(W / TOP_SPEED, v));
 }
 
 /** A glide let go at `velocity` (pixels per ms) that has `room` pixels to go: how far, for how long, and along what curve. It slows at the
