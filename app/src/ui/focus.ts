@@ -7,11 +7,15 @@ import { themes } from "./theme";
 export const FOCUS_CSS = `:focus-visible { outline: 2px solid ${themes.light.accent}; outline-offset: 2px; }
 @media (prefers-color-scheme: dark) { :focus-visible { outline-color: ${themes.dark.accent}; } }`;
 
+/** What shows past the page's ends when it is pulled: the page's color, not the browser's white. */
+const PAGE_CSS = `html { background-color: ${themes.light.page}; }
+@media (prefers-color-scheme: dark) { html { background-color: ${themes.dark.page}; } }`;
+
 export function focusRing(): void {
   if (Platform.OS !== "web" || typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
   try {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(FOCUS_CSS);
+    sheet.replaceSync(`${FOCUS_CSS}\n${PAGE_CSS}`);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   } catch { /* an old browser keeps its own ring */ }
 }

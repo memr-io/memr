@@ -441,6 +441,7 @@ test("in a narrow window adding comes up over the page, which stays in sight but
   await sheet.waitFor({ state: "detached" });
   await page.waitForURL(/\/todos$/);
   assert.equal(await list.evaluate((e) => !!e.closest("[inert]")), false);
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Add a to-do"); // the keyboard is where it was
   await open();
   await page.mouse.click(195, 60);
   await sheet.waitFor({ state: "detached" });
@@ -454,5 +455,44 @@ test("in a narrow window adding comes up over the page, which stays in sight but
   await page.goBack();
   await sheet.waitFor({ state: "detached" });
   assert.ok(await list.isVisible());
+  await page.close();
+});
+
+test("in a narrow window the page makes room for the on-screen keyboard: the tab bar goes, and a sheet stands on it", async () => {
+  const page = await h.open("/timeline/journal", { viewport: PHONE });
+  const bar = page.getByTestId("tabbar");
+  await bar.waitFor({ timeout: 15_000 });
+  // a desktop browser has no such keyboard: its report of one is made here
+  const keyboard = (px) => page.evaluate((px) => {
+    Object.defineProperty(window.visualViewport, "height", { configurable: true, value: window.innerHeight - px });
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  }, px);
+  await keyboard(300);
+  await bar.waitFor({ state: "detached" });
+  await keyboard(60); // the browser's own bar, not a keyboard
+  await bar.waitFor();
+  await bar.getByRole("tab", { name: "To-dos" }).click();
+  await page.getByRole("button", { name: "Add a to-do" }).click();
+  const sheet = page.getByTestId("sheet");
+  await sheet.waitFor();
+  await keyboard(300);
+  await page.waitForFunction(() => { const r = document.querySelector("[data-testid=sheet]").getBoundingClientRect(); return Math.abs(r.bottom - (window.innerHeight - 300)) < 2 && r.top >= 0; });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the browser's bar and what shows past the page's ends have the page's color, light and dark", async () => {
+  const page = await h.open("/todos", { viewport: PHONE });
+  await page.getByTestId("tabbar").waitFor({ timeout: 15_000 });
+  const colors = () => page.evaluate(() => ({
+    bar: [...document.querySelectorAll("meta[name=theme-color]")].find((m) => matchMedia(m.media).matches).content,
+    past: getComputedStyle(document.documentElement).backgroundColor,
+  }));
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.deepEqual(await colors(), { bar: "#f6f1e7", past: "rgb(246, 241, 231)" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  assert.deepEqual(await colors(), { bar: "#16140f", past: "rgb(22, 20, 15)" });
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForFunction(() => [...document.querySelectorAll("meta[name=theme-color]")].some((m) => m.content === "#1d1a13")); // a wide window's header
   await page.close();
 });
