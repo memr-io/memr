@@ -11,7 +11,7 @@ import ListView from "../app/timeline/index";
 import JournalView from "../app/timeline/journal";
 import { Seg } from "../ui/bits";
 import { KeptViews } from "../ui/KeptViews";
-import { HeaderButton } from "../ui/PhoneScreen.native";
+import { HeaderButton } from "../ui/PhoneScreen";
 import { addSheet, touch } from "../ui/phone";
 import { useTheme } from "../ui/theme";
 import { calendarDay } from "../ui/timeline-view";

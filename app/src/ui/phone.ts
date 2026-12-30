@@ -1,5 +1,6 @@
-// True inside the phone app (memr.io's phone/, whose root is native/Root.tsx): its screens sit in native stacks with the system's
-// header, transitions and sheets, and controls are sized for a finger. False in every browser, narrow ones too, which keep Shell.
+// True where the phone's look is drawn: inside the phone app (memr.io's phone/, whose root is native/Root.tsx), with the system's stacks,
+// headers and sheets, and in a narrow browser window (ui/Shell.tsx), with the same screens under a header of our own. Controls are sized
+// for a finger. False in a wide window.
 import { createContext, useContext } from "react";
 
 export const PhoneApp = createContext(false);

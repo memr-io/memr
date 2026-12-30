@@ -1,22 +1,16 @@
 import { usePathname } from "expo-router";
-import { createContext, useCallback, useRef, type ComponentRef, type ReactNode } from "react";
+import { useCallback, useRef, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { TABS } from "../core/routes";
+import { isView } from "../core/routes";
 import { useDocTitle } from "./doc-title";
 import { useKeyboardRoom } from "./keyboard-room";
 import { useBack } from "./nav-trail";
 import { usePhone, type ScreenChrome } from "./phone";
 import { PhoneScreen } from "./PhoneScreen";
+import { ScreenScroller } from "./scroller";
 import { size, useTheme } from "./theme";
 
-/** Where a view starts: these have their tab, so they need no Back. */
-const VIEWS = new Set([...TABS.map((x) => `/${x.route}`), "/timeline/graph", "/timeline/calendar", "/timeline/journal", "/"]);
-
-/** The screen's scrolling element on the web (react-native-web's ScrollView node), or null: a diagram measures the room to
- *  its right edge from it, to grow past the text column, and a middle-button drag on a diagram scrolls it. */
-export const ScreenScroller = createContext<() => HTMLElement | null>(() => null);
-
-/** A screen's scrolling body with its title. The rest is for the phone app's header (PhoneScreen): a browser's screens draw their own
+/** A screen's scrolling body with its title. The rest is for the phone's header (PhoneScreen): a wide window's screens draw their own
  *  buttons in the page and leave it unused. */
 export function Screen(props: ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode }) {
   return usePhone() ? <PhoneScreen {...props} /> : <PageScreen title={props.title}>{props.children}</PageScreen>;
@@ -31,7 +25,7 @@ function PageScreen({ title, children }: { title: string; children?: ReactNode }
   // Back is easy to miss (an installed app has none). It goes to the screen shown before, whichever view that was (a search,
   // another note), not just one step back inside this view. The view it returns to is still mounted, so it is as it was left.
   const goBack = useBack();
-  const back = !VIEWS.has(path) && goBack;
+  const back = !isView(path) && goBack;
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const room = useKeyboardRoom(scroll);
   const scroller = useCallback(() => {

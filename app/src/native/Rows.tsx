@@ -8,7 +8,7 @@ import { Busy } from "../ui/Busy";
 import { NotLoaded } from "../ui/NotLoaded";
 import { Chevron, OutIcon } from "../ui/icons";
 import { touch, type Action, type MenuAction } from "../ui/phone";
-import { PhoneHeader, useRefresh } from "../ui/PhoneScreen.native";
+import { PhoneHeader, useRefresh } from "../ui/PhoneScreen";
 import { size, useTheme } from "../ui/theme";
 
 /** Rows on one rounded ground, a line between them; a heading over it and a sentence under it. */

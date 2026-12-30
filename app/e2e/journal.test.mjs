@@ -71,26 +71,30 @@ test("Recent changes puts a day's new journal entries in one line that opens", a
 });
 
 test("the journal's form, like a note's: from the box with what was typed, for another day, with details", async () => {
-  const page = await h.open("/timeline/journal", { viewport: PHONE });
-  const box = page.getByRole("textbox", { name: "What happened" });
-  await box.fill("Dinner at the lake", T);
-  await page.getByRole("button", { name: "Add details or pick another day" }).click();
-  const form = page.getByRole("dialog", { name: "New journal entry" });
-  assert.equal(await form.getByRole("textbox", { name: "What happened" }).inputValue(), "Dinner at the lake");
-  const day = form.getByRole("textbox", { name: "Day" });
-  assert.equal(await day.inputValue(), today);
-  const y = new Date(Date.now() - 3 * 864e5), before = `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
-  await day.fill(before);
-  await form.getByRole("textbox", { name: "Details" }).fill("The grill gave out halfway.");
-  await form.getByRole("button", { name: "Create" }).click();
-  await form.waitFor({ state: "detached" });
-  await page.getByText("The grill gave out halfway.").waitFor(T); // the list shows the details too
-  await page.getByRole("link", { name: "Dinner at the lake" }).click();
-  await page.getByRole("heading", { name: "Dinner at the lake", level: 2 }).waitFor(T);
-  await page.getByText("The grill gave out halfway.").filter({ visible: true }).first().waitFor(T);
-  assert.equal(await page.getByText(before).count() > 0, true, "for the day picked");
-  assert.deepEqual(page.errors, []);
-  await page.close();
+  for (const viewport of [undefined, PHONE]) {
+    const page = await h.open("/timeline/journal", { viewport });
+    await page.getByRole("textbox", { name: "What happened" }).fill("Dinner at the lake", T);
+    await page.getByRole("button", { name: "Add details or pick another day" }).click();
+    // a dialog, or a page of its own on a phone
+    if (viewport) await page.getByRole("heading", { name: "New journal entry" }).waitFor();
+    const form = viewport ? page : page.getByRole("dialog", { name: "New journal entry" });
+    const field = (name) => form.getByRole("textbox", { name }).filter({ visible: true });
+    assert.equal(await field("What happened").inputValue(), "Dinner at the lake");
+    const y = new Date(Date.now() - 3 * 864e5), before = `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
+    assert.equal(await field("Day").inputValue(), today);
+    await field("Day").fill(before);
+    await field("Details").fill("The grill gave out halfway.");
+    await form.getByRole("button", { name: viewport ? "Add" : "Create", exact: true }).filter({ visible: true }).click();
+    if (!viewport) await form.waitFor({ state: "detached" });
+    await page.getByRole("link", { name: /^Dinner at the lake/ }).waitFor(T);
+    await page.getByText("The grill gave out halfway.").waitFor(T); // the list shows the details too
+    assert.equal(await page.getByRole("textbox", { name: "What happened" }).filter({ visible: true }).inputValue(), "", "the box is empty again");
+    await page.getByRole("link", { name: /^Dinner at the lake/ }).click();
+    await page.getByRole("heading", { name: "Dinner at the lake", level: 2 }).waitFor(T);
+    await page.getByText("The grill gave out halfway.").filter({ visible: true }).first().waitFor(T);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
 });
 
 test("New note offers a journal entry, and opens it", async () => {

@@ -3,7 +3,7 @@
 // the header once that has scrolled away. What a page can do sits in the header: a button or two, the rest behind "…".
 import { useQueryClient } from "@tanstack/react-query";
 import { Stack, useIsFocused, usePreventRemove, useRouter, useScrollToTop } from "expo-router";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from "react";
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { confirm } from "./confirm";
@@ -12,10 +12,11 @@ import { ActionIcon } from "./icons";
 import { useKeyboardRoom } from "./keyboard-room";
 import { NamespaceButton } from "./Namespaces";
 import { NativeMenu } from "./NativeMenu";
-import type { Action, MenuAction } from "./phone";
+import type { Action, MenuAction, ScreenChrome } from "./phone";
 import { touch } from "./phone";
-import type { PhoneScreenProps } from "./PhoneScreen";
 import { size, useTheme } from "./theme";
+
+export type PhoneScreenProps = ScreenChrome & { title: string; heading?: ReactNode; still?: boolean; bare?: boolean; children?: ReactNode };
 
 const ios = Platform.OS === "ios";
 /** True for the first screen of a tab: no Back, its title in the header, the tab bar under it. */

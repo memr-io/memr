@@ -12,7 +12,7 @@ import { today } from "../../core/today";
 import { Btn, Group, Meta } from "../../ui/bits";
 import { NotLoaded } from "../../ui/NotLoaded";
 import { usePhone } from "../../ui/phone";
-import { PhoneFeed } from "../../ui/PhoneFeed";
+import { PhoneFeed } from "../../native/Feed";
 import { useTimelineView } from "../../ui/timeline-view";
 import { EventRow as Item } from "../../ui/EventRow";
 import { LanePicker, useLanesOff } from "../../ui/LanePicker";

@@ -1,6 +1,6 @@
 // The timeline's sheet: which lanes show, how much detail, the list's order, and zoom for a hand that cannot pinch. It covers half the
 // screen and leaves the rest lit, so each change is seen as it is made.
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { allLanesOff } from "../core/lane-filter";
@@ -10,6 +10,7 @@ import { Btn, Seg } from "../ui/bits";
 import { haptic } from "../ui/haptics";
 import { setLanesOff, switchLane, useLanesOff, usePickerLanes } from "../ui/LanePicker";
 import { NamespaceButton } from "../ui/Namespaces";
+import { useLeave } from "../ui/nav-trail";
 import { size, useTheme } from "../ui/theme";
 import { graph, setTimelineView, useTimelineView } from "../ui/timeline-view";
 import { PickRow } from "./PickRow";
@@ -17,7 +18,7 @@ import { PickRow } from "./PickRow";
 export default function TimelineOptions() {
   const { at } = useLocalSearchParams<{ at?: string }>();
   const t = useTheme();
-  const router = useRouter();
+  const leave = useLeave();
   const insets = useSafeAreaInsets();
   const lanes = useLanes();
   const off = useLanesOff();
@@ -60,7 +61,7 @@ export default function TimelineOptions() {
         </View>
         {shown.map((l) => { const look = laneLook(lanes, l.key, t); return <PickRow key={l.key} many text={look.label} color={look.color} on={!off.has(l.key)} onPress={() => { haptic.tick(); switchLane(l.key); }} />; })}
       </View>
-      <Btn text="Done" tone="primary" onPress={() => router.back()} />
+      <Btn text="Done" tone="primary" onPress={() => leave()} />
     </ScrollView>
   );
 }

@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Platform, Image, Pressable, Text, View } from "react-native";
 import { errorText } from "../core/notes";
 import { useFormOpen } from "../core/live";
 import { privateAllowed, useEntities, useLaneChoices } from "../core/editing";
@@ -114,7 +114,7 @@ export function EventEditor({ event, defaults = {} }: { event: EventDetail | nul
     try {
       await api.removeEvent(event.id);
       say("Removed. Undo it from Recent changes.");
-      if (phone) { void qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(event.id) }); return leave(() => router.dismissTo("/timeline")); }
+      if (phone) { void qc.invalidateQueries({ predicate: (q) => !q.queryKey.includes(event.id) }); return leave(() => (Platform.OS === "web" ? router.replace("/timeline") : router.dismissTo("/timeline"))); }
       await qc.invalidateQueries();
       router.replace("/timeline");
     } catch (err) {

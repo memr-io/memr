@@ -9,7 +9,7 @@
 import { createElement, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { diagramJob, readAnswer } from "../core/diagram";
-import { ScreenScroller } from "./Screen";
+import { ScreenScroller } from "./scroller";
 import { size, useTheme } from "./theme";
 
 const EDGE = 16; // the screen's padding (Screen.tsx styles.page)

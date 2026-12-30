@@ -12,7 +12,7 @@ import { Busy } from "../ui/Busy";
 import { haptic } from "../ui/haptics";
 import { KeptViews } from "../ui/KeptViews";
 import { addSheet, touch } from "../ui/phone";
-import { PhoneHeader, useRefresh } from "../ui/PhoneScreen.native";
+import { PhoneHeader, useRefresh } from "../ui/PhoneScreen";
 import { useSay } from "../ui/status";
 import { useTheme } from "../ui/theme";
 import { PhoneTodoRow } from "../ui/TodoRow";

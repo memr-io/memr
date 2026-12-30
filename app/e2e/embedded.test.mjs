@@ -57,14 +57,14 @@ function hostWithNamespaces() {
   });
 }
 
-test("on a phone the switcher leaves the search box on the screen", async () => {
-  const page = await h.open("/todos", { init: hostWithNamespaces, viewport: { width: 375, height: 800 }, phone: true });
-  await page.getByLabel("Space", { exact: true }).waitFor({ timeout: 15_000 });
-  const box = await page.getByLabel("Search events, people and places").boundingBox();
-  assert.ok(box && box.x + box.width <= 375, `search box ends at ${box && box.x + box.width}`);
-  // and the two sit side by side, not over each other
-  const ns = await page.getByLabel("Space", { exact: true }).boundingBox();
-  assert.ok(ns && ns.x + ns.width <= box.x, `switcher ends at ${ns && ns.x + ns.width}, search starts at ${box.x}`);
+test("on a phone the space shown is in the bar, and a tap opens the spaces to switch", async () => {
+  const page = await h.open("/todos", { init: hostWithNamespaces, viewport: { width: 375, height: 800 } });
+  await page.getByRole("button", { name: "Space: Personal" }).click({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Family" }).click();
+  await page.getByRole("button", { name: "Space: Family" }).waitFor({ timeout: 15_000 });
+  assert.match(page.url(), /\/todos$/, "back at the to-dos, not on the sheet again");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing wider than the screen");
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
@@ -102,16 +102,20 @@ function hostWithLinks() {
   window.__memrHost = async () => ({ api, caps: { mode: "cloud" }, ext: { links: [{ label: "Blog", href: "https://example.com/blog" }] } });
 }
 
-test("a deployment's own links (ext.links) show in the navigation, on a wide screen and on a phone", async () => {
-  for (const viewport of [undefined, { width: 390, height: 844 }]) {
-    const page = await h.open("/todos", { init: hostWithLinks, ...(viewport ? { viewport } : {}) });
-    const nav = page.getByRole("navigation", { name: "Views" });
-    const link = nav.getByRole("link", { name: "Blog" });
-    await link.waitFor({ timeout: 15_000 });
-    assert.equal(await link.getAttribute("href"), "https://example.com/blog");
-    assert.deepEqual(page.errors, []);
-    await page.close();
-  }
+test("a deployment's own links (ext.links) show beside the views on a wide screen, and in Settings on a phone", async () => {
+  const wide = await h.open("/todos", { init: hostWithLinks });
+  const link = wide.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Blog" });
+  await link.waitFor({ timeout: 15_000 });
+  assert.equal(await link.getAttribute("href"), "https://example.com/blog");
+  assert.deepEqual(wide.errors, []);
+  await wide.close();
+  const page = await h.open("/settings", { init: () => { window.open = (to) => { window.opened = to; return null; }; }, viewport: { width: 390, height: 844 } });
+  await page.addInitScript(hostWithLinks);
+  await page.reload();
+  await page.getByRole("link", { name: "Blog" }).click({ timeout: 15_000 });
+  assert.match(await page.evaluate(() => String(window.opened)), /^https:\/\/example.com\/blog/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test("the tab title follows the screen in view, with the space and the host's name", async () => {

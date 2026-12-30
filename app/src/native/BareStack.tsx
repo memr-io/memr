@@ -1,6 +1,6 @@
 // A tab of the phone app whose screen draws its own header (the timeline).
 import { Stack } from "expo-router";
-import { TabRoot } from "../ui/PhoneScreen.native";
+import { TabRoot } from "../ui/PhoneScreen";
 import { useTheme } from "../ui/theme";
 
 export default function BareStack() {

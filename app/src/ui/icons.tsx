@@ -51,4 +51,5 @@ export function ActionIcon({ name, size = 22, color }: Props & { name: keyof typ
   return <Icon size={size} color={color} strokeWidth={2} {...hidden} />;
 }
 
+export const BackIcon = ({ size = 26, color }: Props) => <ChevronLeft size={size} color={color} {...hidden} />;
 export const Chevron = ({ left, size = 20, color }: Props & { left?: boolean }) => left ? <ChevronLeft size={size} color={color} {...hidden} /> : <ChevronRight size={size} color={color} {...hidden} />;

@@ -84,17 +84,14 @@ test("the chips work from the keyboard", async () => {
   await page.close();
 });
 
-test("on a phone the chips wrap inside the screen", async () => {
-  const page = await h.open("/timeline", { viewport: PHONE, mock: { events: [
-    { id: "ev:band", lane: "band", title: "Joined a band", start: "2001-05-01" },
-    { id: "ev:rel", lane: "relationship", title: "Met someone", start: "2005-05-01" },
-    { id: "ev:other", lane: "other", title: "Something else", start: "2006-05-01" },
-  ] } });
-  await chip(page, "Travel").waitFor({ timeout: 15_000 });
-  const boxes = await picker(page).getByRole("checkbox").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top })));
-  assert.ok(boxes.length >= 5);
-  for (const b of boxes) assert.ok(b.left >= 0 && b.right <= 390, `a chip fits the screen: ${JSON.stringify(b)}`);
-  assert.ok(new Set(boxes.map((b) => Math.round(b.top))).size > 1, "the row wraps");
+test("on a phone the lanes shown are behind a button, and switching one off takes its events out", async () => {
+  const page = await h.open("/timeline", { viewport: PHONE });
+  await page.getByRole("link", { name: /^Moved to Raleigh/ }).waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "What is shown" }).click();
+  await page.getByRole("checkbox", { name: "Home" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("link", { name: /^First job/ }).waitFor();
+  assert.equal(await page.getByRole("link", { name: /^Moved to Raleigh/ }).count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

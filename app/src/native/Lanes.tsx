@@ -19,6 +19,7 @@ import { Screen } from "../ui/Screen";
 import { Result, msg } from "../ui/settings/bits";
 import { byPosition, overlayName } from "../ui/settings/overlay-lanes";
 import { useSay } from "../ui/status";
+import { useLeave } from "../ui/nav-trail";
 import { useTheme } from "../ui/theme";
 import { Row, RowGroup } from "./Rows";
 import { Sheet } from "./Sheet";
@@ -153,7 +154,7 @@ const Missing = ({ busy }: { busy: boolean }) => <Sheet title="Lane">{busy ? <Bu
 /** One write, then the lists are read again and the sheet closes over a page that already shows it; a problem stays in the sheet. */
 function useWrite() {
   const qc = useQueryClient();
-  const router = useRouter();
+  const leave = useLeave();
   const say = useSay();
   const reread = useReread();
   const [busy, setBusy] = useState(false);
@@ -164,7 +165,7 @@ function useWrite() {
     try {
       await fn();
       await Promise.all([qc.invalidateQueries({ queryKey: ["lanes"] }), qc.invalidateQueries({ queryKey: ["overlay-lanes"] })]);
-      haptic.good(); say(done); router.back(); void reread();
+      haptic.good(); say(done); leave(); void reread();
     } catch (e) { haptic.bad(); setProblem(msg(e)); setBusy(false); }
   };
   return { busy, problem, write };
